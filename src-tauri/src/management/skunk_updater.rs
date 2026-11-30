@@ -30,8 +30,6 @@ const LOCAL_IGNORE_FILE: &str = "skunkcrafts_updater_ignore.txt";
 const REMOTE_CFG_FILE: &str = "skunkcrafts_updater.cfg";
 const REMOTE_MANIFEST_FILE: &str = "skunkcrafts_updater_manifest.txt";
 const REMOTE_WHITELIST_FILE: &str = "skunkcrafts_updater_whitelist.txt";
-const REMOTE_IGNORELIST_FILE: &str = "skunkcrafts_updater_ignorelist.txt";
-const REMOTE_ONCELIST_FILE: &str = "skunkcrafts_updater_oncelist.txt";
 const REMOTE_SIZESLIST_FILE: &str = "skunkcrafts_updater_sizeslist.txt";
 const REMOTE_BLACKLIST_FILE: &str = "skunkcrafts_updater_blacklist.txt";
 const CHANNEL_CHANGED: &str =
@@ -194,8 +192,6 @@ struct WhitelistEntry {
 #[derive(Debug, Clone, Default)]
 struct RemoteManifest {
     whitelist: Vec<WhitelistEntry>,
-    ignorelist: HashSet<String>,
-    oncelist: HashSet<String>,
     sizes: HashMap<String, u64>,
     blacklist: HashSet<String>,
     warnings: Vec<String>,
@@ -783,6 +779,11 @@ fn build_plan_internal(
     let mut skip_files: Vec<String> = Vec::new();
     let mut crc_candidates: Vec<(String, PathBuf, i64)> = Vec::new();
     let mut warnings = prepared.manifest.warnings.clone();
+    let ignored_paths = match fs::read_to_string(prepared.target_path.join(LOCAL_IGNORE_FILE)) {
+        Ok(content) => parse_path_set(&content, &mut warnings),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashSet::new(),
+        Err(error) => return Err(error).context("Failed to read SkunkCrafts local ignore list"),
+    };
 
     let mut whitelist_paths: HashSet<String> = HashSet::new();
     for entry in &prepared.manifest.whitelist {
@@ -800,13 +801,13 @@ fn build_plan_internal(
             continue;
         }
 
-        if is_protected_path(rel_path) || is_ignored_path(rel_path, &prepared.manifest.ignorelist) {
+        if is_protected_path(rel_path) || is_ignored_path(rel_path, &ignored_paths) {
             skip_files.push(rel_path.clone());
             continue;
         }
 
         let local_path = resolve_entry_path(&prepared.target_path, rel_path)?;
-        if entry.crc32 == -1 || prepared.manifest.oncelist.contains(rel_path) {
+        if entry.crc32 == -1 {
             if local_path.exists() {
                 skip_files.push(rel_path.clone());
             } else {
@@ -857,7 +858,7 @@ fn build_plan_internal(
             &prepared.target_path,
             &prepared.manifest.blacklist,
             &whitelist_paths,
-            &prepared.manifest.ignorelist,
+            &ignored_paths,
             include_liveries,
             &mut warnings,
         )?;
@@ -1065,20 +1066,11 @@ async fn prepare_update_context(
     if expected_module.is_some_and(|expected| !same_depot(expected, &depot.url)) {
         return Err(anyhow!(CHANNEL_CHANGED));
     }
-    let mut manifest = if depot.config.locked {
+    let manifest = if depot.config.locked {
         RemoteManifest::default()
     } else {
         fetch_remote_manifest(&client, &depot.url, &depot.config).await?
     };
-    match fs::read_to_string(target_path.join(LOCAL_IGNORE_FILE)) {
-        Ok(content) => {
-            manifest
-                .ignorelist
-                .extend(parse_path_set(&content, &mut manifest.warnings));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).context("Failed to read SkunkCrafts local ignore list"),
-    }
 
     Ok(PreparedUpdate {
         local,
@@ -1237,18 +1229,10 @@ async fn fetch_remote_manifest(
         .with_context(|| format!("Required SkunkCrafts file '{file_list}' was not found"))?;
     let mut warnings = Vec::new();
     let (whitelist, mut sizes) = parse_file_list(&text, combined, &mut warnings)?;
-    let mut ignorelist = HashSet::new();
-    let mut oncelist = HashSet::new();
 
     if !combined {
-        let url = join_url(base_url, REMOTE_IGNORELIST_FILE)?;
-        if let Some(text) = fetch_text_optional(client, &url, version).await? {
-            ignorelist = parse_path_set(&text, &mut warnings);
-        }
-        let url = join_url(base_url, REMOTE_ONCELIST_FILE)?;
-        if let Some(text) = fetch_text_optional(client, &url, version).await? {
-            oncelist = parse_path_set(&text, &mut warnings);
-        }
+        // The publisher applies its local ignorelist and oncelist when building the
+        // whitelist, omitting ignored files and marking install-once files with CRC -1.
         let url = join_url(base_url, REMOTE_SIZESLIST_FILE)?;
         if let Some(text) = fetch_text_optional(client, &url, version).await? {
             sizes = parse_sizes_list(&text, &mut warnings);
@@ -1263,8 +1247,6 @@ async fn fetch_remote_manifest(
 
     Ok(RemoteManifest {
         whitelist,
-        ignorelist,
-        oncelist,
         sizes,
         blacklist,
         warnings,
@@ -2660,6 +2642,110 @@ mod tests {
 
     fn remote_version(check: CheckedVersion) -> (String, bool) {
         (check.remote, check.locked)
+    }
+
+    #[tokio::test]
+    async fn classic_depot_repairs_from_published_lists_only() {
+        let content = "repaired model";
+        let unexpected = Arc::new(Mutex::new(Vec::new()));
+        let unexpected_requests = Arc::clone(&unexpected);
+        let server = TestHttpServer::start(Arc::new(move |request| {
+            if !request_header(request, "User-Agent")
+                .is_some_and(|ua| ua.starts_with("Mozilla/5.0"))
+            {
+                return Some(test_response(403, ""));
+            }
+            let url = request.split_whitespace().nth(1).unwrap();
+            let path = url.split('?').next().unwrap();
+            let response = match path {
+                "/skunkcrafts_updater.cfg" => test_response(200, "version|3.53"),
+                "/skunkcrafts_updater_whitelist.txt" => test_response(
+                    200,
+                    format!(
+                        "model.bin|{}\nexisting.ini|-1\nnew.ini|-1\nlocal.ini|0\n",
+                        crc32fast::hash(content.as_bytes())
+                    ),
+                ),
+                "/skunkcrafts_updater_sizeslist.txt" => {
+                    test_response(200, format!("model.bin|{}\nnew.ini|7", content.len()))
+                }
+                "/skunkcrafts_updater_blacklist.txt" => test_response(200, ""),
+                "/model.bin" => test_response(200, content),
+                "/new.ini" => test_response(200, "default"),
+                _ => {
+                    unexpected_requests.lock().unwrap().push(path.to_owned());
+                    test_response(403, "")
+                }
+            };
+            Some(response)
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let path = xp.path().join("Aircraft/Concorde");
+        write_fixture(
+            &path,
+            LOCAL_CFG_FILE,
+            &format!("module|{}\nversion|3.53", server.base_url),
+        );
+        write_fixture(&path, "model.bin", "damaged");
+        write_fixture(&path, "existing.ini", "user preference");
+        write_fixture(&path, "local.ini", "user exception");
+        write_fixture(&path, LOCAL_IGNORE_FILE, "local.ini");
+
+        let options = update_options();
+        let plan = build_update_plan(xp.path(), "aircraft", "Concorde", options.clone())
+            .await
+            .unwrap();
+        assert_eq!(plan.remote_version.as_deref(), Some("3.53"));
+        assert_eq!(plan.local_version, plan.remote_version);
+        assert_eq!(plan.add_files, ["new.ini"]);
+        assert_eq!(plan.replace_files, ["model.bin"]);
+        assert_eq!(plan.skip_files, ["existing.ini", "local.ini"]);
+        assert_eq!(plan.estimated_download_bytes, (content.len() + 7) as u64);
+
+        execute_update(xp.path(), "aircraft", "Concorde", options, None, None)
+            .await
+            .unwrap();
+        assert_eq!(fs::read_to_string(path.join("model.bin")).unwrap(), content);
+        assert_eq!(fs::read_to_string(path.join("new.ini")).unwrap(), "default");
+        assert_eq!(
+            fs::read_to_string(path.join("existing.ini")).unwrap(),
+            "user preference"
+        );
+        assert_eq!(
+            fs::read_to_string(path.join("local.ini")).unwrap(),
+            "user exception"
+        );
+        let unexpected = unexpected.lock().unwrap();
+        assert!(
+            unexpected.is_empty(),
+            "Unexpected depot requests: {unexpected:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn classic_depot_reports_a_forbidden_whitelist() {
+        let server = TestHttpServer::start(Arc::new(|request| {
+            let url = request.split_whitespace().nth(1).unwrap();
+            Some(match url.split('?').next() {
+                Some("/skunkcrafts_updater.cfg") => test_response(200, "version|3.53"),
+                _ => test_response(403, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let path = xp.path().join("Aircraft/Concorde");
+        write_fixture(
+            &path,
+            LOCAL_CFG_FILE,
+            &format!("module|{}", server.base_url),
+        );
+        let error = build_update_plan(xp.path(), "aircraft", "Concorde", update_options())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(REMOTE_WHITELIST_FILE) && error.contains("HTTP 403"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
