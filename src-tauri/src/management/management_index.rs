@@ -2987,7 +2987,7 @@ mod tests {
         assert!(toggle_aircraft_folder(xp.path(), "Jet").is_err());
         assert!(toggle_aircraft_acf_file(xp.path(), "Jet", "Jet.acf").is_err());
         assert!(toggle_management_item(xp.path(), "aircraft", "Jet").is_err());
-        assert!(delete_aircraft_livery(xp.path(), "Jet", "Blue").is_err());
+        assert!(super::delete_aircraft_livery(xp.path(), "Jet", "Blue").is_err());
         assert!(delete_management_item(xp.path(), "aircraft", "Jet").is_err());
         assert!(folder.join("liveries/Blue").is_dir());
         assert_eq!(

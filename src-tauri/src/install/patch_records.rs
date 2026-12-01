@@ -95,6 +95,16 @@ impl Journal {
     pub(super) fn keep(self) -> PathBuf {
         self.temp.keep()
     }
+
+    /// Keep the ownership marker until the potentially large snapshots are gone.
+    fn remove_retired_session(self) -> Result<()> {
+        if let Err(error) = fs::remove_dir_all(self.path().join("session")) {
+            let path = self.keep();
+            return Err(error)
+                .with_context(|| format!("Recovery files remain in {}", path.display()));
+        }
+        Ok(self.temp.close()?)
+    }
 }
 
 impl Drop for ActiveInstall {
@@ -901,7 +911,7 @@ pub fn restore_aircraft_backup(
 pub(super) fn revert_patch(
     dir: &Path,
     remove_added_files: bool,
-    replace: impl Fn(&Path, &Path, Option<&str>) -> Result<()>,
+    replace: impl Fn(&Path, &Path, Option<&str>) -> Result<String>,
 ) -> Result<PatchRestoreResult> {
     let root = dir
         .parent()
@@ -1010,12 +1020,13 @@ pub(super) fn revert_patch(
                 .to_string_lossy()
                 .replace('\\', "/");
             let temp = copy_next_to(source, target)?;
+            let written = file_checksum(temp.path())?;
             if current_target(root, &relative)? != target {
                 bail!("Aircraft variant changed during restore: {relative}");
             }
             temp.persist_noclobber(target)
                 .context("A file appeared while restoring a missing patch destination")?;
-            Ok(())
+            Ok(written)
         },
         || {
             for (target, original) in &originals {
@@ -1038,15 +1049,15 @@ pub(super) fn revert_patch(
     result.restored_count = writes.len();
     result.removed_count = removals.len();
     result.backup_cleanup_error = retired
-        .and_then(|dir| dir.close().err())
-        .map(|e| e.to_string());
+        .and_then(|dir| dir.remove_retired_session().err())
+        .map(|e| format!("{e:#}"));
     Ok(result)
 }
 
-fn detach_session(root: &Path, dir: &Path) -> Result<tempfile::TempDir> {
-    let _catalog = writers();
+fn detach_session(root: &Path, dir: &Path) -> Result<Journal> {
     validate_session_dir(root, dir)?;
-    let cleanup = tempfile::tempdir_in(root.join(RECORDS_DIR))?;
+    let cleanup = Journal::new(root, RESTORING, "Retired patch record", None)?;
+    let _catalog = writers();
     fs::rename(dir, cleanup.path().join("session")).context("Could not retire the patch record")?;
     Ok(cleanup)
 }
@@ -1060,7 +1071,37 @@ pub fn forget_aircraft_patch(
     let _operation = crate::patch_activity::begin(&root)?;
     let dir = selected_session(&root, session_id)?;
     detach_session(&root, &dir)?
-        .close()
+        .remove_retired_session()
         .context("The record was retired but backup cleanup failed")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retired_backups_remain_discoverable_until_the_files_are_removed() {
+        let sim = tempfile::tempdir().unwrap();
+        let aircraft = sim.path().join("Aircraft/Jet");
+        fs::create_dir_all(&aircraft).unwrap();
+        fs::write(aircraft.join("jet.acf"), b"current").unwrap();
+        let root = aircraft.canonicalize().unwrap();
+        let record = root.join(RECORDS_DIR).join(Uuid::new_v4().to_string());
+        fs::create_dir_all(&record).unwrap();
+        fs::write(record.join("snapshot"), b"retired original").unwrap();
+
+        let cleanup = detach_session(&root, &record).unwrap().keep();
+        let xp = sim.path().to_str().unwrap();
+        let entries = list_aircraft_backups(xp, "Jet").unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].cleanup_only);
+        assert_eq!(
+            fs::read(cleanup.join("session/snapshot")).unwrap(),
+            b"retired original"
+        );
+        forget_aircraft_patch(xp, "Jet", &entries[0].id).unwrap();
+        assert!(list_aircraft_backups(xp, "Jet").unwrap().is_empty());
+        assert_eq!(fs::read(root.join("jet.acf")).unwrap(), b"current");
+    }
 }

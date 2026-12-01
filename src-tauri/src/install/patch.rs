@@ -774,8 +774,15 @@ pub(crate) fn apply_staged_patch(
 
 /// Replace one file without unlinking the old file first. The temporary file
 /// lives alongside the destination so the rename works across staging volumes.
-fn replace_if_unchanged(source: &Path, destination: &Path, expected: Option<&str>) -> Result<()> {
+fn replace_if_unchanged(
+    source: &Path,
+    destination: &Path,
+    expected: Option<&str>,
+) -> Result<String> {
     let temp = copy_next_to(source, destination)?;
+    // Identify our own bytes before publishing them. Another program may edit
+    // the destination as soon as the rename completes.
+    let checksum = file_checksum(temp.path())?;
     if current_checksum(destination)?.as_deref() != expected {
         return Err(anyhow!(
             "File changed during the patch operation: {}",
@@ -787,7 +794,7 @@ fn replace_if_unchanged(source: &Path, destination: &Path, expected: Option<&str
     } else {
         temp.persist_noclobber(destination)?;
     }
-    Ok(())
+    Ok(checksum)
 }
 
 fn copy_next_to(source: &Path, destination: &Path) -> Result<tempfile::NamedTempFile> {
@@ -812,7 +819,10 @@ fn revert_patch(
     remove: bool,
     replace: impl Fn(&Path, &Path) -> Result<()>,
 ) -> Result<PatchRestoreResult> {
-    records::revert_patch(dir, remove, |source, target, _| replace(source, target))
+    records::revert_patch(dir, remove, |source, target, _| {
+        replace(source, target)?;
+        file_checksum(target)
+    })
 }
 
 #[cfg(test)]
@@ -832,7 +842,10 @@ fn write_patch_files(
         writes,
         &[],
         record,
-        |s, t, _| replace(s, t),
+        |source, target, _| {
+            replace(source, target)?;
+            file_checksum(target)
+        },
         || Ok(()),
     )?;
     Ok(writes.len())
@@ -865,7 +878,7 @@ fn transact_patch_files(
     writes: &[(PathBuf, PathBuf)],
     removals: &[(PathBuf, String)],
     record: Option<InstallRecord<'_>>,
-    replace: impl Fn(&Path, &Path, Option<&str>) -> Result<()>,
+    replace: impl Fn(&Path, &Path, Option<&str>) -> Result<String>,
     verify: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let edits: Vec<_> = writes
@@ -935,7 +948,7 @@ fn transact_patch_files(
                         ));
                     }
                     fs::remove_file(destination)?;
-                    Ok(())
+                    Ok(None)
                 }
                 PatchFileAction::Replace(source) => {
                     let parent = destination
@@ -946,30 +959,18 @@ fn transact_patch_files(
                         fs::create_dir(dir)?;
                         created_dirs.push(dir.to_path_buf());
                     }
-                    replace(source, destination, expected)
+                    replace(source, destination, expected).map(Some)
                 }
             }
         })();
-        if let Err(error) = result {
-            failure =
-                Some(error.context(format!("Patch write failed at {}", destination.display())));
-            break;
+        match result {
+            Ok(after) => applied.push(after),
+            Err(error) => {
+                failure =
+                    Some(error.context(format!("Patch write failed at {}", destination.display())));
+                break;
+            }
         }
-        let after = match action {
-            PatchFileAction::Remove(_) => None,
-            PatchFileAction::Replace(_) => match file_checksum(destination) {
-                Ok(checksum) => Some(checksum),
-                Err(error) => {
-                    rollback_errors.push(format!(
-                        "Could not verify the last write to {}",
-                        destination.display()
-                    ));
-                    failure = Some(error);
-                    break;
-                }
-            },
-        };
-        applied.push(after);
     }
     // Verification runs while the rollback journal is still intact.
     let commit = || {
@@ -984,7 +985,8 @@ fn transact_patch_files(
             let restored = (|| -> Result<()> {
                 validate_destination(root, dest)?;
                 if let Some(original) = original {
-                    return replace_if_unchanged(&original.path, dest, after.as_deref());
+                    replace_if_unchanged(&original.path, dest, after.as_deref())?;
+                    return Ok(());
                 }
                 if current_checksum(dest)? != *after {
                     return Err(anyhow!(
@@ -2558,10 +2560,11 @@ mod tests {
             Some(record),
             |source, target, expected| {
                 if target.ends_with("later") {
-                    fs::write(root.join("jet.acf"), b"new external edit")?;
                     return Err(anyhow!("cannot write the subsequent file"));
                 }
-                replace_if_unchanged(source, target, expected)
+                let written = replace_if_unchanged(source, target, expected)?;
+                fs::write(target, b"new external edit")?;
+                Ok(written)
             },
             || Ok(()),
         )
