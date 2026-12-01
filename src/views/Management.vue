@@ -441,8 +441,7 @@ async function batchSetEnabled(enabled: boolean) {
 }
 
 function buildUpdateAllTargets(tab: 'aircraft' | 'plugin'): AddonUpdateDrawerTask[] {
-  const entries =
-    tab === 'aircraft' ? managementStore.sortedAircraft : managementStore.sortedPlugins
+  const entries = tab === 'aircraft' ? filteredAircraft.value : filteredPlugins.value
   return entries
     .filter((item) => isBatchUpdateCandidate(item, lockStore.isLocked(tab, item.folderName)))
     .map((item) => ({

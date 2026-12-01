@@ -4170,6 +4170,7 @@ mod tests {
             apply_blacklist: false,
             rollback_on_failure: false,
             parallel_downloads: None,
+            crc_workers: None,
             channel: None,
             fresh_install: false,
             full_check: false,

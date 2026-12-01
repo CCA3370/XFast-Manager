@@ -163,10 +163,13 @@ pub(super) fn edit_fields(path: &Path, updates: &[(&str, Option<&str>)]) -> Resu
     {
         return Ok(());
     }
+    let primary = path
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(LOCAL_CFG_FILE));
     let mut lines: Vec<_> = old
         .lines()
         .filter(|line| {
-            !line.trim_start().starts_with('#')
+            !(primary && line.trim_start().starts_with('#'))
                 && !line.split_once('|').is_some_and(|(key, _)| {
                     updates
                         .iter()

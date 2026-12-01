@@ -1,5 +1,6 @@
 export const skunkCatalogMessages = {
   en: {
+    crcWorkers: 'Simultaneous SkunkCrafts file checks',
     type: 'Type',
     sort: 'Sort by',
     byName: 'Name',
@@ -22,6 +23,7 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Check and update add-ons',
   },
   zh: {
+    crcWorkers: 'SkunkCrafts 同时校验的文件数',
     type: '类型',
     sort: '排序方式',
     byName: '名称',
@@ -44,6 +46,7 @@ export const skunkCatalogMessages = {
     autoUpdate: '检查并更新附加组件',
   },
   de: {
+    crcWorkers: 'Gleichzeitige SkunkCrafts-Dateiprüfungen',
     type: 'Typ',
     sort: 'Sortieren nach',
     byName: 'Name',
@@ -67,6 +70,7 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Add-ons prüfen und aktualisieren',
   },
   fr: {
+    crcWorkers: 'Vérifications de fichiers SkunkCrafts simultanées',
     type: 'Type',
     sort: 'Trier par',
     byName: 'Nom',
@@ -90,6 +94,7 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Vérifier et mettre à jour les extensions',
   },
   es: {
+    crcWorkers: 'Verificaciones simultáneas de archivos de SkunkCrafts',
     type: 'Tipo',
     sort: 'Ordenar por',
     byName: 'Nombre',
@@ -113,6 +118,7 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Comprobar y actualizar complementos',
   },
   pt: {
+    crcWorkers: 'Verificações simultâneas de arquivos do SkunkCrafts',
     type: 'Tipo',
     sort: 'Ordenar por',
     byName: 'Nome',
@@ -135,6 +141,7 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Verificar e atualizar complementos',
   },
   ja: {
+    crcWorkers: 'SkunkCrafts の同時ファイル検証数',
     type: '種類',
     sort: '並べ替え',
     byName: '名前',
@@ -158,6 +165,7 @@ export const skunkCatalogMessages = {
     autoUpdate: 'アドオンを確認・更新',
   },
   ko: {
+    crcWorkers: 'SkunkCrafts 동시 파일 검사 수',
     type: '유형',
     sort: '정렬 기준',
     byName: '이름',
@@ -181,6 +189,7 @@ export const skunkCatalogMessages = {
     autoUpdate: '애드온 확인 및 업데이트',
   },
   ru: {
+    crcWorkers: 'Одновременные проверки файлов SkunkCrafts',
     type: 'Тип',
     sort: 'Сортировка',
     byName: 'Имя',
@@ -204,6 +213,7 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Проверить и обновить дополнения',
   },
   ar: {
+    crcWorkers: 'عدد فحوص ملفات SkunkCrafts المتزامنة',
     type: 'النوع',
     sort: 'ترتيب حسب',
     byName: 'الاسم',
@@ -226,6 +236,7 @@ export const skunkCatalogMessages = {
     autoUpdate: 'فحص الإضافات وتحديثها',
   },
   hi: {
+    crcWorkers: 'SkunkCrafts में एक साथ जाँची जाने वाली फ़ाइलें',
     type: 'प्रकार',
     sort: 'क्रमबद्ध करें',
     byName: 'नाम',

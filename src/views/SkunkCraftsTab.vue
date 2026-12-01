@@ -1,24 +1,27 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { useXplaneViewRoot } from '@/composables/useXplaneViewRoot'
 import { useAddonUpdateDrawerStore } from '@/stores/addonUpdateDrawer'
 import { useSkunkCatalogStore, productKey, type SkunkStatus } from '@/stores/skunkCatalog'
 import { useModalStore } from '@/stores/modal'
 import { useToastStore } from '@/stores/toast'
 import { useLockStore } from '@/stores/lock'
+import { useAppStore } from '@/stores/app'
 import SkunkLocalDetails from '@/components/SkunkLocalDetails.vue'
-import type { SkunkMember, SkunkPack, SkunkProduct } from '@/types'
+import type { AddonUpdateProgressEvent, SkunkMember, SkunkPack, SkunkProduct } from '@/types'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const catalog = useSkunkCatalogStore()
 const drawer = useAddonUpdateDrawerStore()
 const modal = useModalStore()
 const toast = useToastStore()
 const locks = useLockStore()
 const { xplanePath, isCurrentRoot } = useXplaneViewRoot()
+const generation = useAppStore().xplaneGeneration
 const search = ref('')
 const kind = ref('')
 const updatesOnly = ref(false)
@@ -33,6 +36,8 @@ const priority: SkunkStatus[] = [
   'checking',
   'available',
   'ready',
+  'deleteOnly',
+  'versionOnly',
   'unchecked',
   'cancelled',
   'locked',
@@ -47,6 +52,8 @@ const labels: Record<SkunkStatus, string> = {
   checking: 'management.checkingUpdates',
   available: 'management.updateAvailablePanel',
   ready: 'management.repairRequired',
+  deleteOnly: 'management.filesToDelete',
+  versionOnly: 'management.versionChanges',
   unchecked: 'skunk.unchecked',
   cancelled: 'management.taskStatusCancelled',
   locked: 'management.remoteLocked',
@@ -101,15 +108,53 @@ const visible = computed(() =>
         (r) =>
           r.pack?.missing.length ||
           r.members.some((p) =>
-            ['ready', 'available', 'checking', 'updating', 'waiting', 'updated'].includes(
-              catalog.status(p),
-            ),
+            [
+              'ready',
+              'available',
+              'deleteOnly',
+              'versionOnly',
+              'checking',
+              'updating',
+              'waiting',
+              'updated',
+            ].includes(catalog.status(p)),
           ),
       )
     : rows.value,
 )
 const checkTargets = computed(() => rows.value.flatMap((r) => r.members).filter(catalog.canCheck))
-const updateTargets = computed(() => rows.value.flatMap((r) => r.members).filter(catalog.eligible))
+const updateTargets = computed(() =>
+  visible.value.flatMap((r) => r.members).filter(catalog.eligible),
+)
+
+const progress = ref<AddonUpdateProgressEvent>()
+function planDetails(p: SkunkProduct) {
+  const status = catalog.status(p)
+  const event = progress.value
+  if (
+    (status === 'updating' || status === 'waiting') &&
+    event?.itemType === p.itemType &&
+    event.folderName === p.folderName &&
+    event.totalUnits
+  ) {
+    return [event.processedUnits + '/' + event.totalUnits, event.currentFile]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  const result = catalog.results[productKey(p)]
+  if (!result || !['available', 'ready', 'versionOnly', 'deleteOnly'].includes(status)) return ''
+  const parts = []
+  if (result.version && result.version !== p.version) parts.push('→ ' + result.version)
+  if (result.downloads) {
+    parts.push(t('management.estimatedDownload') + ' (' + result.downloads + ')')
+    if (result.bytes)
+      parts.push(
+        new Intl.NumberFormat(locale.value, { style: 'unit', unit: 'byte' }).format(result.bytes),
+      )
+  }
+  if (result.deletions) parts.push(t('management.filesToDelete') + ' (' + result.deletions + ')')
+  return parts.join(' · ')
+}
 
 function rowStatus(row: Row) {
   return priority.find((s) => row.members.some((p) => catalog.status(p) === s)) ?? 'unchecked'
@@ -200,12 +245,25 @@ watch(
     if (wasShown && !shown && isCurrentRoot() && !catalog.busy) void catalog.reload()
   },
 )
-onMounted(() => {
+let stopProgress: UnlistenFn | undefined
+onMounted(async () => {
   if (isCurrentRoot()) {
     void catalog.reload()
     void catalog.loadStartup().catch((e) => toast.error(String(e)))
+    const stop = await listen<AddonUpdateProgressEvent>('addon-update-progress', ({ payload }) => {
+      if (
+        isCurrentRoot() &&
+        payload.xplanePath === xplanePath &&
+        payload.rootGeneration === generation &&
+        payload.stage === 'install'
+      )
+        progress.value = payload
+    })
+    if (isCurrentRoot()) stopProgress = stop
+    else stop()
   }
 })
+onBeforeUnmount(() => stopProgress?.())
 </script>
 
 <template>
@@ -353,6 +411,9 @@ onMounted(() => {
               <strong v-if="row.pack">{{ p.displayName }} · {{ p.version || '—' }}</strong>
               <p class="break-all font-mono text-xs">{{ p.folderName }}</p>
               <small v-if="row.pack">{{ p.channel }} · {{ t(labels[catalog.status(p)]) }}</small>
+              <p v-if="planDetails(p)" class="text-xs text-gray-600 dark:text-gray-300">
+                {{ planDetails(p) }}
+              </p>
               <p
                 v-if="p.configError || catalog.results[productKey(p)]?.message"
                 class="break-words text-xs text-red-600"

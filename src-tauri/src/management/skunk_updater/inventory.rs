@@ -425,6 +425,21 @@ mod tests {
     }
 
     #[test]
+    fn aircraft_at_depth_ten_is_visible_but_eleven_is_outside_the_scan() {
+        let xp = tempfile::tempdir().unwrap();
+        let deepest = format!("Aircraft/{}Tenth", "Group/".repeat(9));
+        let too_deep = format!("Aircraft/{}Eleventh", "Other/".repeat(10));
+        seed(xp.path(), &deepest, "");
+        seed(xp.path(), &too_deep, "");
+        let data = scan(xp.path()).unwrap();
+        assert_eq!(data.addons.len(), 1);
+        assert_eq!(
+            data.addons[0].folder_name,
+            deepest.trim_start_matches("Aircraft/")
+        );
+    }
+
+    #[test]
     fn invalid_config_stays_visible_without_registering_a_pack() {
         let xp = tempfile::tempdir().unwrap();
         let path = xp.path().join("Tool");

@@ -316,6 +316,21 @@
                 />
               </div>
             </label>
+            <label class="block text-sm font-medium text-gray-900 dark:text-gray-100">
+              {{ t('skunk.crcWorkers') }}
+              <div class="mt-1">
+                <SelectDropdown
+                  :model-value="managementStore.addonUpdateOptions.crcWorkers ?? 0"
+                  :options="[{ value: 0, label: t('csl.default') }, ...downloadLimitOptions(32)]"
+                  :aria-label="t('skunk.crcWorkers')"
+                  @update:model-value="
+                    managementStore.setAddonUpdateOptions({
+                      crcWorkers: Number($event) || undefined,
+                    })
+                  "
+                />
+              </div>
+            </label>
           </div>
           <p class="mt-3" :class="helpStyle">{{ t('settings.chunkedDownloadNote') }}</p>
         </CollapsibleSection>

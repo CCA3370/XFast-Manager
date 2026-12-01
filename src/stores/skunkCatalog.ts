@@ -5,6 +5,7 @@ import { useAppStore } from './app'
 import { useLockStore } from './lock'
 import { useManagementStore } from './management'
 import { addonUpdateItemKey } from '@/utils/addonUpdatePreferences'
+import { summarizeSkunkPlan, type SkunkPlanStatus } from '@/utils/skunkPlan'
 import { getItem, saveSettings } from '@/services/storage'
 import { rootStorageKey, xplanePathKey } from '@/utils/xplaneStorage'
 import type { AddonUpdateOptions, SkunkInventory, SkunkProduct } from '@/types'
@@ -12,11 +13,8 @@ import type { AddonUpdateOptions, SkunkInventory, SkunkProduct } from '@/types'
 export type SkunkStatus =
   | 'unchecked'
   | 'checking'
-  | 'ready'
-  | 'available'
-  | 'current'
+  | SkunkPlanStatus
   | 'updated'
-  | 'locked'
   | 'disabled'
   | 'failed'
   | 'updating'
@@ -33,7 +31,11 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
   const locks = useLockStore()
   const manager = useManagementStore()
   const inventory = ref<SkunkInventory>(empty())
-  const results = ref<Record<string, { status: SkunkStatus; message?: string }>>({})
+  type Result = Partial<Omit<ReturnType<typeof summarizeSkunkPlan>, 'status'>> & {
+    status: SkunkStatus
+    message?: string
+  }
+  const results = ref<Record<string, Result>>({})
   const loading = ref(false)
   const busy = ref(false)
   const error = ref('')
@@ -47,7 +49,7 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
     () => manager.lastSkunkOperation,
     (operation) => {
       if (operation && (!active?.product || productKey(active.product) !== operation.key)) {
-        results.value[operation.key] = { status: operation.status }
+        results.value[operation.key] = operation.result
       }
     },
     { flush: 'sync' },
@@ -101,6 +103,7 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
         const old = previous.get(key)
         if (
           !old ||
+          old.configError !== p.configError ||
           old.disabled !== p.disabled ||
           old.channel !== p.channel ||
           (old.version !== p.version && results.value[key]?.status !== 'updated')
@@ -130,7 +133,9 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
   }
 
   function eligible(product: SkunkProduct) {
-    return ['available', 'ready', 'unchecked', 'cancelled'].includes(status(product))
+    return ['available', 'ready', 'versionOnly', 'deleteOnly', 'unchecked', 'cancelled'].includes(
+      status(product),
+    )
   }
 
   function canCheck(product: SkunkProduct) {
@@ -160,18 +165,8 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
             set('cancelled')
             break
           }
-          if (plan.remoteLocked) {
-            set('locked')
-            continue
-          }
-          if (!plan.hasUpdate) {
-            set('current')
-            continue
-          }
-          if (!update) {
-            set(plan.remoteVersion !== plan.localVersion ? 'available' : 'ready')
-            continue
-          }
+          results.value[productKey(p)] = summarizeSkunkPlan(plan)
+          if (plan.remoteLocked || !plan.hasUpdate || !update) continue
           const install = () =>
             manager.executeAddonUpdate(
               p.itemType,

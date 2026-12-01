@@ -4,7 +4,34 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
+
+static WORKERS: Mutex<Option<Arc<rayon::ThreadPool>>> = Mutex::new(None);
+
+// Share the user's limit across products being checked at the same time.
+pub(super) fn with_workers<T: Send>(
+    limit: Option<usize>,
+    check: impl FnOnce() -> Result<T> + Send,
+) -> Result<T> {
+    let Some(limit) = limit.filter(|n| *n > 0).map(|n| n.min(32)) else {
+        return check();
+    };
+    let pool = {
+        let mut cached = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pool) = cached
+            .as_ref()
+            .filter(|pool| pool.current_num_threads() == limit)
+        {
+            pool.clone()
+        } else {
+            let pool = Arc::new(rayon::ThreadPoolBuilder::new().num_threads(limit).build()?);
+            *cached = Some(pool.clone());
+            pool
+        }
+    };
+    pool.install(check)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Entry {
@@ -100,6 +127,15 @@ impl Cache {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn configured_concurrency_is_used_for_file_checks() {
+        for n in [1, 2, 2] {
+            assert_eq!(
+                super::with_workers(Some(n), || Ok(rayon::current_num_threads())).unwrap(),
+                n
+            );
+        }
+    }
     use super::*;
     use std::time::Duration;
     #[test]

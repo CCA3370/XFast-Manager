@@ -1312,7 +1312,8 @@ const sceneryDrawerUpdatableCount = computed(() => {
 const sceneryUpdateAllAvailable = computed(() => sceneryDrawerUpdatableCount.value > 0)
 
 function buildSceneryUpdateAllTargets(): AddonUpdateDrawerTask[] {
-  return sceneryStore.entries
+  return filteredSceneryEntries.value
+    .filter((entry) => entry.folderName.toLowerCase().includes(searchQueryLower.value))
     .filter((entry) =>
       isBatchUpdateCandidate(entry, lockStore.isLocked('scenery', entry.folderName)),
     )

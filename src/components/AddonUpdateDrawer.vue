@@ -12,23 +12,10 @@ import SkunkLocalDetails from './SkunkLocalDetails.vue'
 import type {
   AddonUpdateDrawerTask,
   AddonUpdatePlan,
+  AddonUpdateProgressEvent,
   AddonUpdateOptions,
   SkunkChannelChoices,
 } from '@/types'
-
-interface AddonUpdateProgressEvent {
-  xplanePath: string
-  rootGeneration?: number
-  itemType: string
-  folderName: string
-  stage: string
-  status: string
-  percentage: number
-  processedBytes: number
-  totalBytes: number
-  speedBytesPerSec: number
-  message?: string | null
-}
 
 interface TaskUiState {
   plan: AddonUpdatePlan | null
@@ -283,10 +270,10 @@ function formatBytes(bytes: number): string {
   return `${value.toFixed(value >= 10 || idx === 0 ? 0 : 1)} ${units[idx]}`
 }
 
-function prettyVersion(value?: string | null, skunk = false): string {
+function prettyVersion(value: string | null | undefined, provider: string | undefined): string {
   const raw = String(value || '').trim()
   if (!raw) return '-'
-  if (!skunk && /^\d{6}$/.test(raw)) {
+  if (provider === 'x-updater' && /^\d{6}$/.test(raw)) {
     const major = String(Number(raw.slice(0, 2)))
     const minor = String(Number(raw.slice(2, 4)))
     const patch = String(Number(raw.slice(4, 6)))
@@ -296,17 +283,11 @@ function prettyVersion(value?: string | null, skunk = false): string {
 }
 
 function localVersion(task: AddonUpdateDrawerTask, state: TaskUiState): string {
-  return prettyVersion(
-    state.plan?.localVersion || task.initialLocalVersion,
-    state.plan?.provider === 'manifest',
-  )
+  return prettyVersion(state.plan?.localVersion || task.initialLocalVersion, state.plan?.provider)
 }
 
 function remoteVersion(task: AddonUpdateDrawerTask, state: TaskUiState): string {
-  return prettyVersion(
-    state.plan?.remoteVersion || task.initialTargetVersion,
-    state.plan?.provider === 'manifest',
-  )
+  return prettyVersion(state.plan?.remoteVersion || task.initialTargetVersion, state.plan?.provider)
 }
 
 function planNeedsAction(plan: AddonUpdatePlan | null | undefined): boolean {

@@ -73,6 +73,8 @@ pub struct SkunkUpdateOptions {
     #[serde(default)]
     pub parallel_downloads: Option<usize>,
     #[serde(default)]
+    pub crc_workers: Option<usize>,
+    #[serde(default)]
     pub channel: Option<String>,
     #[serde(default)]
     pub fresh_install: bool,
@@ -840,18 +842,19 @@ fn build_plan_internal(
 
     // Rayon can nest jobs on one worker stack. Keep each job's reusable read buffer on the heap.
     let cache = crc_cache::Cache::load(&prepared.target_path);
-    let checks: Result<Vec<_>> = crc_candidates
-        .par_iter()
-        .map_init(
-            || vec![0; CRC_READ_BUFFER_SIZE],
-            |buffer, (rel, path, expected)| {
-                ensure_not_cancelled(control, "scan")?;
-                let entry = cache.check(rel, path, buffer, options.full_check)?;
-                Ok((rel.as_str(), entry, entry.crc as i64 != *expected))
-            },
-        )
-        .collect();
-    let checks = checks?;
+    let checks: Vec<_> = crc_cache::with_workers(options.crc_workers, || {
+        crc_candidates
+            .par_iter()
+            .map_init(
+                || vec![0; CRC_READ_BUFFER_SIZE],
+                |buffer, (rel, path, expected)| {
+                    ensure_not_cancelled(control, "scan")?;
+                    let entry = cache.check(rel, path, buffer, options.full_check)?;
+                    Ok((rel.as_str(), entry, entry.crc as i64 != *expected))
+                },
+            )
+            .collect()
+    })?;
     if !checks.is_empty() {
         if let Err(error) = cache.save(&prepared.target_path, &checks) {
             warnings.push(format!("Cannot save CRC cache: {error}"));
@@ -987,12 +990,14 @@ pub(crate) fn update_client(timeout: Duration) -> Result<reqwest::Client> {
 pub(crate) struct CheckOptions {
     pub include_liveries: bool,
     pub apply_blacklist: bool,
+    pub crc_workers: Option<usize>,
 }
 impl Default for CheckOptions {
     fn default() -> Self {
         Self {
             include_liveries: true,
             apply_blacklist: true,
+            crc_workers: None,
         }
     }
 }
@@ -1017,6 +1022,7 @@ pub(crate) async fn check_local_version(
         use_beta,
         include_liveries: preferences.include_liveries,
         apply_blacklist: preferences.apply_blacklist,
+        crc_workers: preferences.crc_workers,
         ..Default::default()
     };
     let target = target.canonicalize()?;

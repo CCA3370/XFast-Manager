@@ -103,6 +103,47 @@ describe('SkunkCrafts catalog', () => {
     ])
   })
 
+  it('keeps version-only, deletion-only and download plans distinct and skips invalid configurations', async () => {
+    const store = useSkunkCatalogStore()
+    const broken = { ...products[3], configError: "missing 'version|'" }
+    mocks.invoke.mockResolvedValue({ ...inventory, addons: [...products.slice(0, 3), broken] })
+    await store.reload()
+    mocks.check
+      .mockResolvedValueOnce({
+        hasUpdate: true,
+        remoteVersion: '001002',
+        localVersion: '1',
+        addFiles: [],
+        replaceFiles: [],
+        deleteFiles: [],
+      })
+      .mockResolvedValueOnce({
+        hasUpdate: true,
+        remoteVersion: '1',
+        localVersion: '1',
+        deleteFiles: ['retired'],
+        addFiles: [],
+        replaceFiles: [],
+      })
+      .mockResolvedValueOnce({
+        hasUpdate: true,
+        remoteVersion: '2',
+        localVersion: '1',
+        replaceFiles: ['a', 'b'],
+        estimatedDownloadBytes: 123,
+      })
+    await store.run(store.inventory.addons, false)
+    expect(store.inventory.addons.map(store.status)).toEqual([
+      'versionOnly',
+      'deleteOnly',
+      'available',
+      'failed',
+    ])
+    expect(mocks.check).toHaveBeenCalledTimes(3)
+    expect(store.results['plugin:C']).toMatchObject({ version: '2', downloads: 2, bytes: 123 })
+    expect(store.eligible(broken)).toBe(false)
+  })
+
   it('cancels only the active product and does not start queued work on another installation', async () => {
     const store = useSkunkCatalogStore()
     await store.reload()

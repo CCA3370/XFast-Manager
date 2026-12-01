@@ -721,6 +721,7 @@ export interface AddonUpdateOptions {
   applyBlacklist: boolean
   rollbackOnFailure: boolean
   parallelDownloads?: number
+  crcWorkers?: number
   channel?: 'stable' | 'beta' | 'alpha'
   freshInstall?: boolean
   preserveLiveries?: boolean
@@ -780,6 +781,23 @@ export interface AddonUpdatePlan {
   notes?: { changelog?: string | null; readme?: string | null }
   skunkChannels?: SkunkChannelChoices
   legacyBetaEnabled?: boolean
+}
+
+export interface AddonUpdateProgressEvent {
+  xplanePath: string
+  rootGeneration?: number
+  itemType: string
+  folderName: string
+  stage: string
+  status: string
+  percentage: number
+  processedBytes: number
+  totalBytes: number
+  processedUnits: number
+  totalUnits: number
+  currentFile?: string | null
+  speedBytesPerSec: number
+  message?: string | null
 }
 
 export interface AddonUpdateResult {

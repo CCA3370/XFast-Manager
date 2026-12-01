@@ -24,6 +24,7 @@ import { useAppStore } from './app'
 import { useToastStore } from './toast'
 import { useLockStore } from './lock'
 import { getNavdataCycleStatus } from '@/utils/airac'
+import { summarizeSkunkPlan } from '@/utils/skunkPlan'
 import { logError } from '@/services/logger'
 import { validateXPlanePath } from '@/utils/validation'
 import { rootStorageKey, xplanePathKey } from '@/utils/xplaneStorage'
@@ -177,7 +178,7 @@ export const useManagementStore = defineStore('management', () => {
   const isBuildingUpdatePlan = ref(false)
   const lastSkunkOperation = ref<{
     key: string
-    status: 'available' | 'ready' | 'locked' | 'current' | 'updated'
+    result: ReturnType<typeof summarizeSkunkPlan> | { status: 'updated' }
   }>()
   const executingUpdateCount = ref(0)
   const error = ref<string | null>(null)
@@ -352,6 +353,7 @@ export const useManagementStore = defineStore('management', () => {
       includeLiveries,
       applyBlacklist,
       parallelDownloads,
+      crcWorkers,
       channel,
       freshInstall,
       chunkedDownloadEnabled,
@@ -364,6 +366,7 @@ export const useManagementStore = defineStore('management', () => {
       getItem<boolean>(STORAGE_KEYS.ADDON_UPDATE_INCLUDE_LIVERIES),
       getItem<boolean>(STORAGE_KEYS.ADDON_UPDATE_APPLY_BLACKLIST),
       getItem<number>(STORAGE_KEYS.ADDON_UPDATE_PARALLEL_DOWNLOADS),
+      getItem<number>(STORAGE_KEYS.ADDON_UPDATE_CRC_WORKERS),
       getItem<string>(STORAGE_KEYS.ADDON_UPDATE_CHANNEL),
       getItem<boolean>(STORAGE_KEYS.ADDON_UPDATE_FRESH_INSTALL),
       getItem<boolean>(STORAGE_KEYS.ADDON_UPDATE_CHUNKED_DOWNLOAD_ENABLED),
@@ -390,6 +393,10 @@ export const useManagementStore = defineStore('management', () => {
         typeof parallelDownloads === 'number' && parallelDownloads > 0
           ? Math.min(Math.max(parallelDownloads, 1), 8)
           : DEFAULT_ADDON_UPDATE_OPTIONS.parallelDownloads,
+      crcWorkers:
+        typeof crcWorkers === 'number' && Number.isInteger(crcWorkers) && crcWorkers > 0
+          ? Math.min(crcWorkers, 32)
+          : undefined,
       channel:
         channel === 'stable' || channel === 'beta' || channel === 'alpha'
           ? channel
@@ -427,6 +434,7 @@ export const useManagementStore = defineStore('management', () => {
     await Promise.all([
       setItem(STORAGE_KEYS.ADDON_UPDATE_INCLUDE_LIVERIES, addonUpdateOptions.value.includeLiveries),
       setItem(STORAGE_KEYS.ADDON_UPDATE_APPLY_BLACKLIST, addonUpdateOptions.value.applyBlacklist),
+      setItem(STORAGE_KEYS.ADDON_UPDATE_CRC_WORKERS, addonUpdateOptions.value.crcWorkers ?? 0),
       setItem(
         STORAGE_KEYS.ADDON_UPDATE_ROLLBACK_ON_FAILURE,
         addonUpdateOptions.value.rollbackOnFailure,
@@ -651,6 +659,7 @@ export const useManagementStore = defineStore('management', () => {
         checkOptions: {
           includeLiveries: addonUpdateOptions.value.includeLiveries,
           applyBlacklist: addonUpdateOptions.value.applyBlacklist,
+          crcWorkers: addonUpdateOptions.value.crcWorkers,
         },
         ...getAddonUpdateChannelOverrides(
           addonUpdateItemBetaPreferences.value,
@@ -910,13 +919,7 @@ export const useManagementStore = defineStore('management', () => {
       if (isCurrent() && plan.provider === 'manifest' && !options.freshInstall) {
         lastSkunkOperation.value = {
           key: addonUpdateItemKey(itemType, folderName),
-          status: plan.remoteLocked
-            ? 'locked'
-            : !plan.hasUpdate
-              ? 'current'
-              : plan.remoteVersion !== plan.localVersion
-                ? 'available'
-                : 'ready',
+          result: summarizeSkunkPlan(plan),
         }
       }
       return plan
@@ -961,7 +964,7 @@ export const useManagementStore = defineStore('management', () => {
       if (result.provider === 'manifest') {
         lastSkunkOperation.value = {
           key: addonUpdateItemKey(itemType, folderName),
-          status: 'updated',
+          result: { status: 'updated' },
         }
       }
       if (refreshInventory && itemType === 'aircraft') {

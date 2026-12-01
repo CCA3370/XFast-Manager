@@ -156,6 +156,7 @@ export const STORAGE_KEYS = {
   ADDON_UPDATE_APPLY_BLACKLIST: 'addonUpdateApplyBlacklist',
   ADDON_UPDATE_ROLLBACK_ON_FAILURE: 'addonUpdateRollbackOnFailure',
   ADDON_UPDATE_PARALLEL_DOWNLOADS: 'addonUpdateParallelDownloads',
+  ADDON_UPDATE_CRC_WORKERS: 'addonUpdateCrcWorkers',
   ADDON_UPDATE_CHANNEL: 'addonUpdateChannel',
   ADDON_UPDATE_FRESH_INSTALL: 'addonUpdateFreshInstall',
   ADDON_UPDATE_CHUNKED_DOWNLOAD_ENABLED: 'addonUpdateChunkedDownloadEnabled',

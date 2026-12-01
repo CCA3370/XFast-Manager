@@ -146,6 +146,32 @@ pub(super) async fn wait_if_needed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn overlapping_operations_queue_and_cancellation_stays_in_the_selected_folder() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["First", "Second"] {
+            std::fs::create_dir(root.path().join(name)).unwrap();
+        }
+        let first = root.path().join("First").canonicalize().unwrap();
+        let second = root.path().join("Second").canonicalize().unwrap();
+        let active = TaskControl::new();
+        let queued = TaskControl::new();
+        let other = TaskControl::new();
+        let permit = Operation::begin(&first, &active).await.unwrap();
+        let queued_op = Operation::begin(&first, &queued);
+        tokio::pin!(queued_op);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), &mut queued_op)
+                .await
+                .is_err()
+        );
+        let _other_op = Operation::begin(&second, &other).await.unwrap();
+        cancel_operation(root.path(), "other", "First").unwrap();
+        assert!(active.is_cancelled() && queued.is_cancelled() && !other.is_cancelled());
+        drop(permit);
+        assert!(queued_op.await.is_err());
+        assert!(Operation::begin(&first, &TaskControl::new()).await.is_ok());
+    }
     #[test]
     fn running_process_must_belong_to_selected_installation() {
         let root = Path::new("/sim/XP12");
