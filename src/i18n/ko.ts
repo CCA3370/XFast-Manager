@@ -222,7 +222,7 @@ export default {
     forgetConfirm:
       '‘{name}’의 기록과 백업을 영구적으로 삭제할까요? 항공기 파일은 그대로 유지되며 이 패치의 업데이트 보호는 해제됩니다.',
     recordRemoved: '‘{name}’의 패치 기록을 삭제했습니다',
-    skippedFiles: '변경되었거나 백업이 없는 파일 {count}개를 유지했습니다',
+    skippedFiles: '파일 {count}개를 건너뛰었습니다',
     refreshRecords: '패치 기록 새로고침',
     backupCleanupFailed: '복원은 검증했으나 백업을 삭제하지 못했습니다: {reason}',
     addedFiles: '추가된 파일 {count}개',

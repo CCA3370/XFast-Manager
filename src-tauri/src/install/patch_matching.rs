@@ -26,15 +26,13 @@ pub(super) fn path_key(path: &str) -> String {
     }
 }
 
-// XFast disables an ACF by renaming it to XFMA. Match the variant by name,
-// while the install planner preserves the actual disabled destination.
-fn aircraft_file_key(path: &str) -> String {
-    let mut key = path_key(path);
-    if key.to_ascii_lowercase().ends_with(".xfma") {
-        key.truncate(key.len() - ".xfma".len());
-        key.push_str(".acf");
-    }
-    key
+/// Aircraft management only renames model files directly inside the aircraft folder.
+pub(super) fn root_model_stem(path: &str) -> Option<&str> {
+    let (stem, ext) = path.rsplit_once('.')?;
+    (!stem.is_empty()
+        && !path.contains('/')
+        && (ext.eq_ignore_ascii_case("acf") || ext.eq_ignore_ascii_case("xfma")))
+    .then_some(stem)
 }
 
 fn include_entry(entry: &walkdir::DirEntry) -> bool {
@@ -101,9 +99,11 @@ pub(super) fn file_tree(dir: &Path) -> Result<HashSet<String>> {
     for entry in WalkDir::new(dir).into_iter().filter_entry(include_entry) {
         let entry = entry.with_context(|| format!("Cannot inspect aircraft {}", dir.display()))?;
         if entry.file_type().is_file() {
-            tree.insert(aircraft_file_key(
-                &entry.path().strip_prefix(dir)?.to_string_lossy(),
-            ));
+            let path = path_key(&entry.path().strip_prefix(dir)?.to_string_lossy());
+            tree.insert(match root_model_stem(&path) {
+                Some(stem) => format!("{stem}.acf"),
+                None => path,
+            });
         }
     }
     Ok(tree)
@@ -350,8 +350,16 @@ pub(super) fn rank_candidates(
     let queries: HashSet<String> = catalogue
         .values()
         .flatten()
-        .map(|path| aircraft_file_key(path))
+        .map(|path| path_key(path))
         .collect();
+    // The same flat archive name can be an aircraft model at the root or a
+    // literal asset in a subdirectory. Expand aliases only for the former.
+    let mut model_queries: HashMap<&str, Vec<&str>> = HashMap::new();
+    for path in &queries {
+        if let Some(stem) = root_model_stem(path) {
+            model_queries.entry(stem).or_default().push(path);
+        }
+    }
     // Index installed files by the relative suffixes present in the patch. This
     // also finds a patch whose root is itself an aircraft subdirectory, without
     // trying the Cartesian product of every archive and aircraft directory.
@@ -360,6 +368,14 @@ pub(super) fn rank_candidates(
         .map(|tree| {
             let mut index: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
             for path in tree {
+                if let Some(stem) = root_model_stem(path) {
+                    if let Some(queries) = model_queries.get(stem) {
+                        for &query in queries {
+                            index.entry(query).or_default().push(("", path));
+                        }
+                    }
+                    continue;
+                }
                 for offset in
                     std::iter::once(0).chain(path.match_indices('/').map(|(index, _)| index + 1))
                 {
@@ -398,7 +414,7 @@ pub(super) fn rank_candidates(
         for (offset, paths) in &catalogue {
             let mut destinations: BTreeMap<&str, AlignmentScore> = BTreeMap::new();
             for path in paths {
-                let key = aircraft_file_key(path);
+                let key = path_key(path);
                 let Some(matches) = index.get(key.as_str()) else {
                     continue;
                 };
@@ -513,4 +529,33 @@ pub(super) fn uncovered(files: &[String], prefixes: &[String]) -> Vec<String> {
         result.insert(entry.to_string());
     }
     result.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_detection_uses_variant_names_only_for_aircraft_root_files() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("extras")).unwrap();
+        fs::write(dir.path().join("Jet.xfma"), b"model").unwrap();
+        fs::write(dir.path().join("extras/part.xfma"), b"asset").unwrap();
+        let targets = [ProbeTarget {
+            folder_name: "Demo".into(),
+            display_name: "Demo".into(),
+            dir: dir.path().to_owned(),
+        }];
+        let candidate = |file: &str| {
+            rank_candidates(&[file.into()], &targets)
+                .unwrap()
+                .candidates
+                .remove(0)
+        };
+        assert_eq!(candidate("pack/Jet.acf").matched_count, 1);
+        assert_eq!(candidate("pack/part.acf").matched_count, 0);
+        let exact = candidate("pack/part.xfma");
+        assert_eq!(exact.matched_count, 1);
+        assert_eq!(exact.best_destination, "extras");
+    }
 }

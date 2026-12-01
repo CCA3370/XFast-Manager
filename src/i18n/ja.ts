@@ -222,7 +222,7 @@ export default {
     forgetConfirm:
       '「{name}」の記録とバックアップを完全に削除しますか？ 機体のファイルはそのまま残り、このパッチによる更新時の保護は終了します。',
     recordRemoved: '「{name}」のパッチ記録を削除しました',
-    skippedFiles: '変更済みまたはバックアップのないファイル {count} 件を保持しました',
+    skippedFiles: 'ファイル {count} 件をスキップしました',
     refreshRecords: 'パッチの記録を再読み込み',
     backupCleanupFailed: '復元は確認できましたが、バックアップの削除に失敗しました: {reason}',
     addedFiles: '追加ファイル {count} 件',

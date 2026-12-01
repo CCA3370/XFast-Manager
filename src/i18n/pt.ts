@@ -224,8 +224,7 @@ export default {
     forgetConfirm:
       'Remover permanentemente o registro e os backups de {name}? Os arquivos da aeronave serão mantidos como estão. Este patch deixará de protegê-los nas atualizações.',
     recordRemoved: 'Registro de {name} removido',
-    skippedFiles:
-      '{count} arquivo alterado ou sem backup foi preservado | {count} arquivos alterados ou sem backup foram preservados',
+    skippedFiles: '{count} arquivo ignorado | {count} arquivos ignorados',
     refreshRecords: 'Recarregar registros de patches',
     backupCleanupFailed: 'Restauração verificada, mas não foi possível excluir o backup: {reason}',
     addedFiles: '{count} arquivo adicionado | {count} arquivos adicionados',

@@ -25,7 +25,9 @@ pub use records::{
     forget_aircraft_patch, list_aircraft_backups, restore_aircraft_backup, set_patch_preservation,
     PatchBackupSession, PatchRestoreResult,
 };
-pub(crate) use records::{has_aircraft_records, patch_path_key, protected_patch_paths};
+pub(crate) use records::{
+    has_aircraft_records, patch_asset_key, patch_path_key, protected_patch_paths,
+};
 
 const MIN_RECOMMEND_MATCH: usize = 3;
 const MIN_RECOMMEND_RATIO: f64 = 0.25;
@@ -412,31 +414,19 @@ fn plan_patch(
             let Some(relative) = mapping_relative_file(file, &archive_sub) else {
                 continue;
             };
-            let mut destination = if dest_sub.is_empty() {
+            let relative = if dest_sub.is_empty() {
                 relative.to_string()
             } else {
                 format!("{dest_sub}/{relative}")
             };
-            let mut path = root.join(safe_relative_subpath(&destination)?);
-            if path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("acf"))
-                && !path.exists()
-            {
-                let disabled = path.with_extension("xfma");
-                if disabled.is_file() {
-                    destination = disabled
-                        .strip_prefix(root)?
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    path = disabled;
-                }
-            }
-            validate_destination(root, &path)?;
+            let path = resolve_target(root, &safe_relative_subpath(&relative)?)?;
             writes.push(PatchFileWrite {
                 archive_path: file.clone(),
-                destination,
-                overwrite: path.is_file(),
+                destination: path
+                    .strip_prefix(root)?
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                overwrite: target_is_file(&path)?,
             });
         }
         if writes.len() == start {
@@ -461,6 +451,45 @@ fn plan_patch(
     })
 }
 
+/// An aircraft-root model has one enabled/disabled identity. Inspect the actual
+/// directory entry to preserve its spelling and state, including on Linux.
+fn resolve_target(root: &Path, relative: &str) -> Result<PathBuf> {
+    let target = root.join(relative);
+    validate_destination(root, &target)?;
+    if matching::root_model_stem(relative).is_none() {
+        return Ok(target);
+    }
+    let key = patch_path_key(relative);
+    let mut found = None;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|s| patch_path_key(s) == key) {
+            continue;
+        }
+        let path = entry.path();
+        validate_destination(root, &path)?;
+        if found.replace(path).is_some() {
+            return Err(anyhow!(
+                "Multiple files match aircraft variant {relative}. Resolve the duplicate aircraft models before applying the patch."
+            ));
+        }
+    }
+    Ok(found.unwrap_or(target))
+}
+
+fn target_is_file(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !is_filesystem_link(&metadata) => Ok(true),
+        Ok(_) => Err(anyhow!(
+            "Patch destination is not a regular file: {}",
+            path.display()
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn validate_write_set(root: &Path, writes: &[PatchFileWrite]) -> Result<()> {
     if writes.is_empty() {
         return Err(anyhow!("No patch files selected"));
@@ -468,7 +497,7 @@ fn validate_write_set(root: &Path, writes: &[PatchFileWrite]) -> Result<()> {
     let mut destinations = BTreeSet::new();
     for write in writes {
         let relative = safe_relative_subpath(&write.destination)?;
-        if relative.is_empty() || !destinations.insert(matching::path_key(&relative)) {
+        if relative.is_empty() || !destinations.insert(patch_path_key(&relative)) {
             return Err(anyhow!(
                 "Patch mappings write the same or an invalid destination: {}",
                 write.destination
@@ -478,18 +507,13 @@ fn validate_write_set(root: &Path, writes: &[PatchFileWrite]) -> Result<()> {
     for write in writes {
         let dest = root.join(&write.destination);
         validate_destination(root, &dest)?;
-        if dest.exists() && !dest.is_file() {
-            return Err(anyhow!(
-                "Patch file conflicts with an existing path: {}",
-                dest.display()
-            ));
-        }
+        target_is_file(&dest)?;
         for parent in Path::new(&write.destination)
             .ancestors()
             .skip(1)
             .filter(|path| !path.as_os_str().is_empty())
         {
-            if destinations.contains(&matching::path_key(&parent.to_string_lossy()))
+            if destinations.contains(&patch_path_key(&parent.to_string_lossy()))
                 || root.join(parent).is_file()
             {
                 return Err(anyhow!(
@@ -738,8 +762,10 @@ pub(crate) fn apply_staged_patch(
                 file.archive_path
             ));
         }
-        let destination = root.join(&file.destination);
-        if destination.is_file() != file.overwrite {
+        let destination = resolve_target(root, &file.destination)?;
+        if destination != root.join(&file.destination)
+            || target_is_file(&destination)? != file.overwrite
+        {
             return Err(anyhow!(
                 "Aircraft files changed since the patch preview: {}",
                 destination.display()
@@ -754,10 +780,12 @@ pub(crate) fn apply_staged_patch(
     let session = root
         .join(records::RECORDS_DIR)
         .join(Uuid::parse_str(&task.id)?.to_string());
+    let planned_overwrites: Vec<_> = task.patch_files.iter().map(|file| file.overwrite).collect();
     let record = InstallRecord {
         dir: &session,
         name,
         keep_originals: task.patch_backup,
+        planned_overwrites: &planned_overwrites,
     };
     transact_patch_files(
         root,
@@ -768,7 +796,20 @@ pub(crate) fn apply_staged_patch(
             check_cancelled()?;
             replace_if_unchanged(source, dest, expected)
         },
-        check_cancelled,
+        || {
+            check_cancelled()?;
+            for file in &task.patch_files {
+                if matching::root_model_stem(&file.destination).is_some()
+                    && resolve_target(root, &file.destination)? != root.join(&file.destination)
+                {
+                    return Err(anyhow!(
+                        "Aircraft variant changed during patch installation: {}",
+                        file.destination
+                    ));
+                }
+            }
+            Ok(())
+        },
     )
 }
 
@@ -832,10 +873,12 @@ fn write_patch_files(
     backup: Option<&Path>,
     replace: impl Fn(&Path, &Path) -> Result<()>,
 ) -> Result<usize> {
+    let planned_overwrites: Vec<_> = writes.iter().map(|(_, dest)| dest.is_file()).collect();
     let record = backup.map(|dir| InstallRecord {
         dir,
         name: records::backup_name(dir.file_name().unwrap().to_str().unwrap()),
         keep_originals: true,
+        planned_overwrites: &planned_overwrites,
     });
     transact_patch_files(
         root,
@@ -907,7 +950,7 @@ fn transact_patch_files(
     let mut originals = Vec::with_capacity(edits.len());
     for (_, destination) in &edits {
         validate_destination(root, destination)?;
-        let snapshot = if destination.is_file() {
+        let snapshot = if target_is_file(destination)? {
             let path = snapshots.join(destination.strip_prefix(root)?);
             fs::create_dir_all(path.parent().unwrap())?;
             fs::copy(destination, &path)?;
@@ -915,11 +958,6 @@ fn transact_patch_files(
                 checksum: file_checksum(&path)?,
                 path,
             })
-        } else if destination.exists() {
-            return Err(anyhow!(
-                "Patch destination is not a file: {}",
-                destination.display()
-            ));
         } else {
             None
         };
@@ -1754,6 +1792,367 @@ mod tests {
         assert!(writes[0].overwrite);
     }
 
+    struct ClassificationFixture {
+        sim: tempfile::TempDir,
+        root: PathBuf,
+        archive: PathBuf,
+        staged: tempfile::TempDir,
+    }
+
+    impl ClassificationFixture {
+        fn new(existing: &[&str], members: &[&str]) -> Self {
+            use std::io::Write;
+            let sim = tempfile::tempdir().unwrap();
+            let root = sim.path().join("Aircraft/Demo");
+            for relative in std::iter::once(&"anchor.acf").chain(existing) {
+                let target = root.join(relative);
+                fs::create_dir_all(target.parent().unwrap()).unwrap();
+                fs::write(target, b"original").unwrap();
+            }
+            let root = fs::canonicalize(&root).unwrap();
+            let archive = sim.path().join("Patch.zip");
+            let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+            for member in members {
+                zip.start_file(
+                    format!("Wrapper/{member}"),
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+                zip.write_all(b"installed").unwrap();
+            }
+            zip.finish().unwrap();
+            let staged = tempfile::tempdir().unwrap();
+            zip::ZipArchive::new(fs::File::open(&archive).unwrap())
+                .unwrap()
+                .extract(staged.path())
+                .unwrap();
+            Self {
+                sim,
+                root,
+                archive,
+                staged,
+            }
+        }
+
+        fn task(&self, backup: bool) -> Result<InstallTask> {
+            let sim = self.sim.path().to_str().unwrap();
+            let mappings = vec![PatchMappingInput {
+                archive_subpath: "Wrapper".into(),
+                dest_subpath: String::new(),
+            }];
+            let preview = summarize_install(&self.archive, sim, "Demo", &mappings)?;
+            let mut tasks = build_install_tasks(
+                self.archive.to_str().unwrap(),
+                None,
+                sim,
+                "Demo",
+                mappings,
+                backup,
+                Some(&preview.plan_id),
+            )?;
+            Ok(tasks.pop().unwrap())
+        }
+
+        fn apply(&self, task: &InstallTask) -> Result<()> {
+            apply_staged_patch(
+                self.staged.path(),
+                &self.root,
+                task,
+                &crate::task_control::TaskControl::new(),
+            )
+        }
+
+        fn edit_inventory(&self, id: &str, edit: impl FnOnce(&mut serde_json::Value)) {
+            let path = self
+                .root
+                .join(records::RECORDS_DIR)
+                .join(id)
+                .join("installed.json");
+            let mut json = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            edit(&mut json);
+            fs::write(path, serde_json::to_vec(&json).unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn classification_preserves_enabled_root_variant_and_its_original() {
+        let fixture = ClassificationFixture::new(&["variant.acf"], &["variant.xfma"]);
+        let task = fixture.task(true).unwrap();
+        fixture.apply(&task).unwrap();
+        let sim = fixture.sim.path().to_str().unwrap();
+        let record = list_aircraft_backups(sim, "Demo").unwrap().pop().unwrap();
+        assert_eq!(
+            record
+                .files
+                .iter()
+                .map(|f| f.path.as_str())
+                .collect::<Vec<_>>(),
+            ["variant.acf"]
+        );
+        assert!(record.added_files.unwrap().is_empty());
+        assert!(task.patch_files[0].overwrite);
+        assert_eq!(
+            fs::read(fixture.root.join("variant.acf")).unwrap(),
+            b"installed"
+        );
+        assert!(!fixture.root.join("variant.xfma").exists());
+        restore_aircraft_backup(sim, "Demo", &task.id, true).unwrap();
+        assert_eq!(
+            fs::read(fixture.root.join("variant.acf")).unwrap(),
+            b"original"
+        );
+    }
+
+    #[test]
+    fn classification_rejects_both_inputs_for_one_root_variant() {
+        let fixture = ClassificationFixture::new(&[], &["variant.acf", "variant.xfma"]);
+        assert!(fixture.task(false).is_err());
+        assert!(!fixture.root.join("variant.acf").exists());
+        assert!(!fixture.root.join("variant.xfma").exists());
+        let ambiguous =
+            ClassificationFixture::new(&["variant.acf", "variant.xfma"], &["variant.acf"]);
+        assert!(ambiguous.task(true).is_err());
+    }
+
+    #[test]
+    fn classification_nested_extensions_are_distinct_and_restore_independently() {
+        let fixture = ClassificationFixture::new(&["extras/variant.xfma"], &["extras/variant.acf"]);
+        let task = fixture.task(true).unwrap();
+        fixture.apply(&task).unwrap();
+        let sim = fixture.sim.path().to_str().unwrap();
+        let record = list_aircraft_backups(sim, "Demo").unwrap().pop().unwrap();
+        assert_eq!(record.added_files.unwrap(), ["extras/variant.acf"]);
+        assert!(record.files.is_empty());
+        assert!(!task.patch_files[0].overwrite);
+        assert_eq!(
+            fs::read(fixture.root.join("extras/variant.xfma")).unwrap(),
+            b"original"
+        );
+        let protected = protected_patch_paths(&fixture.root).unwrap();
+        assert!(protected.contains(&patch_path_key("extras/variant.acf")));
+        assert!(!protected.contains(&patch_path_key("extras/variant.xfma")));
+        restore_aircraft_backup(sim, "Demo", &task.id, true).unwrap();
+        assert!(!fixture.root.join("extras/variant.acf").exists());
+        assert_eq!(
+            fs::read(fixture.root.join("extras/variant.xfma")).unwrap(),
+            b"original"
+        );
+    }
+
+    #[test]
+    fn classification_rechecks_variant_that_appears_during_extraction() {
+        let fixture = ClassificationFixture::new(&[], &["variant.acf"]);
+        let task = fixture.task(true).unwrap();
+        assert!(!task.patch_files[0].overwrite);
+        fs::write(fixture.root.join("variant.xfma"), b"disabled").unwrap();
+        assert!(fixture.apply(&task).is_err());
+        assert!(!fixture.root.join("variant.acf").exists());
+        assert_eq!(
+            fs::read(fixture.root.join("variant.xfma")).unwrap(),
+            b"disabled"
+        );
+        assert!(
+            list_aircraft_backups(fixture.sim.path().to_str().unwrap(), "Demo")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn classification_records_presence_for_each_install_even_without_retained_backups() {
+        let fixture = ClassificationFixture::new(
+            &["objects/same.obj"],
+            &["objects/same.obj", "paint/same.obj"],
+        );
+        let sim = fixture.sim.path().to_str().unwrap();
+        let first = fixture.task(false).unwrap();
+        fixture.apply(&first).unwrap();
+        let first_record = list_aircraft_backups(sim, "Demo").unwrap().pop().unwrap();
+        assert!(!first_record.has_backup);
+        assert_eq!(first_record.files[0].path, "objects/same.obj");
+        assert_eq!(first_record.added_files.unwrap(), ["paint/same.obj"]);
+        let second = fixture.task(true).unwrap();
+        assert!(second.patch_files.iter().all(|write| write.overwrite));
+        fixture.apply(&second).unwrap();
+        let records = list_aircraft_backups(sim, "Demo").unwrap();
+        assert_eq!(records[0].id, second.id);
+        assert_eq!(records[0].files.len(), 2);
+        assert!(records[0].added_files.as_ref().unwrap().is_empty());
+        restore_aircraft_backup(sim, "Demo", &second.id, true).unwrap();
+        let result = restore_aircraft_backup(sim, "Demo", &first.id, true).unwrap();
+        assert_eq!((result.skipped_count, result.removed_count), (1, 1));
+        assert!(fixture.root.join("objects/same.obj").is_file());
+        assert!(!fixture.root.join("paint/same.obj").exists());
+    }
+
+    #[test]
+    fn classification_incomplete_inventory_cannot_remove_an_overwritten_file() {
+        let fixture = ClassificationFixture::new(&["piece.obj"], &["piece.obj"]);
+        let task = fixture.task(true).unwrap();
+        fixture.apply(&task).unwrap();
+        let sim = fixture.sim.path().to_str().unwrap();
+        let session = fixture.root.join(records::RECORDS_DIR).join(&task.id);
+        fixture.edit_inventory(&task.id, |json| {
+            json["files"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("original")
+                .unwrap();
+        });
+        let outcome = restore_aircraft_backup(sim, "Demo", &task.id, true);
+        assert!(
+            outcome.is_err(),
+            "incomplete classification allowed deletion of an original file"
+        );
+        assert_eq!(
+            fs::read(fixture.root.join("piece.obj")).unwrap(),
+            b"installed"
+        );
+        assert_eq!(
+            fs::read(session.join("files/piece.obj")).unwrap(),
+            b"original"
+        );
+        assert!(list_aircraft_backups(sim, "Demo").unwrap()[0]
+            .error
+            .is_some());
+        fixture.edit_inventory(&task.id, |json| {
+            json["files"][0]["original"] = serde_json::Value::Null
+        });
+        assert!(restore_aircraft_backup(sim, "Demo", &task.id, true).is_err());
+        assert_eq!(
+            fs::read(session.join("files/piece.obj")).unwrap(),
+            b"original"
+        );
+    }
+
+    #[test]
+    fn classification_snapshot_must_match_the_reviewed_add_or_overwrite() {
+        for was_present in [false, true] {
+            let existing = if was_present { &["piece.obj"][..] } else { &[] };
+            let fixture = ClassificationFixture::new(existing, &["piece.obj"]);
+            let task = fixture.task(false).unwrap();
+            let target = fixture.root.join("piece.obj");
+            let dir = fixture.root.join(records::RECORDS_DIR).join(&task.id);
+            let approved = [task.patch_files[0].overwrite];
+            assert_eq!(approved, [was_present]);
+            // Simulate the captured snapshot differing from the just-checked preview.
+            if was_present {
+                fs::remove_file(&target).unwrap();
+            } else {
+                fs::write(&target, b"outside change").unwrap();
+            }
+            let writes = [(
+                fixture.staged.path().join("Wrapper/piece.obj"),
+                target.clone(),
+            )];
+            let record = InstallRecord {
+                dir: &dir,
+                name: "Patch",
+                keep_originals: false,
+                planned_overwrites: &approved,
+            };
+            let error = transact_patch_files(
+                &fixture.root,
+                &writes,
+                &[],
+                Some(record),
+                replace_if_unchanged,
+                || Ok(()),
+            )
+            .unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("changed since the patch preview"));
+            assert!(!dir.exists());
+            if was_present {
+                assert!(!target.exists());
+            } else {
+                assert_eq!(fs::read(target).unwrap(), b"outside change");
+            }
+        }
+    }
+
+    #[test]
+    fn classification_old_additions_never_remove_an_identical_preexisting_root_model() {
+        for legacy in [false, true] {
+            let fixture = ClassificationFixture::new(&[], &["variant.xfma"]);
+            let task = fixture.task(true).unwrap();
+            fixture.apply(&task).unwrap();
+            let session = fixture.root.join(records::RECORDS_DIR).join(&task.id);
+            if legacy {
+                let hash = file_checksum(&fixture.root.join("variant.xfma")).unwrap();
+                fs::write(
+                    session.join("manifest_legacy.json"),
+                    serde_json::to_vec(&serde_json::json!({
+                        "entries": [], "added_files": [{"path": "variant.xfma", "checksum": hash}]
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+                fs::remove_file(session.join("installed.json")).unwrap();
+            } else {
+                fixture.edit_inventory(&task.id, |json| json["version"] = 1.into());
+            }
+            // An earlier installer could create the disabled name alongside an
+            // identical active original. Only the added file has since been removed.
+            fs::write(fixture.root.join("variant.acf"), b"installed").unwrap();
+            fs::remove_file(fixture.root.join("variant.xfma")).unwrap();
+            let result = restore_aircraft_backup(
+                fixture.sim.path().to_str().unwrap(),
+                "Demo",
+                &task.id,
+                true,
+            )
+            .unwrap();
+            assert_eq!((result.removed_count, result.skipped_count), (0, 1));
+            assert_eq!(
+                fs::read(fixture.root.join("variant.acf")).unwrap(),
+                b"installed"
+            );
+        }
+    }
+
+    #[test]
+    fn classification_newly_added_root_model_can_be_removed_after_disabling_it() {
+        let fixture = ClassificationFixture::new(&[], &["variant.acf"]);
+        let task = fixture.task(false).unwrap();
+        fixture.apply(&task).unwrap();
+        fs::rename(
+            fixture.root.join("variant.acf"),
+            fixture.root.join("variant.xfma"),
+        )
+        .unwrap();
+        let result =
+            restore_aircraft_backup(fixture.sim.path().to_str().unwrap(), "Demo", &task.id, true)
+                .unwrap();
+        assert_eq!((result.removed_count, result.skipped_count), (1, 0));
+        assert!(!fixture.root.join("variant.xfma").exists());
+    }
+
+    #[test]
+    fn classification_historical_paired_inventory_restores_both_physical_names_separately() {
+        let fixture = ClassificationFixture::new(&["variant.acf"], &["variant.acf", "other.obj"]);
+        let task = fixture.task(true).unwrap();
+        fixture.apply(&task).unwrap();
+        // Earlier versions accepted both physical forms in the same mapping.
+        fixture.edit_inventory(&task.id, |json| {
+            json["version"] = 1.into();
+            let files = json["files"].as_array_mut().unwrap();
+            let added = files.iter_mut().find(|f| f["path"] == "other.obj").unwrap();
+            added["path"] = "variant.xfma".into();
+        });
+        fs::remove_file(fixture.root.join("other.obj")).unwrap();
+        let result =
+            restore_aircraft_backup(fixture.sim.path().to_str().unwrap(), "Demo", &task.id, true)
+                .unwrap();
+        assert_eq!((result.restored_count, result.removed_count), (1, 0));
+        assert_eq!(
+            fs::read(fixture.root.join("variant.acf")).unwrap(),
+            b"original"
+        );
+        assert!(!fixture.root.join("variant.xfma").exists());
+    }
+
     #[test]
     fn preview_reflects_the_selected_destination_for_each_mapping() {
         let ac = make_aircraft(&["objects/deep/v2/panel.obj", "objects/deep/v2/old.obj"]);
@@ -2433,6 +2832,7 @@ mod tests {
             dir: &dir,
             name: "Sound work v2",
             keep_originals: false,
+            planned_overwrites: &[true, false, false],
         };
         transact_patch_files(
             &root,
@@ -2481,6 +2881,7 @@ mod tests {
             dir: &dir,
             name: "custom pack",
             keep_originals: false,
+            planned_overwrites: &[true, false, false],
         };
         let error = transact_patch_files(
             &root,
@@ -2552,6 +2953,7 @@ mod tests {
             dir: &dest,
             name: "Attempt",
             keep_originals: false,
+            planned_overwrites: &[true, false],
         };
         let error = transact_patch_files(
             &root,
@@ -2610,6 +3012,7 @@ mod tests {
             dir: &dest,
             name: "Patch",
             keep_originals: false,
+            planned_overwrites: &[false],
         };
         let abandoned = record.create_journal(&root).unwrap();
         assert!(list_aircraft_backups(sim, "Test").unwrap().is_empty());

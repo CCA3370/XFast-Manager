@@ -225,8 +225,7 @@ export default {
     forgetConfirm:
       '¿Quieres eliminar definitivamente el registro y las copias de {name}? Los archivos del avión seguirán como están y este parche dejará de protegerlos al actualizar.',
     recordRemoved: 'Se eliminó el registro de {name}',
-    skippedFiles:
-      'Se conservó {count} archivo modificado o sin copia de seguridad | Se conservaron {count} archivos modificados o sin copia de seguridad',
+    skippedFiles: 'Se omitió {count} archivo | Se omitieron {count} archivos',
     refreshRecords: 'Volver a cargar los registros',
     backupCleanupFailed: 'Restauración verificada, pero no se pudo eliminar la copia: {reason}',
     addedFiles: '{count} archivo añadido | {count} archivos añadidos',

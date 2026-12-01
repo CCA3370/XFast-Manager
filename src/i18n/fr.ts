@@ -226,8 +226,7 @@ export default {
     forgetConfirm:
       'Supprimer définitivement la fiche et les sauvegardes de {name} ? Les fichiers de l’avion resteront tels quels. Ce correctif cessera de les protéger lors des mises à jour.',
     recordRemoved: 'La fiche de {name} a été supprimée',
-    skippedFiles:
-      '{count} fichier modifié ou sans sauvegarde a été conservé | {count} fichiers modifiés ou sans sauvegarde ont été conservés',
+    skippedFiles: '{count} fichier ignoré | {count} fichiers ignorés',
     refreshRecords: 'Recharger les fiches',
     backupCleanupFailed:
       'Restauration vérifiée, mais la suppression de la sauvegarde a échoué : {reason}',

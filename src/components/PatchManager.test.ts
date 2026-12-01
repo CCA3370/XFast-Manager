@@ -162,7 +162,7 @@ describe('aircraft patch management', () => {
     await button(en.common.confirm).trigger('click')
     await flushPromises()
     expect(api.revertPatch).toHaveBeenCalledWith('/xp', 'Vendor/Jet', 'lights-1', true)
-    expect(view.text()).toContain('Kept 1 file that changed or had no backup')
+    expect(view.text()).toContain('Skipped 1 file')
     expect(view.text()).toContain(older.name)
     expect(button(en.patch.restorePatch).element.disabled).toBe(false)
     expect(wrapper.emitted('changed')).toEqual([['restore']])

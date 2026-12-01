@@ -2826,6 +2826,46 @@ mod tests {
         assert_eq!(nested.ignored_files, ["paint"]);
     }
 
+    #[test]
+    fn only_aircraft_root_models_share_protection_across_enabled_and_disabled_names() {
+        let xp = tempfile::tempdir().unwrap();
+        let root = xp.path();
+        let folder = "Vendor/Demo";
+        let aircraft = root.join("Aircraft").join(folder);
+        write_fixture(&aircraft, "plane.xfma", "disabled");
+        install_test_patch(
+            root,
+            folder,
+            &[("plane.acf", "model"), ("parts/part.xfma", "asset")],
+        );
+
+        let protection = patches::Protection::at_target(&aircraft, true).unwrap();
+        assert!(protection.contains("plane.acf") && protection.contains("plane.xfma"));
+        assert!(protection.contains("parts/part.xfma"));
+        assert!(!protection.contains("parts/part.acf"));
+
+        let parts = patches::Protection::at_target(&aircraft.join("parts"), true).unwrap();
+        assert!(parts.contains("part.xfma"));
+        assert!(!parts.contains("part.acf"));
+
+        let mut collection = patches::Protection::default();
+        collection
+            .include_members(
+                aircraft.parent().unwrap(),
+                &RemoteManifest {
+                    blacklist: HashSet::from([
+                        "Demo/plane.xfma".into(),
+                        "Demo/parts/part.xfma".into(),
+                    ]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(collection.contains("Demo/plane.acf") && collection.contains("Demo/plane.xfma"));
+        assert!(collection.contains("Demo/parts/part.xfma"));
+        assert!(!collection.contains("Demo/parts/part.acf"));
+    }
+
     #[tokio::test]
     async fn patched_updater_config_keeps_its_bytes_while_other_content_is_repaired() {
         let server = TestHttpServer::start(Arc::new(|req| {

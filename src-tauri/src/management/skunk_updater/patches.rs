@@ -1,5 +1,5 @@
 use super::{is_protected_path, RemoteManifest};
-use crate::patch::{patch_path_key, protected_patch_paths};
+use crate::patch::{patch_asset_key, patch_path_key, protected_patch_paths};
 use crate::patch_activity::{is_internal_component, RECORDS_DIR};
 use anyhow::{anyhow, Result};
 use std::collections::HashSet;
@@ -10,6 +10,7 @@ use std::path::Path;
 #[derive(Debug, Default)]
 pub(super) struct Protection {
     paths: HashSet<String>,
+    aircraft_roots: HashSet<String>,
 }
 
 fn has_records_dir(root: &Path) -> Result<bool> {
@@ -46,8 +47,9 @@ impl Protection {
             if !has_records_dir(aircraft)? {
                 continue;
             }
-            let prefix = patch_path_key(&target.strip_prefix(aircraft)?.to_string_lossy());
+            let prefix = patch_asset_key(&target.strip_prefix(aircraft)?.to_string_lossy());
             let prefix = if prefix.is_empty() {
+                protection.aircraft_roots.insert(String::new());
                 prefix
             } else {
                 format!("{prefix}/")
@@ -88,17 +90,39 @@ impl Protection {
                     continue;
                 }
                 let folder = crate::path_utils::validate_child_path(target, &folder)?;
-                let prefix = patch_path_key(prefix);
+                let prefix = patch_asset_key(prefix);
                 for path in recorded_paths(&folder)? {
                     self.paths.insert(format!("{prefix}/{path}"));
                 }
+                self.aircraft_roots.insert(prefix);
             }
         }
         Ok(())
     }
 
     pub(super) fn contains(&self, rel: &str) -> bool {
-        !self.paths.is_empty() && self.paths.contains(&patch_path_key(rel))
+        if self.paths.is_empty() {
+            return false;
+        }
+        let path = patch_asset_key(rel);
+        if self.paths.contains(&path) {
+            return true;
+        }
+        // A depot can own a collection or just a subfolder of an aircraft.
+        // Only filenames directly under a recorded aircraft have a disabled alias.
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
+        if !self.aircraft_roots.contains(parent) {
+            return false;
+        }
+        let model = patch_path_key(name);
+        if model == name {
+            return false;
+        }
+        if parent.is_empty() {
+            self.paths.contains(&model)
+        } else {
+            self.paths.contains(&format!("{parent}/{model}"))
+        }
     }
 
     pub(super) fn protects_channel_state(&self) -> bool {

@@ -1,7 +1,7 @@
 //! Per-aircraft patch inventories and recovery journals.
 use super::{
     copy_next_to, current_checksum, file_checksum, matching, replace_if_unchanged,
-    resolve_aircraft_dir_by_name, safe_relative_subpath, transact_patch_files,
+    resolve_aircraft_dir_by_name, resolve_target, safe_relative_subpath, transact_patch_files,
     validate_destination, validate_destination_inner, Snapshot,
 };
 use anyhow::{anyhow, bail, Context, Result};
@@ -155,6 +155,9 @@ struct InstalledPatch {
 struct InstalledFile {
     path: String,
     checksum: String,
+    // Native inventories write an explicit null for additions. A missing field is a
+    // damaged inventory and must never authorize removal of an original.
+    #[serde(deserialize_with = "Option::<Original>::deserialize")]
     original: Option<Original>,
 }
 
@@ -168,6 +171,7 @@ pub(super) struct InstallRecord<'a> {
     pub dir: &'a Path,
     pub name: &'a str,
     pub keep_originals: bool,
+    pub planned_overwrites: &'a [bool],
 }
 
 impl InstallRecord<'_> {
@@ -200,6 +204,19 @@ impl InstallRecord<'_> {
         writes: &[(PathBuf, PathBuf)],
         originals: &[Option<Snapshot>],
     ) -> Result<()> {
+        if writes.len() != originals.len() || writes.len() != self.planned_overwrites.len() {
+            bail!("The patch write plan does not match its file snapshots");
+        }
+        for (((_, target), original), approved) in
+            writes.iter().zip(originals).zip(self.planned_overwrites)
+        {
+            if original.is_some() != *approved {
+                bail!(
+                    "Aircraft files changed since the patch preview: {}",
+                    target.display()
+                );
+            }
+        }
         let previous = catalog(root)?;
         if previous
             .iter()
@@ -238,7 +255,7 @@ impl InstallRecord<'_> {
             })
             .collect::<Result<_>>()?;
         let record = InstalledPatch {
-            version: 1,
+            version: 2,
             name: self.name.to_string(),
             timestamp: SystemTime::now()
                 .duration_since(UNIX_EPOCH)?
@@ -305,6 +322,7 @@ struct Contents {
     files: Vec<RestoreFile>,
     added_files: Option<Vec<AddedFile>>,
     has_backup: bool,
+    added_models_follow_renames: bool,
     name: String,
     timestamp: Option<u64>,
     sequence: Option<u64>,
@@ -461,20 +479,21 @@ pub(crate) fn has_aircraft_records(root: &Path) -> bool {
     })
 }
 
-/// The updater and patch stack compare the same logical ACF when XFast changes
-/// its enabled state by renaming it. Linux keeps case-distinct asset paths.
-pub(crate) fn patch_path_key(path: &str) -> String {
+pub(crate) fn patch_asset_key(path: &str) -> String {
     let mut key = matching::path_key(path);
     if cfg!(target_os = "macos") {
         key = key.to_lowercase();
     }
-    if let Some(dot) = key.rfind('.') {
-        if key[dot..].eq_ignore_ascii_case(".acf") || key[dot..].eq_ignore_ascii_case(".xfma") {
-            key.truncate(dot);
-            key.push_str(".acf");
-        }
-    }
     key
+}
+
+/// Only aircraft-root models can be enabled or disabled in aircraft management.
+pub(crate) fn patch_path_key(path: &str) -> String {
+    let key = patch_asset_key(path);
+    match matching::root_model_stem(&key) {
+        Some(stem) => format!("{stem}.acf"),
+        None => key,
+    }
 }
 
 fn preservation_enabled(root: &Path, dir: &Path) -> Result<bool> {
@@ -650,9 +669,9 @@ fn validate_record_path(path: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_relative(path: &str, seen: &mut HashSet<String>) -> Result<()> {
+fn check_relative(path: &str, seen: &mut HashSet<String>, key: fn(&str) -> String) -> Result<()> {
     validate_record_path(path)?;
-    if !seen.insert(matching::path_key(path)) {
+    if !seen.insert(key(path)) {
         bail!("Invalid or duplicate file in the patch inventory: {path}");
     }
     Ok(())
@@ -691,7 +710,7 @@ fn read_contents(root: &Path, dir: &Path, interrupted: bool, verify: bool) -> Re
     };
     let record: InstalledPatch =
         serde_json::from_slice(&bytes).context("Invalid installed patch inventory")?;
-    if record.version != 1
+    if !matches!(record.version, 1 | 2)
         || record.sequence == 0
         || record.name.is_empty()
         || record.files.is_empty()
@@ -707,8 +726,13 @@ fn read_contents(root: &Path, dir: &Path, interrupted: bool, verify: bool) -> Re
     let mut files = Vec::new();
     let mut added = Vec::new();
     let mut seen = HashSet::new();
+    let path_key = if record.version == 1 {
+        patch_asset_key
+    } else {
+        patch_path_key
+    };
     for file in record.files {
-        check_relative(&file.path, &mut seen)?;
+        check_relative(&file.path, &mut seen, path_key)?;
         if !valid_sha(&file.checksum) {
             bail!("Invalid installed file checksum: {}", file.path);
         }
@@ -732,6 +756,12 @@ fn read_contents(root: &Path, dir: &Path, interrupted: bool, verify: bool) -> Re
                 },
             });
         } else {
+            if has_backup && snapshots.join(&file.path).try_exists()? {
+                bail!(
+                    "File marked as added has a retained original snapshot: {}",
+                    file.path
+                );
+            }
             added.push(AddedFile {
                 path: file.path,
                 checksum: file.checksum,
@@ -747,6 +777,7 @@ fn read_contents(root: &Path, dir: &Path, interrupted: bool, verify: bool) -> Re
         timestamp: Some(record.timestamp),
         sequence: Some(record.sequence),
         has_backup,
+        added_models_follow_renames: record.version >= 2,
     })
 }
 
@@ -820,7 +851,7 @@ fn read_legacy(root: &Path, dir: &Path, verify: bool) -> Result<Contents> {
             } else {
                 entry.checksum
             };
-            let key = matching::path_key(&path);
+            let key = patch_asset_key(&path);
             if let Some(&index) = originals_by_path.get(&key) {
                 // Per-mapping legacy manifests could reference the same snapshot
                 // more than once. All supplied original hashes must agree.
@@ -850,7 +881,7 @@ fn read_legacy(root: &Path, dir: &Path, verify: bool) -> Result<Contents> {
     }
     if let Some(added) = &mut added_files {
         for file in &*added {
-            check_relative(&file.path, &mut seen)?;
+            check_relative(&file.path, &mut seen, patch_asset_key)?;
             if !valid_sha(&file.checksum) {
                 bail!("Invalid added file checksum: {}", file.path);
             }
@@ -868,33 +899,22 @@ fn read_legacy(root: &Path, dir: &Path, verify: bool) -> Result<Contents> {
         timestamp,
         sequence: None,
         has_backup: true,
+        added_models_follow_renames: false,
     })
 }
 
-fn current_target(root: &Path, relative: &str) -> Result<PathBuf> {
+fn current_target(root: &Path, relative: &str, exact_models: &HashSet<String>) -> Result<PathBuf> {
+    // Existing records may have installed both physical names separately. When
+    // the recorded name is present, restore that exact file.
     let target = root.join(relative);
     validate_destination(root, &target)?;
-    if !relative.contains('/') && !target.try_exists()? {
-        let ext = target
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or("");
-        let alt = if ext.eq_ignore_ascii_case("acf") {
-            Some("xfma")
-        } else if ext.eq_ignore_ascii_case("xfma") {
-            Some("acf")
-        } else {
-            None
-        };
-        if let Some(alt) = alt {
-            let alternate = target.with_extension(alt);
-            validate_destination(root, &alternate)?;
-            if alternate.is_file() {
-                return Ok(alternate);
-            }
-        }
+    if target.try_exists()?
+        || matching::root_model_stem(relative).is_none()
+        || exact_models.contains(&patch_path_key(relative))
+    {
+        return Ok(target);
     }
-    Ok(target)
+    resolve_target(root, relative)
 }
 
 pub fn restore_aircraft_backup(
@@ -926,10 +946,10 @@ pub(super) fn revert_patch(
         .into_iter()
         .find(|s| s.id == id)
         .context("Patch record not found")?;
-    if let Some(error) = session.error {
+    if let Some(error) = &session.error {
         bail!("{error}");
     }
-    if let Some(blocker) = session.blocked_by {
+    if let Some(blocker) = &session.blocked_by {
         bail!("Resolve '{blocker}' before restoring this patch");
     }
     let contents = read_contents(root, dir, session.interrupted, true)?;
@@ -943,6 +963,15 @@ pub(super) fn revert_patch(
     if (!contents.has_backup || contents.files.is_empty()) && !(remove_added_files && any_added) {
         bail!("No original snapshots to restore. Remove recorded additions or forget this patch.");
     }
+    // Older installs could record both physical forms of a model. If one is
+    // now missing, its sibling still belongs to its own inventory entry.
+    let mut variants = HashSet::new();
+    let exact_models = session
+        .paths()
+        .filter(|path| matching::root_model_stem(path).is_some())
+        .map(|path| patch_path_key(path))
+        .filter(|key| !variants.insert(key.clone()))
+        .collect();
     let mut result = PatchRestoreResult::default();
     let mut writes = Vec::new();
     let mut expected_current = HashMap::new();
@@ -952,7 +981,7 @@ pub(super) fn revert_patch(
             result.skipped_count += 1;
             continue;
         };
-        let target = current_target(root, &file.info.path)?;
+        let target = current_target(root, &file.info.path, &exact_models)?;
         let original = file
             .original_checksum
             .context("Missing original checksum")?;
@@ -984,10 +1013,17 @@ pub(super) fn revert_patch(
             .added_files
             .context("This backup does not track files added by the patch")?;
         for file in added {
-            let Ok(target) = current_target(root, &file.path) else {
+            let Ok(target) = current_target(root, &file.path, &exact_models) else {
                 result.skipped_count += 1;
                 continue;
             };
+            // V1 and legacy installers could add one physical form alongside a
+            // pre-existing model. Its sibling is not safe to remove, even when
+            // it contains the same bytes.
+            if !contents.added_models_follow_renames && target != root.join(&file.path) {
+                result.skipped_count += 1;
+                continue;
+            }
             match fs::symlink_metadata(&target) {
                 Ok(metadata)
                     if metadata.is_file()
@@ -1021,7 +1057,7 @@ pub(super) fn revert_patch(
                 .replace('\\', "/");
             let temp = copy_next_to(source, target)?;
             let written = file_checksum(temp.path())?;
-            if current_target(root, &relative)? != target {
+            if current_target(root, &relative, &exact_models)? != target {
                 bail!("Aircraft variant changed during restore: {relative}");
             }
             temp.persist_noclobber(target)

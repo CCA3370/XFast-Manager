@@ -224,8 +224,7 @@ export default {
     forgetConfirm:
       '{name} dauerhaft aus der Liste entfernen und die Sicherungen löschen? Die aktuellen Flugzeugdateien bleiben erhalten. Der Update-Schutz durch diesen Patch endet.',
     recordRemoved: 'Patch-Eintrag für {name} entfernt',
-    skippedFiles:
-      '{count} geänderte oder nicht gesicherte Datei beibehalten | {count} geänderte oder nicht gesicherte Dateien beibehalten',
+    skippedFiles: '{count} Datei übersprungen | {count} Dateien übersprungen',
     refreshRecords: 'Patch-Einträge neu laden',
     backupCleanupFailed:
       'Wiederherstellung geprüft, aber Sicherung konnte nicht gelöscht werden: {reason}',

@@ -221,8 +221,7 @@ export default {
     forgetConfirm:
       'Permanently remove the record for {name} and delete its backups? The files on the aircraft stay as they are. This patch will stop protecting them during updates.',
     recordRemoved: 'Removed the patch record for {name}',
-    skippedFiles:
-      'Kept {count} file that changed or had no backup | Kept {count} files that changed or had no backup',
+    skippedFiles: 'Skipped {count} file | Skipped {count} files',
     refreshRecords: 'Reload patch records',
     backupCleanupFailed: 'Restore verified, but backup deletion failed: {reason}',
     addedFiles: '{count} added file | {count} added files',

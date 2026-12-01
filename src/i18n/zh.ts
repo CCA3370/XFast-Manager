@@ -211,7 +211,7 @@ export default {
     forgetConfirm:
       '确定永久移除“{name}”的记录并删除其备份吗？机模当前的文件会保留，此补丁的更新保护将结束。',
     recordRemoved: '已移除“{name}”的补丁记录',
-    skippedFiles: '已保留 {count} 个后来被改动或未备份的文件',
+    skippedFiles: '已跳过 {count} 个文件',
     refreshRecords: '重新加载补丁记录',
     backupCleanupFailed: '恢复已校验，但未能完全删除备份：{reason}',
     addedFiles: '新增文件（{count}）',
