@@ -185,10 +185,13 @@ export default {
     Patch: 'Correção',
   },
   patch: {
+    actionHelpLabel: 'Sobre “{action}”',
     recoveryFiles: 'Arquivos temporários de recuperação',
     recoveryHint:
       'Uma operação de patch interrompida deixou cópias temporárias. Mantenha-as para recuperação manual ou exclua-as para liberar espaço.',
     cleanupButton: 'Excluir cópias temporárias',
+    cleanupHelp:
+      'Guarde primeiro as cópias de que possa precisar para a recuperação. Apenas as cópias temporárias selecionadas serão excluídas. Os arquivos atuais da aeronave e os demais registros de patches serão mantidos.',
     cleanupConfirm:
       'Excluir permanentemente as cópias temporárias de recuperação de {name}? Os arquivos da aeronave e os demais registros de patches serão preservados.',
     recoveryCleared: 'Cópias temporárias de recuperação de {name} excluídas',
@@ -215,7 +218,9 @@ export default {
     restorePatch: 'Restaurar patch',
     afterRestore:
       'Após a verificação, o registro, os backups e a proteção deste patch serão removidos.',
-    forgetPatch: 'Esquecer patch',
+    forgetPatch: 'Remover registro',
+    forgetHelp:
+      'O registro e as cópias dos arquivos originais salvas nele serão excluídos. Não será mais possível restaurar arquivos a partir desse registro. Os arquivos atuais da aeronave serão mantidos. O SkunkCrafts poderá atualizar os arquivos deste patch, exceto os que ainda estiverem protegidos por outro patch.',
     forgetConfirm:
       'Remover permanentemente o registro e os backups de {name}? Os arquivos da aeronave serão mantidos como estão. Este patch deixará de protegê-los nas atualizações.',
     recordRemoved: 'Registro de {name} removido',

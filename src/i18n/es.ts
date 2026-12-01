@@ -186,10 +186,13 @@ export default {
     Patch: 'Parche',
   },
   patch: {
+    actionHelpLabel: 'Acerca de «{action}»',
     recoveryFiles: 'Archivos temporales de recuperación',
     recoveryHint:
       'Una operación de parche interrumpida dejó copias temporales. Puedes conservarlas para una recuperación manual o eliminarlas para liberar espacio.',
     cleanupButton: 'Eliminar copias temporales',
+    cleanupHelp:
+      'Guarda primero las copias que puedas necesitar para la recuperación. Solo se eliminan las copias temporales seleccionadas. Se conservan los archivos actuales del avión y los demás registros de parches.',
     cleanupConfirm:
       '¿Eliminar definitivamente las copias temporales de recuperación de {name}? Los archivos del avión y los demás registros de parches se conservarán.',
     recoveryCleared: 'Se eliminaron las copias temporales de recuperación de {name}',
@@ -216,7 +219,9 @@ export default {
     restorePatch: 'Restaurar parche',
     afterRestore:
       'Tras la verificación se eliminarán el registro, las copias de seguridad y la protección de este parche.',
-    forgetPatch: 'Olvidar parche',
+    forgetPatch: 'Eliminar registro',
+    forgetHelp:
+      'Se eliminan el registro y las copias de los originales guardadas en él. Ya no podrás restaurar archivos desde este registro. Los archivos actuales del avión se conservan. SkunkCrafts podrá actualizar los archivos de este parche salvo que otro parche los proteja.',
     forgetConfirm:
       '¿Quieres eliminar definitivamente el registro y las copias de {name}? Los archivos del avión seguirán como están y este parche dejará de protegerlos al actualizar.',
     recordRemoved: 'Se eliminó el registro de {name}',

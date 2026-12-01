@@ -185,10 +185,13 @@ export default {
     Patch: '패치',
   },
   patch: {
+    actionHelpLabel: '‘{action}’ 도움말',
     recoveryFiles: '임시 복구 파일',
     recoveryHint:
       '패치 작업이 중단되면서 임시 복사본이 남았습니다. 수동 복구용으로 보관하거나 삭제하여 디스크 공간을 확보할 수 있습니다.',
     cleanupButton: '임시 복사본 삭제',
+    cleanupHelp:
+      '복구에 필요한 복사본은 먼저 다른 곳에 보관하세요. 선택한 임시 복구 복사본만 삭제합니다. 현재 항공기 파일과 다른 패치 기록은 그대로 유지됩니다.',
     cleanupConfirm:
       '‘{name}’의 임시 복구 복사본을 영구적으로 삭제할까요? 항공기 파일과 다른 패치 기록은 유지됩니다.',
     recoveryCleared: '‘{name}’의 임시 복구 복사본을 삭제했습니다',
@@ -214,6 +217,8 @@ export default {
     restorePatch: '패치 복원',
     afterRestore: '확인 후 패치 기록과 백업을 삭제하고 이 패치의 업데이트 보호를 해제합니다.',
     forgetPatch: '패치 기록 삭제',
+    forgetHelp:
+      '이 기록과 여기에 보관한 원본 파일의 백업을 삭제합니다. 이후 이 기록으로는 파일을 복원할 수 없습니다. 현재 항공기 파일은 그대로 유지됩니다. 이후 SkunkCrafts는 이 패치의 파일을 업데이트할 수 있으며, 다른 패치가 계속 보호하는 파일은 건너뜁니다.',
     forgetConfirm:
       '‘{name}’의 기록과 백업을 영구적으로 삭제할까요? 항공기 파일은 그대로 유지되며 이 패치의 업데이트 보호는 해제됩니다.',
     recordRemoved: '‘{name}’의 패치 기록을 삭제했습니다',

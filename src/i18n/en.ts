@@ -183,10 +183,13 @@ export default {
     Patch: 'Patch',
   },
   patch: {
+    actionHelpLabel: 'About “{action}”',
     recoveryFiles: 'Temporary recovery files',
     recoveryHint:
       'An interrupted patch operation left temporary copies. You can keep them for manual recovery or delete them to free disk space.',
     cleanupButton: 'Delete temporary copies',
+    cleanupHelp:
+      'First save any copies you may need for recovery. Only the selected temporary copies will be deleted. Your current aircraft files and other patch records stay in place.',
     cleanupConfirm:
       'Permanently delete the temporary recovery copies for {name}? The aircraft files and other patch records will stay in place.',
     recoveryCleared: 'Deleted the temporary recovery copies for {name}',
@@ -212,9 +215,11 @@ export default {
     restorePatch: 'Restore patch',
     afterRestore:
       'After verification, the patch record, its backups and its update protection will be removed.',
-    forgetPatch: 'Forget patch',
+    forgetPatch: 'Remove record',
+    forgetHelp:
+      'This deletes the record and its backups of the original files. You can no longer restore files from this record. Your current aircraft files stay in place. SkunkCrafts may later update this patch’s files unless another patch still protects them.',
     forgetConfirm:
-      'Permanently forget {name} and delete its backups? The files on the aircraft stay as they are. This patch will stop protecting them during updates.',
+      'Permanently remove the record for {name} and delete its backups? The files on the aircraft stay as they are. This patch will stop protecting them during updates.',
     recordRemoved: 'Removed the patch record for {name}',
     skippedFiles:
       'Kept {count} file that changed or had no backup | Kept {count} files that changed or had no backup',

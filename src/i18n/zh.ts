@@ -180,10 +180,13 @@ export default {
     Patch: '补丁',
   },
   patch: {
+    actionHelpLabel: '“{action}”操作说明',
     recoveryFiles: '临时恢复文件',
     recoveryHint:
       '一次补丁操作中断后留下了临时副本。可以保留它们供手动恢复，也可以删除以释放磁盘空间。',
     cleanupButton: '删除临时副本',
+    cleanupHelp:
+      '请先另存恢复时可能用到的副本。此操作只删除选中的临时恢复副本，机模当前的文件和其他补丁记录都会保留。',
     cleanupConfirm: '确定永久删除“{name}”的临时恢复副本吗？机模当前的文件和其他补丁记录都会保留。',
     recoveryCleared: '已删除“{name}”的临时恢复副本',
     managePatches: '管理补丁',
@@ -194,7 +197,7 @@ export default {
     preserveHint:
       '开启保护后，SkunkCrafts 会跳过此补丁的文件。如果多个补丁修改了同一文件，只要其中一个开启保护，该文件就会保留。',
     protectionOff: '全局补丁保护已关闭。在 SkunkCrafts 更新栏开启“{option}”后，此设置将生效。',
-    overwrittenFiles: '覆盖的文件（{count}）',
+    overwrittenFiles: '覆盖文件（{count}）',
     noOriginals: '安装时未备份原文件，无法还原此补丁覆盖的文件。',
     overlap: '请先处理后安装的补丁“{name}”。两个补丁修改了相同的文件。',
     unreadableBlocker: '请先处理无法读取的补丁记录“{name}”，目前无法确定它修改了哪些文件。',
@@ -203,13 +206,15 @@ export default {
     restorePatch: '还原补丁',
     afterRestore: '校验通过后会移除补丁记录和备份，此补丁的更新保护也会结束。',
     forgetPatch: '移除记录',
+    forgetHelp:
+      '移除记录会一并删除它保存的原文件备份，之后无法再通过这条记录还原。机模当前的文件会保留。后续 SkunkCrafts 更新会跳过仍受其他补丁保护的共享文件，此补丁涉及的其他文件可能会更新。',
     forgetConfirm:
       '确定永久移除“{name}”的记录并删除其备份吗？机模当前的文件会保留，此补丁的更新保护将结束。',
     recordRemoved: '已移除“{name}”的补丁记录',
     skippedFiles: '已保留 {count} 个后来被改动或未备份的文件',
     refreshRecords: '重新加载补丁记录',
     backupCleanupFailed: '恢复已校验，但未能完全删除备份：{reason}',
-    addedFiles: '补丁新增了 {count} 个文件',
+    addedFiles: '新增文件（{count}）',
     removeAddedFiles: '删除此补丁新增且内容未变的文件',
     addedFilesNotRecorded: '此备份未记录补丁新增的文件。',
     restoreRemoveConfirm: '要为 {aircraft} 恢复 {backup} 吗？只有内容未改变的新增文件会被删除。',

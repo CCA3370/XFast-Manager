@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/en'
+import zh from '@/i18n/zh'
 import type { PatchBackupSession } from '@/types'
 import PatchManager from './PatchManager.vue'
 
@@ -33,10 +34,28 @@ function record(fields: Partial<PatchBackupSession> = {}): PatchBackupSession {
   }
 }
 
+function temporaryCopies() {
+  return record({
+    id: 'work-1',
+    name: 'Night lights',
+    cleanupOnly: true,
+    interrupted: true,
+    hasBackup: false,
+    preserveEnabled: false,
+    files: [],
+    addedFiles: null,
+    error: 'Temporary recovery copies in work-1',
+  })
+}
+
 let wrapper: VueWrapper
+let mountTarget: HTMLDivElement
+let view: DOMWrapper<HTMLDialogElement>
 async function open(records: PatchBackupSession[], masterEnabled = true) {
   api.listPatchBackups.mockResolvedValueOnce(records)
+  const i18n = createI18n({ legacy: false, locale: 'en', messages: { en, zh } })
   wrapper = mount(PatchManager, {
+    attachTo: mountTarget,
     props: {
       xplanePath: '/xp',
       aircraftFolder: 'Vendor/Jet',
@@ -44,37 +63,60 @@ async function open(records: PatchBackupSession[], masterEnabled = true) {
       masterEnabled,
     },
     global: {
-      stubs: { teleport: true },
-      plugins: [createI18n({ legacy: false, locale: 'en', messages: { en } })],
+      plugins: [i18n],
     },
   })
   await flushPromises()
+  const dialog = document.querySelector('dialog')
+  if (!dialog) throw new Error('Patch management dialog did not open')
+  view = new DOMWrapper(dialog)
+  return i18n.global
 }
 
 function button(label: string) {
-  const found = wrapper.findAll('button').find((el) => el.text() === label)
+  const found = view.findAll('button').find((el) => el.text() === label)
   if (!found) throw new Error('Button not found: ' + label)
   return found
 }
 
-beforeEach(() => vi.resetAllMocks())
-afterEach(() => wrapper?.unmount())
+function helpButton(action: string, labelTemplate = en.patch.actionHelpLabel) {
+  const label = labelTemplate.replace('{action}', action)
+  return view.get<HTMLButtonElement>(`button[aria-label="${label}"]`)
+}
+
+async function pressEscape() {
+  const target = document.activeElement ?? view.element
+  const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  // happy-dom does not dispatch the native dialog cancel event after an unhandled Escape.
+  if (target.dispatchEvent(event)) await view.trigger('cancel')
+  await flushPromises()
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  mountTarget = document.createElement('div')
+  document.body.append(mountTarget)
+})
+afterEach(() => {
+  wrapper?.unmount()
+  mountTarget.remove()
+})
 
 describe('aircraft patch management', () => {
   it('lists recorded files without backups and remembers a per-patch choice while the master is off', async () => {
     await open([record({ hasBackup: false, addedFiles: [] })], false)
     expect(api.listPatchBackups).toHaveBeenCalledWith('/xp', 'Vendor/Jet')
-    expect(wrapper.text()).toContain('objects/panel.obj')
-    expect(wrapper.text()).toContain(
+    expect(view.text()).toContain('objects/panel.obj')
+    expect(view.text()).toContain(
       en.patch.protectionOff.replace('{option}', en.skunk.preserveInstalledPatches),
     )
-    expect(wrapper.text()).toContain(en.patch.noOriginals)
+    expect(view.text()).toContain(en.patch.noOriginals)
     expect(button(en.patch.restorePatch).element.disabled).toBe(true)
-    const toggle = wrapper.get('[role=switch]')
+    const toggle = view.get('[role=switch]')
     await toggle.trigger('click')
     await flushPromises()
     expect(api.setPatchPreservation).toHaveBeenCalledWith('/xp', 'Vendor/Jet', 'lights-1', false)
-    expect(wrapper.get('[role=switch]').attributes('aria-checked')).toBe('false')
+    expect(view.get('[role=switch]').attributes('aria-checked')).toBe('false')
     expect(wrapper.emitted('changed')).toEqual([['protection']])
   })
 
@@ -82,14 +124,14 @@ describe('aircraft patch management', () => {
     let reject!: (error: Error) => void
     api.setPatchPreservation.mockReturnValue(new Promise((_, fail) => (reject = fail)))
     await open([record()])
-    const toggle = wrapper.get('[role=switch]')
+    const toggle = view.get('[role=switch]')
     await toggle.trigger('click')
     await toggle.trigger('click')
     expect(api.setPatchPreservation).toHaveBeenCalledTimes(1)
     reject(new Error('Aircraft is busy'))
     await flushPromises()
-    expect(wrapper.get('[role=switch]').attributes('aria-checked')).toBe('true')
-    expect(wrapper.get('[role=alert]').text()).toContain('Aircraft is busy')
+    expect(view.get('[role=switch]').attributes('aria-checked')).toBe('true')
+    expect(view.get('[role=alert]').text()).toContain('Aircraft is busy')
     expect(wrapper.emitted('changed')).toBeUndefined()
   })
 
@@ -97,11 +139,11 @@ describe('aircraft patch management', () => {
     const newer = record()
     const older = record({ id: 'base-2', name: 'Base textures', blockedBy: newer.name })
     await open([newer, older])
-    await wrapper.get('button[aria-pressed=false]').trigger('click')
+    await view.get('button[aria-pressed=false]').trigger('click')
     expect(button(en.patch.restorePatch).element.disabled).toBe(true)
-    expect(wrapper.text()).toContain(en.patch.overlap.replace('{name}', newer.name))
-    await wrapper.get('button[aria-pressed=false]').trigger('click')
-    await wrapper.get('input[type=checkbox]').setValue(true)
+    expect(view.text()).toContain(en.patch.overlap.replace('{name}', newer.name))
+    await view.get('button[aria-pressed=false]').trigger('click')
+    await view.get('input[type=checkbox]').setValue(true)
     await button(en.patch.restorePatch).trigger('click')
     expect(api.revertPatch).not.toHaveBeenCalled()
     api.revertPatch.mockResolvedValue({
@@ -114,8 +156,8 @@ describe('aircraft patch management', () => {
     await button(en.common.confirm).trigger('click')
     await flushPromises()
     expect(api.revertPatch).toHaveBeenCalledWith('/xp', 'Vendor/Jet', 'lights-1', true)
-    expect(wrapper.text()).toContain('Kept 1 file that changed or had no backup')
-    expect(wrapper.text()).toContain(older.name)
+    expect(view.text()).toContain('Kept 1 file that changed or had no backup')
+    expect(view.text()).toContain(older.name)
     expect(button(en.patch.restorePatch).element.disabled).toBe(false)
     expect(wrapper.emitted('changed')).toEqual([['restore']])
     expect(wrapper.emitted('close')).toBeUndefined()
@@ -123,8 +165,8 @@ describe('aircraft patch management', () => {
 
   it('requires an explicit forget confirmation even when the inventory is unreadable', async () => {
     await open([record({ error: 'Damaged manifest' })])
-    expect(wrapper.text()).toContain('Damaged manifest')
-    expect(wrapper.find('[role=switch]').exists()).toBe(false)
+    expect(view.text()).toContain('Damaged manifest')
+    expect(view.find('[role=switch]').exists()).toBe(false)
     await button(en.patch.forgetPatch).trigger('click')
     expect(api.forgetAircraftPatch).not.toHaveBeenCalled()
     await button(en.common.cancel).trigger('click')
@@ -133,37 +175,127 @@ describe('aircraft patch management', () => {
     await button(en.common.confirm).trigger('click')
     await flushPromises()
     expect(api.forgetAircraftPatch).toHaveBeenCalledWith('/xp', 'Vendor/Jet', 'lights-1')
-    expect(wrapper.text()).toContain(en.patch.noPatches)
+    expect(view.text()).toContain(en.patch.noPatches)
     expect(wrapper.emitted('changed')).toEqual([['forget']])
   })
+
+  it('shows the selected removal action’s help without opening its confirmation', async () => {
+    const patch = record()
+    const damaged = record({ id: 'damaged', name: 'Cabin textures', error: 'Damaged manifest' })
+    const recovery = temporaryCopies()
+    await open([patch, damaged, recovery])
+
+    for (const [selected, action, explanation] of [
+      [patch, en.patch.forgetPatch, en.patch.forgetHelp],
+      [recovery, en.patch.cleanupButton, en.patch.cleanupHelp],
+      [damaged, en.patch.forgetPatch, en.patch.forgetHelp],
+    ] as const) {
+      const entry = view
+        .findAll('button[aria-pressed]')
+        .find((item) => item.text().includes(selected.name))
+      if (!entry) throw new Error('Patch entry not found: ' + selected.name)
+      await entry.trigger('click')
+      const help = helpButton(action)
+      const remove = button(action)
+      expect(help.element).not.toBe(remove.element)
+      await help.trigger('pointerenter')
+      const tooltip = view.get('[role="tooltip"]')
+      expect(help.attributes('aria-describedby')).toBeTruthy()
+      expect(tooltip.attributes('id')).toBe(help.attributes('aria-describedby'))
+      expect(remove.attributes('aria-describedby')).toBe(tooltip.attributes('id'))
+      expect(tooltip.text()).toBe(explanation)
+      expect(tooltip.classes()).toContain('visible')
+      await pressEscape()
+      expect(tooltip.classes()).toContain('invisible')
+      await help.trigger('click')
+      expect(tooltip.classes()).toContain('visible')
+      expect(view.findAll('button').some((item) => item.text() === en.common.confirm)).toBe(false)
+    }
+    expect(api.forgetAircraftPatch).not.toHaveBeenCalled()
+    expect(api.revertPatch).not.toHaveBeenCalled()
+    expect(api.setPatchPreservation).not.toHaveBeenCalled()
+    expect(wrapper.emitted('changed')).toBeUndefined()
+    expect(wrapper.emitted('close')).toBeUndefined()
+  })
+
+  it('updates the accessible help names and descriptions in Chinese', async () => {
+    const i18n = await open([record(), temporaryCopies()])
+    await helpButton(en.patch.forgetPatch).trigger('click')
+    i18n.locale.value = 'zh'
+    await flushPromises()
+    const recordHelp = helpButton('移除记录', zh.patch.actionHelpLabel)
+    expect(recordHelp.attributes('aria-describedby')).toBe(
+      button('移除记录').attributes('aria-describedby'),
+    )
+    expect(view.get('[role="tooltip"]').text()).toBe(zh.patch.forgetHelp)
+    await view.get('button[aria-pressed=false]').trigger('click')
+    const recoveryHelp = helpButton(zh.patch.cleanupButton, zh.patch.actionHelpLabel)
+    await recoveryHelp.trigger('click')
+    expect(view.get('[role="tooltip"]').text()).toBe(zh.patch.cleanupHelp)
+    expect(api.forgetAircraftPatch).not.toHaveBeenCalled()
+  })
+
+  it('uses the first Escape to dismiss keyboard help and the next to close the manager', async () => {
+    await open([record()])
+    const help = helpButton(en.patch.forgetPatch)
+    help.element.focus()
+    await flushPromises()
+    expect(view.get('[role="tooltip"]').classes()).toContain('visible')
+    await pressEscape()
+    expect(view.get('[role="tooltip"]').classes()).toContain('invisible')
+    expect(document.activeElement).toBe(help.element)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    await pressEscape()
+    expect(wrapper.emitted('close')).toEqual([[]])
+    expect(api.forgetAircraftPatch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { patch: record(), action: en.patch.forgetPatch, escape: false },
+    { patch: temporaryCopies(), action: en.patch.cleanupButton, escape: true },
+  ])(
+    'returns focus to $action after cancelling its confirmation',
+    async ({ patch, action, escape }) => {
+      await open([patch])
+      await button(action).trigger('click')
+      const cancel = button(en.common.cancel)
+      expect(document.activeElement).toBe(cancel.element)
+      if (escape) {
+        await pressEscape()
+        const held = new KeyboardEvent('keydown', {
+          key: 'Escape',
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        })
+        expect(button(action).element.dispatchEvent(held)).toBe(false)
+      } else {
+        await cancel.trigger('click')
+      }
+      await flushPromises()
+      expect(document.activeElement).toBe(button(action).element)
+      expect(wrapper.emitted('close')).toBeUndefined()
+      expect(api.forgetAircraftPatch).not.toHaveBeenCalled()
+    },
+  )
 
   it('explains an unreadable blocker without assuming that those files overlap', async () => {
     const damaged = record({ id: 'unknown', name: 'Unknown files', error: 'Damaged manifest' })
     await open([damaged, record({ blockedBy: damaged.name })])
-    expect(wrapper.text()).toContain(en.patch.unreadableBlocker.replace('{name}', damaged.name))
+    expect(view.text()).toContain(en.patch.unreadableBlocker.replace('{name}', damaged.name))
     expect(button(en.patch.restorePatch).element.disabled).toBe(true)
   })
 
   it('separates abandoned recovery files from patches and confirms deletion of just the temporary copies', async () => {
-    const recovery = record({
-      id: 'work-1',
-      name: 'Night lights',
-      cleanupOnly: true,
-      interrupted: true,
-      hasBackup: false,
-      preserveEnabled: false,
-      files: [],
-      addedFiles: null,
-      error: 'Temporary recovery copies in work-1',
-    })
+    const recovery = temporaryCopies()
     await open([recovery])
-    expect(wrapper.text()).toContain(en.patch.recoveryFiles)
-    expect(wrapper.text()).toContain(en.patch.recoveryHint)
-    expect(wrapper.text()).not.toContain(en.patch.recordUnavailable)
-    expect(wrapper.find('[role=switch]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain(en.patch.restorePatch)
+    expect(view.text()).toContain(en.patch.recoveryFiles)
+    expect(view.text()).toContain(en.patch.recoveryHint)
+    expect(view.text()).not.toContain(en.patch.recordUnavailable)
+    expect(view.find('[role=switch]').exists()).toBe(false)
+    expect(view.text()).not.toContain(en.patch.restorePatch)
     await button(en.patch.cleanupButton).trigger('click')
-    expect(wrapper.text()).toContain(en.patch.cleanupConfirm.replace('{name}', recovery.name))
+    expect(view.text()).toContain(en.patch.cleanupConfirm.replace('{name}', recovery.name))
     expect(api.forgetAircraftPatch).not.toHaveBeenCalled()
     await button(en.common.cancel).trigger('click')
     expect(api.forgetAircraftPatch).not.toHaveBeenCalled()
@@ -172,7 +304,7 @@ describe('aircraft patch management', () => {
     await button(en.common.confirm).trigger('click')
     await flushPromises()
     expect(api.forgetAircraftPatch).toHaveBeenCalledWith('/xp', 'Vendor/Jet', recovery.id)
-    expect(wrapper.text()).toContain(en.patch.recoveryCleared.replace('{name}', recovery.name))
+    expect(view.text()).toContain(en.patch.recoveryCleared.replace('{name}', recovery.name))
     expect(wrapper.emitted('changed')).toEqual([['cleanup']])
   })
 
@@ -182,32 +314,32 @@ describe('aircraft patch management', () => {
     const cleanup = record({ id: 'temp', cleanupOnly: true, error: 'Temporary recovery copies' })
     await open([cleanup, newer, older])
     expect(button(en.patch.restorePatch).element.disabled).toBe(false)
-    await wrapper
+    await view
       .findAll('button[aria-pressed]')
       .find((el) => el.text().includes(older.name))!
       .trigger('click')
-    expect(wrapper.text()).toContain(en.patch.overlap.replace('{name}', newer.name))
-    expect(wrapper.text()).not.toContain(en.patch.unreadableBlocker.replace('{name}', newer.name))
+    expect(view.text()).toContain(en.patch.overlap.replace('{name}', newer.name))
+    expect(view.text()).not.toContain(en.patch.unreadableBlocker.replace('{name}', newer.name))
   })
 
   it('explains legacy backup behavior and lets the user retry after a failed restore', async () => {
     await open([record({ legacy: true, addedFiles: null })])
-    expect(wrapper.text()).toContain(en.patch.legacyRestore)
-    expect(wrapper.find('input[type=checkbox]').exists()).toBe(false)
+    expect(view.text()).toContain(en.patch.legacyRestore)
+    expect(view.find('input[type=checkbox]').exists()).toBe(false)
     api.revertPatch.mockRejectedValue(new Error('File has changed'))
     await button(en.patch.restorePatch).trigger('click')
     await button(en.common.confirm).trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role=alert]').text()).toContain('File has changed')
+    expect(view.get('[role=alert]').text()).toContain('File has changed')
     expect(button(en.patch.restorePatch).element.disabled).toBe(false)
     expect(wrapper.emitted('changed')).toBeUndefined()
   })
 
   it('requires a full rollback of an interrupted installation and keeps its protection in place', async () => {
     await open([record({ interrupted: true })])
-    expect(wrapper.text()).toContain(en.patch.interrupted)
-    expect(wrapper.get('button[role=switch]').attributes('disabled')).toBeDefined()
-    const removal = wrapper.get<HTMLInputElement>('input[type=checkbox]')
+    expect(view.text()).toContain(en.patch.interrupted)
+    expect(view.get('button[role=switch]').attributes('disabled')).toBeDefined()
+    const removal = view.get<HTMLInputElement>('input[type=checkbox]')
     expect(removal.element.checked).toBe(true)
     expect(removal.element.disabled).toBe(true)
     await button(en.patch.restorePatch).trigger('click')

@@ -187,10 +187,13 @@ export default {
     Patch: 'Correctif',
   },
   patch: {
+    actionHelpLabel: 'À propos de « {action} »',
     recoveryFiles: 'Fichiers temporaires de récupération',
     recoveryHint:
       'Une opération interrompue a laissé des copies temporaires. Vous pouvez les conserver pour une récupération manuelle ou les supprimer pour libérer de l’espace.',
     cleanupButton: 'Supprimer les copies temporaires',
+    cleanupHelp:
+      'Conservez d’abord les copies dont vous pourriez avoir besoin pour la récupération. Seules les copies temporaires sélectionnées seront supprimées. Les fichiers actuels de l’avion et les autres fiches de correctifs seront conservés.',
     cleanupConfirm:
       'Supprimer définitivement les copies temporaires de récupération de {name} ? Les fichiers de l’avion et les autres fiches de correctifs seront conservés.',
     recoveryCleared: 'Les copies temporaires de récupération de {name} ont été supprimées',
@@ -217,7 +220,9 @@ export default {
     restorePatch: 'Restaurer le correctif',
     afterRestore:
       'Après vérification, la fiche, les sauvegardes et la protection de ce correctif seront supprimées.',
-    forgetPatch: 'Oublier le correctif',
+    forgetPatch: 'Supprimer la fiche',
+    forgetHelp:
+      'Supprimer cette fiche efface aussi les copies des fichiers d’origine qu’elle contient. Vous ne pourrez plus restaurer de fichiers depuis cette fiche. Les fichiers actuels de l’avion seront conservés. SkunkCrafts pourra mettre à jour les fichiers de ce correctif, sauf ceux qu’un autre correctif protège encore.',
     forgetConfirm:
       'Supprimer définitivement la fiche et les sauvegardes de {name} ? Les fichiers de l’avion resteront tels quels. Ce correctif cessera de les protéger lors des mises à jour.',
     recordRemoved: 'La fiche de {name} a été supprimée',

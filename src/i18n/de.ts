@@ -186,10 +186,13 @@ export default {
     Patch: 'Patch',
   },
   patch: {
+    actionHelpLabel: 'Informationen zu „{action}“',
     recoveryFiles: 'Temporäre Wiederherstellungsdateien',
     recoveryHint:
       'Ein abgebrochener Patch-Vorgang hat temporäre Kopien hinterlassen. Du kannst sie zur manuellen Wiederherstellung behalten oder löschen, um Speicherplatz freizugeben.',
     cleanupButton: 'Temporäre Kopien löschen',
+    cleanupHelp:
+      'Sichere zuerst alle Kopien, die du für die Wiederherstellung brauchst. Nur die ausgewählten temporären Kopien werden gelöscht. Die aktuellen Flugzeugdateien und andere Patch-Einträge bleiben erhalten.',
     cleanupConfirm:
       'Temporäre Wiederherstellungskopien für {name} endgültig löschen? Flugzeugdateien und andere Patch-Einträge bleiben erhalten.',
     recoveryCleared: 'Temporäre Wiederherstellungskopien für {name} gelöscht',
@@ -216,6 +219,8 @@ export default {
     afterRestore:
       'Nach der Prüfung werden der Patch-Eintrag, seine Sicherungen und sein Update-Schutz entfernt.',
     forgetPatch: 'Eintrag entfernen',
+    forgetHelp:
+      'Der Eintrag und seine Sicherungskopien der Originaldateien werden gelöscht. Eine Wiederherstellung über diesen Eintrag ist dann nicht mehr möglich. Die aktuellen Flugzeugdateien bleiben erhalten. SkunkCrafts kann später alle Dateien dieses Patches aktualisieren, die kein anderer Patch schützt.',
     forgetConfirm:
       '{name} dauerhaft aus der Liste entfernen und die Sicherungen löschen? Die aktuellen Flugzeugdateien bleiben erhalten. Der Update-Schutz durch diesen Patch endet.',
     recordRemoved: 'Patch-Eintrag für {name} entfernt',
