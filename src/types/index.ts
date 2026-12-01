@@ -687,6 +687,7 @@ export interface AddonUpdateOptions {
   chunkedDownloadEnabled?: boolean
   threadsPerTask?: number
   totalThreads?: number
+  fullCheck?: boolean
   expectedSkunkModule?: string
 }
 

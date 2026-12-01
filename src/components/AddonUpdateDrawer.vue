@@ -538,7 +538,7 @@ function isCancelledError(error: unknown): boolean {
     .includes('cancelled')
 }
 
-async function loadPlanForTask(task: AddonUpdateDrawerTask, force = false) {
+async function loadPlanForTask(task: AddonUpdateDrawerTask, force = false, fullCheck = false) {
   if (!isCurrent()) return
   const key = taskKeyOf(task)
   const state = ensureTaskState(key)
@@ -550,7 +550,11 @@ async function loadPlanForTask(task: AddonUpdateDrawerTask, force = false) {
   state.status = state.status === 'installing' ? 'installing' : 'planning'
 
   try {
-    const plan = await managementStore.buildAddonUpdatePlan(task.itemType, task.folderName)
+    const plan = await managementStore.buildAddonUpdatePlan(
+      task.itemType,
+      task.folderName,
+      fullCheck ? { fullCheck: true } : undefined,
+    )
     state.plan = plan
     state.skunkChannels = plan.skunkChannels
     state.legacyBetaEnabled = plan.hasBetaConfig ? !!plan.legacyBetaEnabled : undefined
@@ -1321,6 +1325,15 @@ watch(
                           </button>
                         </div>
 
+                        <button
+                          v-if="stateFor(task).plan?.provider === 'manifest'"
+                          type="button"
+                          class="text-xs font-medium text-sky-700 hover:underline dark:text-sky-300"
+                          :disabled="taskUpdateOptionsDisabled(task)"
+                          @click.stop="loadPlanForTask(task, true, true)"
+                        >
+                          {{ t('management.skunkVerifyIntegrity') }}
+                        </button>
                         <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
                           <div
                             v-if="(stateFor(task).plan?.addFiles?.length || 0) > 0"

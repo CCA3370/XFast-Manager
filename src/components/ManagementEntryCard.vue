@@ -81,6 +81,12 @@ function isNavdata(entry: EntryType): entry is NavdataManagerInfo {
   return 'providerName' in entry
 }
 
+const hasToggleableFiles = computed(() => {
+  if (isAircraft(props.entry)) return props.entry.acfFiles.length > 0
+  if (isPlugin(props.entry)) return props.entry.xplFiles.length > 0
+  return false
+})
+
 // Display name
 const displayName = computed(() => {
   if (isAircraft(props.entry)) {
@@ -232,7 +238,11 @@ function handleDeleteConfirm() {
 function handleContextMenu(event: MouseEvent) {
   const menuItems: ContextMenuItem[] = []
 
-  if (!isNavdata(props.entry) && !(props.isProtected && props.entry.enabled)) {
+  if (
+    hasToggleableFiles.value &&
+    !isNavdata(props.entry) &&
+    !(props.isProtected && props.entry.enabled)
+  ) {
     menuItems.push({
       id: 'toggle-enabled',
       label: props.entry.enabled ? t('contextMenu.disable') : t('contextMenu.enable'),
@@ -402,7 +412,7 @@ function handleContextMenu(event: MouseEvent) {
 
     <!-- Enable/Disable toggle (not for navdata) -->
     <div
-      v-if="!isNavdata(entry)"
+      v-if="!isNavdata(entry) && hasToggleableFiles"
       class="flex-shrink-0 relative"
       :title="isProtected && entry.enabled ? t('management.protectedAircraft') : undefined"
     >

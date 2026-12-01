@@ -4168,6 +4168,7 @@ mod tests {
             parallel_downloads: None,
             channel: None,
             fresh_install: false,
+            full_check: false,
             preserve_liveries: false,
             preserve_config_files: false,
             chunked_download_enabled: Some(false),

@@ -107,6 +107,9 @@ fn channel_name(name: &str) -> bool {
 }
 
 pub(super) fn tester_filename(name: &str) -> Option<&str> {
+    if name.contains(['/', '\\']) {
+        return None;
+    }
     if name.eq_ignore_ascii_case(BETA_CFG) || name.eq_ignore_ascii_case(LEGACY_BETA_CFG) {
         return Some("beta");
     }

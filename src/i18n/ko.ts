@@ -884,6 +884,7 @@ export default {
     ziboMajorCleanInstallHint:
       '이번 Zibo 주요 업데이트는 먼저 해당 전체 패키지를 설치한 뒤, 그 버전에 맞는 최신 패치를 자동으로 적용합니다. 먼저 유지할 항목을 선택하세요.',
     useBeta: 'Beta 채널 사용',
+    skunkVerifyIntegrity: '무결성 검사',
     removeChannel: '채널 삭제',
     removeChannelPrompt: '{channel} 채널을 삭제하고 기본 채널로 돌아갈까요?',
     skunkChannel: 'SkunkCrafts 채널',

@@ -1,6 +1,5 @@
 use anyhow::{anyhow, Context, Result};
 use crc32fast::Hasher;
-use dashmap::DashMap;
 use futures::stream::{self, StreamExt};
 use rayon::prelude::*;
 use reqwest::Url;
@@ -10,7 +9,6 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::LazyLock;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::Semaphore;
@@ -19,6 +17,8 @@ use crate::task_control::TaskControl;
 
 #[path = "skunk_updater/channels.rs"]
 mod channels;
+#[path = "skunk_updater/crc_cache.rs"]
+mod crc_cache;
 
 pub use channels::SkunkChannelChoices;
 use channels::{is_protected_path, public_channels, read_local_config, same_depot, LocalConfig};
@@ -35,8 +35,6 @@ const REMOTE_SIZESLIST_FILE: &str = "skunkcrafts_updater_sizeslist.txt";
 const REMOTE_BLACKLIST_FILE: &str = "skunkcrafts_updater_blacklist.txt";
 const CHANNEL_CHANGED: &str =
     "SkunkCrafts update channel changed. Review the new plan before updating.";
-const LOCAL_CRC_CACHE_TTL: Duration = Duration::from_secs(300);
-const LOCAL_CRC_CACHE_MAX_SIZE: usize = 20_000;
 const CRC_READ_BUFFER_SIZE: usize = 64 * 1024;
 const CHUNKED_DOWNLOAD_MIN_SIZE: u64 = 512 * 1024;
 const CONTENT_DOWNLOAD_MAX_ATTEMPTS: usize = 5;
@@ -45,16 +43,6 @@ const CONTENT_DOWNLOAD_RETRY_MAX_DELAY_MS: u64 = 2_000;
 const CONTENT_DOWNLOAD_CANCEL_POLL_MS: u64 = 100;
 const CONTENT_DOWNLOAD_PREALLOCATE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 const CONTENT_DOWNLOAD_LOG_CONTEXT: &str = "addon_updater";
-
-#[derive(Debug, Clone)]
-struct LocalCrcCacheEntry {
-    crc32: u32,
-    len: u64,
-    modified: Option<SystemTime>,
-    cached_at: SystemTime,
-}
-
-static LOCAL_CRC_CACHE: LazyLock<DashMap<String, LocalCrcCacheEntry>> = LazyLock::new(DashMap::new);
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +60,8 @@ pub struct SkunkUpdateOptions {
     pub channel: Option<String>,
     #[serde(default)]
     pub fresh_install: bool,
+    #[serde(default)]
+    pub full_check: bool,
     #[serde(default)]
     pub preserve_liveries: bool,
     #[serde(default)]
@@ -849,22 +839,28 @@ fn build_plan_internal(
     }
 
     // Rayon can nest jobs on one worker stack. Keep each job's reusable read buffer on the heap.
-    let crc_results: Result<Vec<(String, bool)>> = crc_candidates
+    let cache = crc_cache::Cache::load(&prepared.target_path);
+    let checks: Result<Vec<_>> = crc_candidates
         .par_iter()
         .map_init(
             || vec![0; CRC_READ_BUFFER_SIZE],
-            |buffer, (rel_path, local_path, expected_crc)| {
-                let local_crc = compute_file_crc32_cached(local_path, buffer)? as i64;
-                Ok::<_, anyhow::Error>((rel_path.clone(), local_crc != *expected_crc))
+            |buffer, (rel, path, expected)| {
+                let entry = cache.check(rel, path, buffer, options.full_check)?;
+                Ok((rel.as_str(), entry, entry.crc as i64 != *expected))
             },
         )
         .collect();
-
-    for (rel_path, needs_replace) in crc_results? {
-        if needs_replace {
-            replace_files.push(rel_path);
+    let checks = checks?;
+    if !checks.is_empty() {
+        if let Err(error) = cache.save(&prepared.target_path, &checks) {
+            warnings.push(format!("Cannot save CRC cache: {error}"));
+        }
+    }
+    for (rel, _, changed) in checks {
+        if changed {
+            replace_files.push(rel.to_owned());
         } else {
-            skip_files.push(rel_path);
+            skip_files.push(rel.to_owned());
         }
     }
 
@@ -1956,6 +1952,17 @@ fn resolve_target_path(xplane_path: &Path, item_type: &str, folder_name: &str) -
 
     let normalized_folder = folder_name.replace('\\', "/");
 
+    if item_type == "plugin"
+        && ["PythonPlugins", "FlyWithLua/Scripts", "(disabled)"]
+            .iter()
+            .any(|shared| {
+                normalized_folder
+                    .trim_matches('/')
+                    .eq_ignore_ascii_case(shared)
+            })
+    {
+        anyhow::bail!("A shared plugin directory cannot be an update target");
+    }
     let base_path = match item_type {
         "aircraft" | "livery" => xplane_path.join("Aircraft"),
         "plugin" => xplane_path.join("Resources").join("plugins"),
@@ -2084,81 +2091,6 @@ fn compute_file_crc32(path: &Path, buffer: &mut [u8]) -> Result<u32> {
     }
 
     Ok(hasher.finalize())
-}
-
-fn evict_local_crc_cache_if_needed() {
-    let expired_keys: Vec<String> = LOCAL_CRC_CACHE
-        .iter()
-        .filter_map(|entry| {
-            if let Ok(elapsed) = entry.value().cached_at.elapsed() {
-                if elapsed >= LOCAL_CRC_CACHE_TTL {
-                    return Some(entry.key().clone());
-                }
-            }
-            None
-        })
-        .collect();
-    for key in expired_keys {
-        LOCAL_CRC_CACHE.remove(&key);
-    }
-
-    if LOCAL_CRC_CACHE.len() >= LOCAL_CRC_CACHE_MAX_SIZE {
-        let remove_count = std::cmp::max(LOCAL_CRC_CACHE_MAX_SIZE / 10, 1000);
-        let keys: Vec<String> = LOCAL_CRC_CACHE
-            .iter()
-            .take(remove_count)
-            .map(|entry| entry.key().clone())
-            .collect();
-        for key in keys {
-            LOCAL_CRC_CACHE.remove(&key);
-        }
-    }
-}
-
-fn get_cached_file_crc32(path: &Path, len: u64, modified: Option<SystemTime>) -> Option<u32> {
-    let key = path.to_string_lossy().to_string();
-    if let Some(entry) = LOCAL_CRC_CACHE.get(&key) {
-        let cache = entry.value();
-        let is_valid = cache.len == len
-            && cache.modified == modified
-            && cache
-                .cached_at
-                .elapsed()
-                .map(|elapsed| elapsed < LOCAL_CRC_CACHE_TTL)
-                .unwrap_or(false);
-        if is_valid {
-            return Some(cache.crc32);
-        }
-        drop(entry);
-        LOCAL_CRC_CACHE.remove(&key);
-    }
-    None
-}
-
-fn cache_file_crc32(path: &Path, len: u64, modified: Option<SystemTime>, crc32: u32) {
-    evict_local_crc_cache_if_needed();
-    LOCAL_CRC_CACHE.insert(
-        path.to_string_lossy().to_string(),
-        LocalCrcCacheEntry {
-            crc32,
-            len,
-            modified,
-            cached_at: SystemTime::now(),
-        },
-    );
-}
-
-fn compute_file_crc32_cached(path: &Path, buffer: &mut [u8]) -> Result<u32> {
-    let metadata = fs::metadata(path)
-        .with_context(|| format!("Failed to read file metadata '{}'", path.display()))?;
-    let len = metadata.len();
-    let modified = metadata.modified().ok();
-    if let Some(cached) = get_cached_file_crc32(path, len, modified) {
-        return Ok(cached);
-    }
-    let crc32 = compute_file_crc32(path, buffer)?;
-    cache_file_crc32(path, len, modified, crc32);
-    Ok(crc32)
 }
 
 fn parse_cfg_lines(content: &str) -> HashMap<String, String> {

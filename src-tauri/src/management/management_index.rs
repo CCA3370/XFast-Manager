@@ -541,8 +541,8 @@ pub fn scan_aircraft(xplane_path: &Path) -> Result<ManagementData<AircraftInfo>>
 
     let mut entries: Vec<AircraftInfo> = Vec::new();
 
-    // Scan up to 3 levels deep for .acf or .xfma files
-    scan_aircraft_recursive(&aircraft_path, &aircraft_path, 0, 3, &mut entries)?;
+    // Each visit inspects its direct children, up to ten levels under Aircraft.
+    scan_aircraft_recursive(&aircraft_path, &aircraft_path, 0, 9, &mut entries)?;
 
     // Sort by display name
     entries.sort_by(|a, b| {
@@ -704,7 +704,8 @@ fn scan_single_aircraft_folder(
         }
     }
 
-    if acf_files.is_empty() {
+    let updater_cfg_path = updater_cfg_path.or_else(|| skunk_updater::local_config_path(folder));
+    if acf_files.is_empty() && updater_cfg_path.is_none() {
         return None;
     }
 
@@ -717,7 +718,8 @@ fn scan_single_aircraft_folder(
         .iter()
         .find(|file| file.enabled)
         .or_else(|| acf_files.first())
-        .map(|file| file.file_name.clone())?;
+        .map(|file| file.file_name.clone())
+        .unwrap_or_default();
 
     let is_zibo = zibo_updater::is_zibo_aircraft(folder_name, &acf_name);
     let (version, update_url, update_provider, cfg_disabled) = if is_zibo {
@@ -729,8 +731,6 @@ fn scan_single_aircraft_folder(
         )
     } else {
         // Read version info (priority: skunkcrafts_updater.cfg > version files)
-        let updater_cfg_path =
-            updater_cfg_path.or_else(|| skunk_updater::local_config_path(folder));
         let (mut version, mut update_url, cfg_disabled) =
             read_version_from_paths(updater_cfg_path.as_deref(), &version_file_paths);
         if update_url.is_none() && has_xupdater_hints {
@@ -1073,7 +1073,12 @@ fn scan_single_plugin_folder(path: &Path, folder_name: &str) -> Option<PluginInf
     let (xpl_files, xfmp_files) = find_xpl_and_xfmp_files(path);
 
     // Skip if no plugin files found
-    if xpl_files.is_empty() && xfmp_files.is_empty() {
+    let shared = folder_name.eq_ignore_ascii_case("PythonPlugins")
+        || folder_name.eq_ignore_ascii_case("(disabled)");
+    if xpl_files.is_empty()
+        && xfmp_files.is_empty()
+        && (shared || skunk_updater::local_config_path(path).is_none())
+    {
         return None;
     }
 
@@ -1105,7 +1110,11 @@ fn scan_single_plugin_folder(path: &Path, folder_name: &str) -> Option<PluginInf
     };
 
     // Read version info with update URL
-    let (version, update_url, cfg_disabled) = read_version_info_with_url(path);
+    let (version, update_url, cfg_disabled) = if shared {
+        (None, None, None)
+    } else {
+        read_version_info_with_url(path)
+    };
     let update_provider = update_url
         .as_deref()
         .map(detect_update_provider)
@@ -2775,6 +2784,39 @@ mod tests {
         assert!(result.entries.is_empty());
         assert_eq!(result.total_count, 0);
         assert_eq!(result.enabled_count, 0);
+    }
+
+    #[test]
+    fn updater_inventory_finds_seed_configs_and_respects_product_boundaries() {
+        let xp = tempfile::tempdir().unwrap();
+        let root = xp.path();
+        for path in [
+            "Aircraft/One/Two/Three/Four/Five/Six/Seven/Eight/Nine/Ten",
+            "Aircraft/Bootstrap",
+            "Aircraft/Unmanaged/Child",
+            "Resources/plugins/SeedPlugin",
+            "Resources/plugins/PythonPlugins",
+        ] {
+            let folder = root.join(path);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(
+                folder.join("skunkcrafts_updater.cfg"),
+                "module|https://example.test/demo\nversion|1",
+            )
+            .unwrap();
+        }
+        fs::write(root.join("Aircraft/Unmanaged/model.acf"), "").unwrap();
+        let aircraft = scan_aircraft(root).unwrap().entries;
+        assert_eq!(aircraft.len(), 3);
+        assert!(aircraft
+            .iter()
+            .any(|item| item.display_name == "Ten" && item.update_url.is_some()));
+        assert!(aircraft
+            .iter()
+            .any(|item| item.display_name == "Bootstrap" && item.acf_files.is_empty()));
+        let plugins = scan_plugins(root).unwrap().entries;
+        assert_eq!(plugins.len(), 1);
+        assert_eq!(plugins[0].folder_name, "SeedPlugin");
     }
 
     #[test]

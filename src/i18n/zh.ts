@@ -834,6 +834,7 @@ export default {
     ziboMajorCleanInstallHint:
       '此 Zibo 大版本更新将先安装对应全量包，再自动覆盖该版本的最新补丁。请先选择要保留的内容。',
     useBeta: '使用测试版通道',
+    skunkVerifyIntegrity: '验证文件完整性',
     removeChannel: '移除频道',
     removeChannelPrompt: '移除 {channel} 并返回主频道？',
     skunkChannel: 'SkunkCrafts 通道',
