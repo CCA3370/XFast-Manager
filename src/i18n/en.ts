@@ -183,25 +183,52 @@ export default {
     Patch: 'Patch',
   },
   patch: {
-    backupAutoDeleteNotice: 'This backup will be deleted after the restore is verified.',
-    backupDeleted: 'Backup deleted',
+    recoveryFiles: 'Temporary recovery files',
+    recoveryHint:
+      'An interrupted patch operation left temporary copies. You can keep them for manual recovery or delete them to free disk space.',
+    cleanupButton: 'Delete temporary copies',
+    cleanupConfirm:
+      'Permanently delete the temporary recovery copies for {name}? The aircraft files and other patch records will stay in place.',
+    recoveryCleared: 'Deleted the temporary recovery copies for {name}',
+    managePatches: 'Manage patches',
+    installedPatches: 'Installed patches',
+    noPatches: 'No patches have been recorded for this aircraft.',
+    recordUnavailable: 'The patch record could not be read.',
+    protectPatch: 'Keep this patch during updates',
+    preserveHint:
+      'SkunkCrafts skips this patch’s files when protection is on. Shared files stay protected if another patch also protects them.',
+    protectionOff:
+      'Global patch protection is off. This choice takes effect when you turn on “{option}” in SkunkCrafts.',
+    overwrittenFiles: 'Overwritten files ({count})',
+    noOriginals:
+      'No original copies were saved. Files overwritten by this patch cannot be restored.',
+    overlap: 'Resolve {name} first. This newer patch uses some of the same files.',
+    unreadableBlocker:
+      'Resolve the unreadable record for {name} first. Its affected files are unknown.',
+    legacyRestore:
+      'This older backup cannot detect later edits to overwritten files. Restoring it may replace those edits.',
+    interrupted:
+      'Installation was interrupted. Restore this patch to recover the saved originals and remove its unchanged additions.',
+    restorePatch: 'Restore patch',
+    afterRestore:
+      'After verification, the patch record, its backups and its update protection will be removed.',
+    forgetPatch: 'Forget patch',
+    forgetConfirm:
+      'Permanently forget {name} and delete its backups? The files on the aircraft stay as they are. This patch will stop protecting them during updates.',
+    recordRemoved: 'Removed the patch record for {name}',
+    skippedFiles:
+      'Kept {count} file that changed or had no backup | Kept {count} files that changed or had no backup',
+    refreshRecords: 'Reload patch records',
     backupCleanupFailed: 'Restore verified, but backup deletion failed: {reason}',
-    addedFiles: '{count} added files',
-    removeAddedFiles: 'Also remove files added by the patch',
+    addedFiles: '{count} added file | {count} added files',
+    removeAddedFiles: 'Remove unchanged files added by this patch',
     addedFilesNotRecorded: 'This backup did not record added files.',
     restoreRemoveConfirm:
       'Restore {backup} for {aircraft}? Added files will be removed only if unchanged.',
-    removedAddedFiles: 'Removed {count} added files',
-    skippedAddedFiles: 'Kept {count} changed files',
-    backupTitle: 'Patch backups',
-    backupFiles: '{count} backed-up files',
-    noBackups: 'No patch backups for this aircraft.',
-    backupUnavailable: 'Backup unavailable',
-    restoring: 'Restoring…',
-    restoreBackup: 'Restore patch backup…',
+    removedAddedFiles: 'Removed {count} added file | Removed {count} added files',
     restoreConfirm:
       'Restore files backed up in {backup} for {aircraft}? Files added by the patch will remain.',
-    restoreSuccess: 'Restored {count} backed-up files',
+    restoreSuccess: 'Restored {count} backed-up file | Restored {count} backed-up files',
     selectAircraft: 'Choose an aircraft',
     noReliableMatch: 'No clear match. Select the aircraft that this patch is for.',
     title: 'Install aircraft patch',
@@ -234,7 +261,8 @@ export default {
     aircraftRoot: 'aircraft root',
     unmappedHint: 'Unmapped folders — click to add a mapping:',
     backupLabel: 'Keep a patch backup',
-    backupHint: 'Saves overwritten files and records added files for restoration.',
+    backupHint:
+      'Save original copies for restoration. All installed patch files are recorded even when this is off.',
     preparing: 'Preparing…',
     install: 'Install patch',
     installAsPatch: 'Install as patch',

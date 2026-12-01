@@ -17,14 +17,16 @@ let app: {
   path: string
   captureXplaneContext: () => { path: string; isCurrent: () => boolean }
 }
+let manager: { lastAircraftPatchChange?: { folderName?: string } }
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
 vi.mock('./app', () => ({ useAppStore: () => app }))
 vi.mock('./lock', () => ({ useLockStore: () => ({ isLocked: mocks.locked }) }))
 vi.mock('./management', () => ({
-  useManagementStore: () => ({
-    buildAddonUpdatePlan: mocks.check,
-    executeAddonUpdate: mocks.install,
-  }),
+  useManagementStore: () =>
+    Object.assign(manager, {
+      buildAddonUpdatePlan: mocks.check,
+      executeAddonUpdate: mocks.install,
+    }),
 }))
 vi.mock('@/services/storage', () => ({ getItem: mocks.get, saveSettings: mocks.save }))
 
@@ -45,6 +47,7 @@ const inventory = { addons: products, packs: [], customFolders: [], warnings: []
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  manager = reactive({})
   vi.resetAllMocks()
   app = reactive({
     xplaneGeneration: 1,
@@ -59,6 +62,31 @@ beforeEach(() => {
 })
 
 describe('SkunkCrafts catalog', () => {
+  it('makes affected products eligible for a new check after patch protection changes', async () => {
+    const fleet = { ...addon('Fleet'), itemType: 'aircraft' as const }
+    const plane = { ...fleet, folderName: 'Fleet/A' }
+    const sibling = { ...fleet, folderName: 'Fleet/AB' }
+    const nested = { ...fleet, folderName: 'Fleet/A/Systems' }
+    const custom = { ...addon('/registered'), itemType: 'custom' as const }
+    const candidates = [fleet, plane, nested, custom, sibling, products[0]]
+    mocks.invoke.mockResolvedValue({ ...inventory, addons: candidates })
+    mocks.check.mockResolvedValue({ hasUpdate: false })
+    const store = useSkunkCatalogStore()
+    await store.reload()
+    await store.run(candidates, false)
+    expect(candidates.map(store.status)).toEqual(Array(6).fill('current'))
+    manager.lastAircraftPatchChange = { folderName: 'fleet\\A' }
+    expect(candidates.map(store.status)).toEqual([
+      'unchecked',
+      'unchecked',
+      'unchecked',
+      'unchecked',
+      'current',
+      'current',
+    ])
+    manager.lastAircraftPatchChange = {}
+    expect(candidates.map(store.eligible)).toEqual([true, true, true, true, true, false])
+  })
   it('checks the selected products and updates only eligible reachable members', async () => {
     const store = useSkunkCatalogStore()
     await store.reload()

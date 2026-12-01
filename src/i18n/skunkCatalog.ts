@@ -1,5 +1,8 @@
 export const skunkCatalogMessages = {
   en: {
+    preserveInstalledPatches: 'Keep installed patches',
+    preserveInstalledPatchesHelp:
+      'SkunkCrafts skips files recorded by any protected aircraft patch during checks, repairs and reinstalls, even if a file is missing. Choose individual patches in Manage patches. Turning this off for all aircraft allows updates to replace or delete these files. Your per-patch choices are saved.',
     crcWorkers: 'Simultaneous SkunkCrafts file checks',
     type: 'Type',
     sort: 'Sort by',
@@ -23,6 +26,9 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Check and update add-ons',
   },
   zh: {
+    preserveInstalledPatches: '保留安装的补丁',
+    preserveInstalledPatchesHelp:
+      'SkunkCrafts 在检查、修复和重新安装时会跳过受保护补丁记录的文件，缺失的文件也不会补回。可在「管理补丁」中逐个选择。只要有一个补丁保护某个文件，它就会被跳过。关闭后，所有机模都允许更新覆盖或删除这些文件，各补丁的选择会保留。',
     crcWorkers: 'SkunkCrafts 同时校验的文件数',
     type: '类型',
     sort: '排序方式',
@@ -46,6 +52,9 @@ export const skunkCatalogMessages = {
     autoUpdate: '检查并更新附加组件',
   },
   de: {
+    preserveInstalledPatches: 'Installierte Patches behalten',
+    preserveInstalledPatchesHelp:
+      'Bei Prüfungen, Reparaturen und Neuinstallationen überspringt SkunkCrafts jede Datei, die mindestens ein geschützter Flugzeug-Patch erfasst hat, auch wenn sie fehlt. Einzelne Patches lassen sich unter „Patches verwalten“ auswählen. Schalten Sie den Schutz für alle Flugzeuge aus, können Updates diese Dateien ersetzen oder löschen. Die Auswahl pro Patch bleibt gespeichert.',
     crcWorkers: 'Gleichzeitige SkunkCrafts-Dateiprüfungen',
     type: 'Typ',
     sort: 'Sortieren nach',
@@ -70,6 +79,9 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Add-ons prüfen und aktualisieren',
   },
   fr: {
+    preserveInstalledPatches: 'Conserver les correctifs installés',
+    preserveInstalledPatchesHelp:
+      'Lors des vérifications, réparations et réinstallations, SkunkCrafts ignore les fichiers répertoriés par au moins un correctif d’avion protégé, même s’ils sont absents. Choisissez les correctifs dans « Gérer les correctifs ». Désactiver cette option pour tous les avions permet aux mises à jour de remplacer ou de supprimer ces fichiers. Les choix par correctif sont conservés.',
     crcWorkers: 'Vérifications de fichiers SkunkCrafts simultanées',
     type: 'Type',
     sort: 'Trier par',
@@ -94,6 +106,9 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Vérifier et mettre à jour les extensions',
   },
   es: {
+    preserveInstalledPatches: 'Conservar los parches instalados',
+    preserveInstalledPatchesHelp:
+      'Al comprobar, reparar o reinstalar, SkunkCrafts omite los archivos registrados por al menos un parche de aeronave protegido, incluso si faltan. Selecciona los parches en «Gestionar parches». Al desactivar esta opción para todas las aeronaves, las actualizaciones podrán reemplazar o eliminar esos archivos. Se guardan tus preferencias para cada parche.',
     crcWorkers: 'Verificaciones simultáneas de archivos de SkunkCrafts',
     type: 'Tipo',
     sort: 'Ordenar por',
@@ -118,6 +133,9 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Comprobar y actualizar complementos',
   },
   pt: {
+    preserveInstalledPatches: 'Manter os patches instalados',
+    preserveInstalledPatchesHelp:
+      'Ao verificar, reparar ou reinstalar, o SkunkCrafts ignora os arquivos registrados por pelo menos um patch de aeronave protegido, mesmo quando estão ausentes. Selecione os patches em «Gerenciar patches». Desativar esta opção para todas as aeronaves permite que as atualizações substituam ou excluam esses arquivos. As escolhas individuais ficam salvas.',
     crcWorkers: 'Verificações simultâneas de arquivos do SkunkCrafts',
     type: 'Tipo',
     sort: 'Ordenar por',
@@ -141,6 +159,9 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Verificar e atualizar complementos',
   },
   ja: {
+    preserveInstalledPatches: 'インストール済みのパッチを保護',
+    preserveInstalledPatchesHelp:
+      'SkunkCrafts は確認・修復・再インストールの際に、保護対象の機体パッチが一つでも記録しているファイルをスキップします。欠けているファイルも再取得しません。「パッチの管理」で個別に選択できます。オフにすると全機体で更新による上書きや削除が可能になり、パッチごとの設定は保存されます。',
     crcWorkers: 'SkunkCrafts の同時ファイル検証数',
     type: '種類',
     sort: '並べ替え',
@@ -165,6 +186,9 @@ export const skunkCatalogMessages = {
     autoUpdate: 'アドオンを確認・更新',
   },
   ko: {
+    preserveInstalledPatches: '설치된 패치 보존',
+    preserveInstalledPatchesHelp:
+      'SkunkCrafts는 검사, 복구, 재설치 시 보호된 기체 패치에 하나라도 기록된 파일을 건너뜁니다. 누락된 파일도 다시 받지 않습니다. ‘패치 관리’에서 패치별로 선택할 수 있습니다. 이 옵션을 끄면 모든 기체에서 업데이트가 해당 파일을 덮어쓰거나 삭제할 수 있습니다. 패치별 선택은 유지됩니다.',
     crcWorkers: 'SkunkCrafts 동시 파일 검사 수',
     type: '유형',
     sort: '정렬 기준',
@@ -189,6 +213,9 @@ export const skunkCatalogMessages = {
     autoUpdate: '애드온 확인 및 업데이트',
   },
   ru: {
+    preserveInstalledPatches: 'Сохранять установленные патчи',
+    preserveInstalledPatchesHelp:
+      'При проверке, восстановлении и переустановке SkunkCrafts пропускает файлы, зарегистрированные хотя бы одним защищённым патчем самолёта, даже если их уже нет. Отдельные патчи можно выбрать в разделе «Управление патчами». Если отключить защиту для всех самолётов, обновления смогут заменить или удалить эти файлы. Выбор для каждого патча сохранится.',
     crcWorkers: 'Одновременные проверки файлов SkunkCrafts',
     type: 'Тип',
     sort: 'Сортировка',
@@ -213,6 +240,9 @@ export const skunkCatalogMessages = {
     autoUpdate: 'Проверить и обновить дополнения',
   },
   ar: {
+    preserveInstalledPatches: 'الاحتفاظ بالتصحيحات المثبّتة',
+    preserveInstalledPatchesHelp:
+      'يتجاوز SkunkCrafts الملفات التي سجّلها أي تصحيح طائرة محمي أثناء الفحص والإصلاح وإعادة التثبيت، حتى لو كانت مفقودة. اختر التصحيحات من «إدارة التصحيحات». عند تعطيل هذا الخيار لجميع الطائرات، يمكن للتحديثات استبدال تلك الملفات أو حذفها. تبقى اختيارات كل تصحيح محفوظة.',
     crcWorkers: 'عدد فحوص ملفات SkunkCrafts المتزامنة',
     type: 'النوع',
     sort: 'ترتيب حسب',
@@ -236,6 +266,9 @@ export const skunkCatalogMessages = {
     autoUpdate: 'فحص الإضافات وتحديثها',
   },
   hi: {
+    preserveInstalledPatches: 'इंस्टॉल किए गए पैच सुरक्षित रखें',
+    preserveInstalledPatchesHelp:
+      'जाँच, मरम्मत और दोबारा इंस्टॉल करते समय SkunkCrafts उन फ़ाइलों को छोड़ देता है जो किसी भी सुरक्षित विमान पैच में दर्ज हैं, भले ही वे गायब हों। ‘पैच प्रबंधित करें’ में अलग-अलग पैच चुनें। सभी विमानों के लिए इसे बंद करने पर अपडेट इन फ़ाइलों को बदल या हटा सकते हैं। हर पैच के लिए आपका चुनाव सहेजा रहेगा।',
     crcWorkers: 'SkunkCrafts में एक साथ जाँची जाने वाली फ़ाइलें',
     type: 'प्रकार',
     sort: 'क्रमबद्ध करें',

@@ -154,6 +154,7 @@ export const STORAGE_KEYS = {
   ADDON_UPDATE_ITEM_BETA_PREFERENCES_MIGRATED: 'addonUpdateItemBetaPreferencesMigrated',
   ADDON_UPDATE_INCLUDE_LIVERIES: 'addonUpdateIncludeLiveries',
   ADDON_UPDATE_APPLY_BLACKLIST: 'addonUpdateApplyBlacklist',
+  ADDON_UPDATE_PRESERVE_INSTALLED_PATCHES: 'addonUpdatePreserveInstalledPatches',
   ADDON_UPDATE_ROLLBACK_ON_FAILURE: 'addonUpdateRollbackOnFailure',
   ADDON_UPDATE_PARALLEL_DOWNLOADS: 'addonUpdateParallelDownloads',
   ADDON_UPDATE_CRC_WORKERS: 'addonUpdateCrcWorkers',

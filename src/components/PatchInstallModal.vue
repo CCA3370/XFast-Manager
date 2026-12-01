@@ -166,7 +166,7 @@
                     {{ $t('patch.backupLabel') }}
                   </span>
                 </label>
-                <p v-if="backupEnabled" class="text-[11px] text-gray-500 dark:text-gray-400 ml-6">
+                <p class="text-[11px] text-gray-500 dark:text-gray-400 ml-6">
                   {{ $t('patch.backupHint') }}
                 </p>
               </div>
@@ -383,7 +383,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void
-  (e: 'install', tasks: InstallTask[]): void
+  (e: 'install', tasks: InstallTask[], aircraftFolder: string): void
 }>()
 
 const { t } = useI18n()
@@ -697,7 +697,7 @@ async function confirmInstall() {
         if (isCurrentRoot()) toast.warning(t('patch.mappingMemoryError'))
       }
     }
-    if (isCurrentRoot()) emit('install', tasks)
+    if (isCurrentRoot()) emit('install', tasks, selectedFolder.value)
   } catch (e) {
     if (isCurrentRoot()) {
       building.value = false

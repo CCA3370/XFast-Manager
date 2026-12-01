@@ -14,7 +14,7 @@ import { getNavdataCycleStatus } from '@/utils/airac'
 import { useLockStore } from '@/stores/lock'
 import { isBatchUpdateCandidate, isDrawerUpdatable } from '@/utils/addonUpdate'
 import AircraftAcfManagerModal from '@/components/AircraftAcfManagerModal.vue'
-import PatchBackupModal from '@/components/PatchBackupModal.vue'
+import PatchManager from '@/components/PatchManager.vue'
 import ManagementEntryCard from '@/components/ManagementEntryCard.vue'
 import SceneryTab from '@/views/SceneryTab.vue'
 import SkunkCraftsTab from '@/views/SkunkCraftsTab.vue'
@@ -24,7 +24,6 @@ import {
   type ManagementTab,
   type ManagementItemType,
   type NavdataBackupInfo,
-  type PatchRestoreResult,
   type AddonUpdatableItemType,
   type AddonUpdateDrawerTask,
 } from '@/types'
@@ -63,7 +62,7 @@ const togglingAcfItems = ref<Set<string>>(new Set())
 const acfManagerFolderName = ref<string | null>(null)
 const acfManagerAircraft = ref<AircraftInfo | null>(null)
 const pendingCloseAcfManager = ref(false)
-const patchBackupTarget = ref<{
+const patchManagerTarget = ref<{
   xplanePath: string
   folderName: string
   displayName: string
@@ -570,9 +569,9 @@ async function handleInstallPatch(folderName: string) {
   router.push('/')
 }
 
-function handleRestorePatch(folderName: string) {
+function handleManagePatches(folderName: string) {
   if (!isCurrentRoot()) return
-  patchBackupTarget.value = {
+  patchManagerTarget.value = {
     xplanePath,
     folderName,
     displayName:
@@ -581,28 +580,22 @@ function handleRestorePatch(folderName: string) {
   }
 }
 
-async function handlePatchRestored(result: PatchRestoreResult) {
-  if (!isCurrentRoot()) return
-  patchBackupTarget.value = null
-  const messages = []
-  if (result.restoredCount)
-    messages.push(t('patch.restoreSuccess', { count: result.restoredCount }))
-  if (result.removedCount)
-    messages.push(t('patch.removedAddedFiles', { count: result.removedCount }))
-  if (result.skippedCount) {
-    messages.push(t('patch.skippedAddedFiles', { count: result.skippedCount }))
+async function handlePatchChanged(action: 'protection' | 'restore' | 'forget' | 'cleanup') {
+  const target = patchManagerTarget.value
+  if (!target || !isCurrentRoot()) return
+  const aircraft = managementStore.aircraft.find((item) => item.folderName === target.folderName)
+  if (action !== 'protection' && !aircraft?.acfFiles.length) {
+    // Restoring or forgetting the final record can make a recovery-only row flyable or remove it.
+    await loadTabData('aircraft')
+  } else if (action === 'restore') {
+    try {
+      await managementStore.refreshAircraftFolder(target.folderName)
+    } catch (error) {
+      if (isCurrentRoot()) toastStore.warning(t('management.scanFailed') + ' · ' + String(error))
+    }
   }
-  if (result.backupCleanupError) {
-    messages.push(t('patch.backupCleanupFailed', { reason: result.backupCleanupError }))
-  } else {
-    messages.push(t('patch.backupDeleted'))
-  }
-  if (result.skippedCount || result.backupCleanupError) {
-    toastStore.warning(messages.join(' · '))
-  } else {
-    toastStore.success(messages.join(' · '))
-  }
-  await loadTabData('aircraft')
+  if (action !== 'cleanup' && isCurrentRoot())
+    managementStore.invalidateAircraftPatchPlans(target.folderName)
 }
 
 function cloneAircraftInfo(aircraft: AircraftInfo): AircraftInfo {
@@ -1291,7 +1284,7 @@ const isLoading = computed(() => {
                   @view-liveries="handleViewLiveries"
                   @toggle-select="toggleSelect"
                   @install-patch="handleInstallPatch"
-                  @restore-patch="handleRestorePatch"
+                  @manage-patches="handleManagePatches"
                   @update="
                     (fn) =>
                       handleOpenUpdate(
@@ -1371,13 +1364,15 @@ const isLoading = computed(() => {
         </Transition>
       </div>
     </template>
-    <PatchBackupModal
-      v-if="patchBackupTarget"
-      :xplane-path="patchBackupTarget.xplanePath"
-      :aircraft-folder="patchBackupTarget.folderName"
-      :aircraft-name="patchBackupTarget.displayName"
-      @close="patchBackupTarget = null"
-      @restored="handlePatchRestored"
+    <PatchManager
+      v-if="patchManagerTarget"
+      :key="patchManagerTarget.folderName"
+      :xplane-path="patchManagerTarget.xplanePath"
+      :aircraft-folder="patchManagerTarget.folderName"
+      :aircraft-name="patchManagerTarget.displayName"
+      :master-enabled="managementStore.addonUpdateOptions.preserveInstalledPatches"
+      @close="patchManagerTarget = null"
+      @changed="handlePatchChanged"
     />
     <AircraftAcfManagerModal
       :aircraft="acfManagerAircraft"

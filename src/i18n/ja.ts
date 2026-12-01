@@ -185,22 +185,47 @@ export default {
     Patch: 'パッチ',
   },
   patch: {
-    backupAutoDeleteNotice: '復元結果の検証後、このバックアップは削除されます。',
-    backupDeleted: 'バックアップを削除しました',
+    recoveryFiles: '復旧用の一時ファイル',
+    recoveryHint:
+      'パッチ操作の中断時に一時コピーが残りました。手動復旧用に保管するか、削除して空き容量を増やせます。',
+    cleanupButton: '一時コピーを削除',
+    cleanupConfirm:
+      '「{name}」の復旧用一時コピーを完全に削除しますか？ 機体ファイルと他のパッチ記録は保持されます。',
+    recoveryCleared: '「{name}」の復旧用一時コピーを削除しました',
+    managePatches: 'パッチを管理',
+    installedPatches: 'インストール済みパッチ',
+    noPatches: 'この機体に記録されたパッチはありません。',
+    recordUnavailable: 'パッチの記録を読み込めません。',
+    protectPatch: '更新時にこのパッチを保持',
+    preserveHint:
+      '保護が有効な場合、SkunkCrafts はこのパッチのファイルをスキップします。別のパッチで保護された共有ファイルも保持されます。',
+    protectionOff:
+      '全体のパッチ保護がオフです。SkunkCrafts で「{option}」をオンにすると、この設定が適用されます。',
+    overwrittenFiles: '上書きしたファイル（{count} 件）',
+    noOriginals: '元のファイルはバックアップされていないため、上書きしたファイルは復元できません。',
+    overlap:
+      '先に「{name}」の記録を処理してください。後から適用されたこのパッチが同じファイルを使用しています。',
+    unreadableBlocker:
+      '先に読み込めない記録「{name}」を処理してください。対象ファイルを確認できません。',
+    legacyRestore:
+      'この古いバックアップでは、上書き後の編集を検出できません。復元すると編集内容が失われる場合があります。',
+    interrupted:
+      'インストールが中断されました。パッチを復元すると、保存した元のファイルを戻し、変更されていない追加ファイルを削除します。',
+    restorePatch: 'パッチを復元',
+    afterRestore: '検証後にこのパッチの記録とバックアップを削除し、更新時の保護を解除します。',
+    forgetPatch: '記録を削除',
+    forgetConfirm:
+      '「{name}」の記録とバックアップを完全に削除しますか？ 機体のファイルはそのまま残り、このパッチによる更新時の保護は終了します。',
+    recordRemoved: '「{name}」のパッチ記録を削除しました',
+    skippedFiles: '変更済みまたはバックアップのないファイル {count} 件を保持しました',
+    refreshRecords: 'パッチの記録を再読み込み',
     backupCleanupFailed: '復元は確認できましたが、バックアップの削除に失敗しました: {reason}',
     addedFiles: '追加ファイル {count} 件',
-    removeAddedFiles: 'パッチで追加されたファイルも削除する',
+    removeAddedFiles: 'このパッチが追加した未変更のファイルを削除する',
     addedFilesNotRecorded: 'このバックアップには追加ファイルの記録がありません。',
     restoreRemoveConfirm:
       '{aircraft} の {backup} を復元しますか？変更されていない追加ファイルだけが削除されます。',
     removedAddedFiles: '追加ファイル {count} 件を削除しました',
-    skippedAddedFiles: '変更済みのファイル {count} 件を保持しました',
-    backupTitle: 'パッチのバックアップ',
-    backupFiles: 'バックアップ済みファイル {count} 件',
-    noBackups: 'この機体のパッチバックアップはありません。',
-    backupUnavailable: 'バックアップを利用できません',
-    restoring: '復元中…',
-    restoreBackup: 'パッチのバックアップを復元…',
     restoreConfirm:
       '{aircraft} の {backup} にあるバックアップを復元しますか？パッチが追加したファイルは残ります。',
     restoreSuccess: '{count} 件のバックアップファイルを復元しました',
@@ -236,7 +261,8 @@ export default {
     aircraftRoot: '機体のルート',
     unmappedHint: '未マッピングのフォルダ — クリックしてマッピングを追加：',
     backupLabel: 'パッチのバックアップを保持する',
-    backupHint: '上書きされるファイルを保存し、復元用に追加ファイルを記録します。',
+    backupHint:
+      '復元用に元のファイルを保存します。この設定がオフでも、インストールしたすべてのパッチファイルが記録されます。',
     preparing: '準備しています…',
     install: 'パッチをインストール',
     installAsPatch: 'パッチとしてインストール',

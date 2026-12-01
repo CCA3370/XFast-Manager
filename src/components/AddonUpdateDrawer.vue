@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { useI18n } from 'vue-i18n'
@@ -10,6 +10,8 @@ import { useToastStore } from '@/stores/toast'
 import SelectDropdown from './SelectDropdown.vue'
 import SkunkLocalDetails from './SkunkLocalDetails.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
+import HelpTooltip from './HelpTooltip.vue'
+import { getUpdateProvider, patchChangeAffectsProduct } from '@/utils/addonUpdatePreferences'
 import type {
   AddonUpdateDrawerTask,
   AddonUpdatePlan,
@@ -75,6 +77,7 @@ const taskStateMap = ref<Record<string, TaskUiState>>({})
 type RunningChoice = AddonUpdateOptions['runningAction']
 const runningChoices = new Map<string, (choice: RunningChoice) => void>()
 const preferenceSaving = ref(false)
+const patchHelpId = useId()
 const preferenceRefreshPending = ref(false)
 const freshInstallDialogTask = ref<AddonUpdateDrawerTask | null>(null)
 const freshInstallPreserveLiveries = ref(true)
@@ -447,24 +450,52 @@ async function setTaskChannel(task: AddonUpdateDrawerTask, channel: string | num
   }
 }
 
-type DownloadPreference = 'includeLiveries' | 'applyBlacklist'
+type DownloadPreference = 'includeLiveries' | 'applyBlacklist' | 'preserveInstalledPatches'
+
+function showsPatchProtection(task: AddonUpdateDrawerTask) {
+  if (!patchChangeAffectsProduct(task.itemType, task.folderName)) return false
+  const state = stateFor(task)
+  if (state.plan) return state.plan.provider === 'manifest'
+  if (!state.planError) return false
+  // An unreadable inventory must leave the switch reachable even on the first check.
+  if (task.updateProvider) return task.updateProvider === 'skunkcrafts'
+  if (task.itemType !== 'aircraft') return false
+  const aircraft = managementStore.aircraft.find((entry) => entry.folderName === task.folderName)
+  return getUpdateProvider(aircraft ?? {}) === 'skunkcrafts'
+}
 
 function downloadPreferences(task: AddonUpdateDrawerTask) {
   const plan = stateFor(task).plan
-  const options: { key: DownloadPreference; checked: boolean }[] = []
+  const options: { key: DownloadPreference; label: string; checked: boolean }[] = []
   if (plan && task.itemType === 'aircraft') {
     options.push({
       key: 'includeLiveries',
+      label: 'management.includeLiveries',
       checked: plan.liveryUpdates ?? managementStore.addonUpdateOptions.includeLiveries,
     })
   }
   if (plan?.provider === 'manifest') {
     options.push({
       key: 'applyBlacklist',
+      label: 'management.applyBlacklist',
       checked: managementStore.addonUpdateOptions.applyBlacklist,
     })
   }
+  if (showsPatchProtection(task)) {
+    options.push({
+      key: 'preserveInstalledPatches',
+      label: 'skunk.preserveInstalledPatches',
+      checked: managementStore.addonUpdateOptions.preserveInstalledPatches,
+    })
+  }
   return options
+}
+
+function downloadPreferenceDisabled(task: AddonUpdateDrawerTask, key: DownloadPreference) {
+  return (
+    taskUpdateOptionsDisabled(task) ||
+    (key === 'preserveInstalledPatches' && managementStore.isExecutingUpdate)
+  )
 }
 
 async function setDownloadPreference(
@@ -472,7 +503,7 @@ async function setDownloadPreference(
   key: DownloadPreference,
   enabled: boolean,
 ) {
-  if (!isCurrent() || taskUpdateOptionsDisabled(task)) return
+  if (!isCurrent() || downloadPreferenceDisabled(task, key)) return
   if (key !== 'includeLiveries' || stateFor(task).plan?.provider !== 'manifest') {
     return setPreference(key, enabled)
   }
@@ -487,17 +518,18 @@ async function setDownloadPreference(
   }
 }
 
-async function setPreference(key: 'includeLiveries' | 'applyBlacklist', value: boolean) {
+async function setPreference(key: DownloadPreference, value: boolean) {
   const token = ++preferenceMutationToken
   preferenceSaving.value = true
   clearPreferenceRefreshTimer()
   preferenceRefreshPending.value = true
   try {
     await managementStore.setAddonUpdateOptions({ [key]: value } as Partial<AddonUpdateOptions>)
-  } catch {
+  } catch (error) {
     if (token === preferenceMutationToken) {
       preferenceRefreshPending.value = false
       preferenceSaving.value = false
+      if (isCurrent()) toast.error(String(error))
     }
     return
   } finally {
@@ -506,6 +538,12 @@ async function setPreference(key: 'includeLiveries' | 'applyBlacklist', value: b
     }
   }
 
+  // Patch changes also originate in the manager. Its shared invalidation
+  // refreshes affected aircraft drawers and the catalog after the save.
+  if (key === 'preserveInstalledPatches') {
+    preferenceRefreshPending.value = false
+    return
+  }
   preferenceRefreshTimer = setTimeout(() => {
     if (token !== preferenceMutationToken) return
     preferenceRefreshTimer = null
@@ -902,6 +940,25 @@ watch(
 )
 
 watch(
+  () => managementStore.lastAircraftPatchChange,
+  (change) => {
+    if (!change || !isCurrent()) return
+    for (const task of taskCards.value) {
+      const state = stateFor(task)
+      if (
+        state.installing ||
+        !patchChangeAffectsProduct(task.itemType, task.folderName, change.folderName)
+      )
+        continue
+      state.plan = null
+      state.planError = ''
+      if (props.show) void loadPlanForTask(task, true)
+    }
+  },
+  { flush: 'sync' },
+)
+
+watch(
   () => props.activeTaskKey,
   (key) => {
     if (!key) return
@@ -1168,7 +1225,8 @@ watch(
                           !stateFor(task).loadingPlan &&
                           (stateFor(task).plan ||
                             stateFor(task).skunkChannels ||
-                            stateFor(task).legacyBetaEnabled !== undefined)
+                            stateFor(task).legacyBetaEnabled !== undefined ||
+                            showsPatchProtection(task))
                         "
                         class="mt-2 space-y-3"
                       >
@@ -1263,6 +1321,7 @@ watch(
                           <div
                             v-if="
                               stateFor(task).plan?.provider === 'manifest' ||
+                              showsPatchProtection(task) ||
                               stateFor(task).legacyBetaEnabled !== undefined ||
                               (stateFor(task).plan &&
                                 stateFor(task).plan?.provider !== 'zibo' &&
@@ -1295,30 +1354,47 @@ watch(
                                 ></span>
                                 <span class="font-semibold">{{ t('management.useBeta') }}</span>
                               </label>
-                              <label
+                              <div
                                 v-for="option in downloadPreferences(task)"
                                 :key="option.key"
                                 class="group flex items-center gap-2.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white/85 dark:bg-slate-900/45 px-2.5 py-2 text-[12px] text-slate-700 dark:text-slate-300"
                                 :class="
-                                  taskUpdateOptionsDisabled(task)
+                                  downloadPreferenceDisabled(task, option.key)
                                     ? 'cursor-not-allowed opacity-60'
-                                    : 'cursor-pointer transition-all hover:border-emerald-300/70 dark:hover:border-emerald-600/60'
+                                    : 'transition-all hover:border-emerald-300/70 dark:hover:border-emerald-600/60'
                                 "
                               >
-                                <ToggleSwitch
-                                  :model-value="option.checked"
-                                  :aria-label="t('management.' + option.key)"
-                                  active-class="bg-emerald-500"
-                                  inactive-class="bg-slate-300 dark:bg-slate-600"
-                                  :disabled="taskUpdateOptionsDisabled(task)"
-                                  @update:model-value="
-                                    setDownloadPreference(task, option.key, $event)
-                                  "
+                                <label
+                                  class="flex min-w-0 flex-1 items-center gap-2.5"
+                                  :class="{
+                                    'cursor-pointer': !downloadPreferenceDisabled(task, option.key),
+                                  }"
+                                >
+                                  <ToggleSwitch
+                                    :model-value="option.checked"
+                                    :aria-label="t(option.label)"
+                                    :aria-describedby="
+                                      option.key === 'preserveInstalledPatches'
+                                        ? patchHelpId
+                                        : undefined
+                                    "
+                                    active-class="bg-emerald-500"
+                                    inactive-class="bg-slate-300 dark:bg-slate-600"
+                                    :disabled="downloadPreferenceDisabled(task, option.key)"
+                                    @update:model-value="
+                                      setDownloadPreference(task, option.key, $event)
+                                    "
+                                  />
+                                  <span class="font-semibold">{{ t(option.label) }}</span>
+                                </label>
+                                <HelpTooltip
+                                  v-if="option.key === 'preserveInstalledPatches'"
+                                  :id="patchHelpId"
+                                  :target="drawerOverlay"
+                                  :label="t('common.info')"
+                                  :text="t('skunk.preserveInstalledPatchesHelp')"
                                 />
-                                <span class="font-semibold">{{
-                                  t('management.' + option.key)
-                                }}</span>
-                              </label>
+                              </div>
                             </div>
                           </div>
                           <div

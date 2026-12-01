@@ -185,25 +185,54 @@ export default {
     Patch: 'Correção',
   },
   patch: {
-    backupAutoDeleteNotice: 'Este backup será excluído após a verificação da restauração.',
-    backupDeleted: 'Backup excluído',
+    recoveryFiles: 'Arquivos temporários de recuperação',
+    recoveryHint:
+      'Uma operação de patch interrompida deixou cópias temporárias. Mantenha-as para recuperação manual ou exclua-as para liberar espaço.',
+    cleanupButton: 'Excluir cópias temporárias',
+    cleanupConfirm:
+      'Excluir permanentemente as cópias temporárias de recuperação de {name}? Os arquivos da aeronave e os demais registros de patches serão preservados.',
+    recoveryCleared: 'Cópias temporárias de recuperação de {name} excluídas',
+    managePatches: 'Gerenciar patches',
+    installedPatches: 'Patches instalados',
+    noPatches: 'Nenhum patch foi registrado para esta aeronave.',
+    recordUnavailable: 'Não foi possível ler o registro do patch.',
+    protectPatch: 'Preservar este patch nas atualizações',
+    preserveHint:
+      'Com a proteção ativa, o SkunkCrafts ignora os arquivos deste patch. Arquivos compartilhados continuam protegidos se outro patch os proteger.',
+    protectionOff:
+      'A proteção global está desativada. Esta escolha terá efeito quando você ativar “{option}” no SkunkCrafts.',
+    overwrittenFiles: 'Arquivos sobrescritos ({count})',
+    noOriginals:
+      'Os originais não foram salvos. Os arquivos sobrescritos não podem ser restaurados.',
+    overlap:
+      'Resolva primeiro o patch {name}. Ele foi instalado depois e usa alguns dos mesmos arquivos.',
+    unreadableBlocker:
+      'Resolva primeiro o registro ilegível de {name}. Não se sabe quais arquivos ele afeta.',
+    legacyRestore:
+      'Este backup antigo não detecta edições posteriores nos arquivos sobrescritos. A restauração pode substituir essas edições.',
+    interrupted:
+      'A instalação foi interrompida. Restaure o patch para recuperar os originais salvos e remover os arquivos adicionados que não foram alterados.',
+    restorePatch: 'Restaurar patch',
+    afterRestore:
+      'Após a verificação, o registro, os backups e a proteção deste patch serão removidos.',
+    forgetPatch: 'Esquecer patch',
+    forgetConfirm:
+      'Remover permanentemente o registro e os backups de {name}? Os arquivos da aeronave serão mantidos como estão. Este patch deixará de protegê-los nas atualizações.',
+    recordRemoved: 'Registro de {name} removido',
+    skippedFiles:
+      '{count} arquivo alterado ou sem backup foi preservado | {count} arquivos alterados ou sem backup foram preservados',
+    refreshRecords: 'Recarregar registros de patches',
     backupCleanupFailed: 'Restauração verificada, mas não foi possível excluir o backup: {reason}',
-    addedFiles: '{count} arquivos adicionados',
-    removeAddedFiles: 'Remover também os arquivos adicionados pela correção',
+    addedFiles: '{count} arquivo adicionado | {count} arquivos adicionados',
+    removeAddedFiles: 'Remover os arquivos adicionados por este patch que não foram alterados',
     addedFilesNotRecorded: 'Este backup não registra os arquivos adicionados.',
     restoreRemoveConfirm:
       'Restaurar {backup} para {aircraft}? Apenas os arquivos adicionados e inalterados serão removidos.',
-    removedAddedFiles: '{count} arquivos adicionados removidos',
-    skippedAddedFiles: '{count} arquivos alterados mantidos',
-    backupTitle: 'Backups de correções',
-    backupFiles: '{count} arquivos no backup',
-    noBackups: 'Não há backups de correções para esta aeronave.',
-    backupUnavailable: 'Backup indisponível',
-    restoring: 'Restaurando…',
-    restoreBackup: 'Restaurar backup da correção…',
+    removedAddedFiles:
+      '{count} arquivo adicionado removido | {count} arquivos adicionados removidos',
     restoreConfirm:
       'Restaurar os arquivos de {backup} para {aircraft}? Os arquivos adicionados pela correção serão mantidos.',
-    restoreSuccess: '{count} arquivos restaurados do backup',
+    restoreSuccess: '{count} arquivo restaurado do backup | {count} arquivos restaurados do backup',
     selectAircraft: 'Escolha uma aeronave',
     noReliableMatch:
       'Não há correspondência clara. Selecione a aeronave à qual esta correção se destina.',
@@ -238,7 +267,8 @@ export default {
     aircraftRoot: 'raiz da aeronave',
     unmappedHint: 'Pastas não mapeadas — clique para adicionar um mapeamento:',
     backupLabel: 'Manter um backup da correção',
-    backupHint: 'Salva os arquivos sobrescritos e registra os adicionados para a restauração.',
+    backupHint:
+      'Salva os originais para restauração. Todos os arquivos instalados pelo patch são registrados mesmo com esta opção desativada.',
     preparing: 'Preparando…',
     install: 'Instalar correção',
     installAsPatch: 'Instalar como correção',

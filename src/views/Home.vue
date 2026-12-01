@@ -431,6 +431,7 @@ import { useUpdateStore } from '@/stores/update'
 import { useSceneryStore } from '@/stores/scenery'
 import { useLockStore } from '@/stores/lock'
 import { usePatchStore } from '@/stores/patch'
+import { useManagementStore } from '@/stores/management'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
@@ -464,6 +465,7 @@ const progressStore = useProgressStore()
 const sceneryStore = useSceneryStore()
 const lockStore = useLockStore()
 const patchStore = usePatchStore()
+const managementStore = useManagementStore()
 const installation = store.captureXplaneContext()
 let isUnmounting = false
 const isCurrent = () => !isUnmounting && installation.isCurrent()
@@ -1091,10 +1093,13 @@ async function handleInstall() {
 }
 
 // The modal submits one validated overlay task for the whole patch.
-async function handlePatchInstall(tasks: InstallTask[]) {
+async function handlePatchInstall(tasks: InstallTask[], aircraftFolder: string) {
   if (!isCurrent()) return
   patchStore.close()
-  await executeInstall(tasks, { deleteSource: false, parallel: false })
+  const result = await executeInstall(tasks, { deleteSource: false, parallel: false })
+  if (installation.isCurrent() && result?.successfulTasks) {
+    managementStore.invalidateAircraftPatchPlans(aircraftFolder)
+  }
 }
 
 // When nothing is detected, an archive may still be an aircraft patch — offer it.
@@ -1227,6 +1232,7 @@ async function executeInstall(
       store.isInstalling = false
       progressStore.reset()
     }, COMPLETION_ANIMATION_DELAY_MS)
+    return result
   } catch (error) {
     // Non-blocking log call (also prints to console.error internally)
     logError(`${t('log.installationFailed')}: ${error}`, 'installation')

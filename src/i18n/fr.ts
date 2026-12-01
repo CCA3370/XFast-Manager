@@ -187,27 +187,54 @@ export default {
     Patch: 'Correctif',
   },
   patch: {
-    backupAutoDeleteNotice:
-      'Cette sauvegarde sera supprimée après vérification de la restauration.',
-    backupDeleted: 'Sauvegarde supprimée',
+    recoveryFiles: 'Fichiers temporaires de récupération',
+    recoveryHint:
+      'Une opération interrompue a laissé des copies temporaires. Vous pouvez les conserver pour une récupération manuelle ou les supprimer pour libérer de l’espace.',
+    cleanupButton: 'Supprimer les copies temporaires',
+    cleanupConfirm:
+      'Supprimer définitivement les copies temporaires de récupération de {name} ? Les fichiers de l’avion et les autres fiches de correctifs seront conservés.',
+    recoveryCleared: 'Les copies temporaires de récupération de {name} ont été supprimées',
+    managePatches: 'Gérer les correctifs',
+    installedPatches: 'Correctifs installés',
+    noPatches: 'Aucun correctif n’a été enregistré pour cet avion.',
+    recordUnavailable: 'Impossible de lire la fiche du correctif.',
+    protectPatch: 'Conserver ce correctif lors des mises à jour',
+    preserveHint:
+      'Lorsque la protection est active, SkunkCrafts ignore les fichiers de ce correctif. Un fichier partagé reste protégé si un autre correctif le protège.',
+    protectionOff:
+      'La protection globale est désactivée. Ce choix prendra effet lorsque vous activerez « {option} » dans SkunkCrafts.',
+    overwrittenFiles: 'Fichiers remplacés ({count})',
+    noOriginals:
+      'Les originaux n’ont pas été sauvegardés. Les fichiers remplacés ne peuvent pas être restaurés.',
+    overlap:
+      'Traitez d’abord {name}. Ce correctif plus récent utilise certains des mêmes fichiers.',
+    unreadableBlocker:
+      'Traitez d’abord la fiche illisible de {name}. Les fichiers concernés sont inconnus.',
+    legacyRestore:
+      'Cette ancienne sauvegarde ne détecte pas les modifications ultérieures des fichiers remplacés. La restauration risque de les écraser.',
+    interrupted:
+      'L’installation a été interrompue. Restaurez le correctif pour récupérer les originaux sauvegardés et supprimer les ajouts restés intacts.',
+    restorePatch: 'Restaurer le correctif',
+    afterRestore:
+      'Après vérification, la fiche, les sauvegardes et la protection de ce correctif seront supprimées.',
+    forgetPatch: 'Oublier le correctif',
+    forgetConfirm:
+      'Supprimer définitivement la fiche et les sauvegardes de {name} ? Les fichiers de l’avion resteront tels quels. Ce correctif cessera de les protéger lors des mises à jour.',
+    recordRemoved: 'La fiche de {name} a été supprimée',
+    skippedFiles:
+      '{count} fichier modifié ou sans sauvegarde a été conservé | {count} fichiers modifiés ou sans sauvegarde ont été conservés',
+    refreshRecords: 'Recharger les fiches',
     backupCleanupFailed:
       'Restauration vérifiée, mais la suppression de la sauvegarde a échoué : {reason}',
-    addedFiles: '{count} fichiers ajoutés',
-    removeAddedFiles: 'Supprimer aussi les fichiers ajoutés par le correctif',
+    addedFiles: '{count} fichier ajouté | {count} fichiers ajoutés',
+    removeAddedFiles: 'Supprimer les fichiers ajoutés par ce correctif et restés intacts',
     addedFilesNotRecorded: 'Cette sauvegarde ne répertorie pas les fichiers ajoutés.',
     restoreRemoveConfirm:
       'Restaurer {backup} pour {aircraft} ? Seuls les fichiers ajoutés et inchangés seront supprimés.',
-    removedAddedFiles: '{count} fichiers ajoutés supprimés',
-    skippedAddedFiles: '{count} fichiers modifiés conservés',
-    backupTitle: 'Sauvegardes de correctifs',
-    backupFiles: '{count} fichiers sauvegardés',
-    noBackups: 'Aucune sauvegarde de correctif pour cet avion.',
-    backupUnavailable: 'Sauvegarde indisponible',
-    restoring: 'Restauration…',
-    restoreBackup: 'Restaurer la sauvegarde du correctif…',
+    removedAddedFiles: '{count} fichier ajouté supprimé | {count} fichiers ajoutés supprimés',
     restoreConfirm:
       'Restaurer les fichiers de {backup} pour {aircraft} ? Les fichiers ajoutés par le correctif seront conservés.',
-    restoreSuccess: '{count} fichiers sauvegardés restaurés',
+    restoreSuccess: '{count} fichier sauvegardé restauré | {count} fichiers sauvegardés restaurés',
     selectAircraft: 'Choisir un avion',
     noReliableMatch:
       'Aucune correspondance claire. Sélectionnez l’avion auquel ce correctif est destiné.',
@@ -243,7 +270,7 @@ export default {
     unmappedHint: 'Dossiers non affectés — cliquez pour ajouter une affectation :',
     backupLabel: 'Conserver une sauvegarde du correctif',
     backupHint:
-      'Sauvegarde les fichiers écrasés et répertorie les fichiers ajoutés pour la restauration.',
+      'Sauvegarde les originaux pour la restauration. Tous les fichiers du correctif sont enregistrés même si cette option est désactivée.',
     preparing: 'Préparation…',
     install: 'Installer le correctif',
     installAsPatch: 'Installer comme correctif',

@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useAppStore } from './app'
 import { useLockStore } from './lock'
 import { useManagementStore } from './management'
-import { addonUpdateItemKey } from '@/utils/addonUpdatePreferences'
+import { addonUpdateItemKey, patchChangeAffectsProduct } from '@/utils/addonUpdatePreferences'
 import { summarizeSkunkPlan, type SkunkPlanStatus } from '@/utils/skunkPlan'
 import { getItem, saveSettings } from '@/services/storage'
 import { rootStorageKey, xplanePathKey } from '@/utils/xplaneStorage'
@@ -44,6 +44,22 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
   let answer: ((choice: RunningChoice) => void) | undefined
   let scanNumber = 0
   let active: { root: string; product?: SkunkProduct; stopped: boolean } | undefined
+
+  watch(
+    () => manager.lastAircraftPatchChange,
+    (change) => {
+      if (!change) return
+      const activeKey = active?.product && productKey(active.product)
+      for (const product of inventory.value.addons) {
+        if (
+          productKey(product) !== activeKey &&
+          patchChangeAffectsProduct(product.itemType, product.folderName, change.folderName)
+        )
+          delete results.value[productKey(product)]
+      }
+    },
+    { flush: 'sync' },
+  )
 
   watch(
     () => manager.lastSkunkOperation,

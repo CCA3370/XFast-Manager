@@ -186,25 +186,55 @@ export default {
     Patch: 'Parche',
   },
   patch: {
-    backupAutoDeleteNotice: 'Esta copia se eliminará después de verificar la restauración.',
-    backupDeleted: 'Copia eliminada',
+    recoveryFiles: 'Archivos temporales de recuperación',
+    recoveryHint:
+      'Una operación de parche interrumpida dejó copias temporales. Puedes conservarlas para una recuperación manual o eliminarlas para liberar espacio.',
+    cleanupButton: 'Eliminar copias temporales',
+    cleanupConfirm:
+      '¿Eliminar definitivamente las copias temporales de recuperación de {name}? Los archivos del avión y los demás registros de parches se conservarán.',
+    recoveryCleared: 'Se eliminaron las copias temporales de recuperación de {name}',
+    managePatches: 'Gestionar parches',
+    installedPatches: 'Parches instalados',
+    noPatches: 'No hay parches registrados para este avión.',
+    recordUnavailable: 'No se pudo leer el registro del parche.',
+    protectPatch: 'Conservar este parche al actualizar',
+    preserveHint:
+      'Con la protección activa, SkunkCrafts omite los archivos de este parche. Los archivos compartidos siguen protegidos si otro parche los protege.',
+    protectionOff:
+      'La protección global está desactivada. Esta elección se aplicará cuando actives «{option}» en SkunkCrafts.',
+    overwrittenFiles: 'Archivos sobrescritos ({count})',
+    noOriginals:
+      'No se guardaron copias de los originales. No se pueden restaurar los archivos sobrescritos.',
+    overlap:
+      'Resuelve primero el parche {name}. Se instaló después y usa algunos de los mismos archivos.',
+    unreadableBlocker:
+      'Resuelve primero el registro ilegible de {name}. Se desconoce a qué archivos afecta.',
+    legacyRestore:
+      'Esta copia antigua no detecta cambios posteriores en los archivos sobrescritos. Al restaurarla se podrían perder esos cambios.',
+    interrupted:
+      'Se interrumpió la instalación. Restaura el parche para recuperar los originales guardados y eliminar los archivos añadidos que no han cambiado.',
+    restorePatch: 'Restaurar parche',
+    afterRestore:
+      'Tras la verificación se eliminarán el registro, las copias de seguridad y la protección de este parche.',
+    forgetPatch: 'Olvidar parche',
+    forgetConfirm:
+      '¿Quieres eliminar definitivamente el registro y las copias de {name}? Los archivos del avión seguirán como están y este parche dejará de protegerlos al actualizar.',
+    recordRemoved: 'Se eliminó el registro de {name}',
+    skippedFiles:
+      'Se conservó {count} archivo modificado o sin copia de seguridad | Se conservaron {count} archivos modificados o sin copia de seguridad',
+    refreshRecords: 'Volver a cargar los registros',
     backupCleanupFailed: 'Restauración verificada, pero no se pudo eliminar la copia: {reason}',
-    addedFiles: '{count} archivos añadidos',
-    removeAddedFiles: 'Eliminar también los archivos añadidos por el parche',
+    addedFiles: '{count} archivo añadido | {count} archivos añadidos',
+    removeAddedFiles: 'Eliminar los archivos añadidos por este parche que no hayan cambiado',
     addedFilesNotRecorded: 'Esta copia no registra los archivos añadidos.',
     restoreRemoveConfirm:
       '¿Restaurar {backup} para {aircraft}? Solo se eliminarán los archivos añadidos que sigan intactos.',
-    removedAddedFiles: 'Se eliminaron {count} archivos añadidos',
-    skippedAddedFiles: 'Se conservaron {count} archivos modificados',
-    backupTitle: 'Copias de parches',
-    backupFiles: '{count} archivos respaldados',
-    noBackups: 'No hay copias de parches para este avión.',
-    backupUnavailable: 'Copia no disponible',
-    restoring: 'Restaurando…',
-    restoreBackup: 'Restaurar copia del parche…',
+    removedAddedFiles:
+      'Se eliminó {count} archivo añadido | Se eliminaron {count} archivos añadidos',
     restoreConfirm:
       '¿Restaurar los archivos de {backup} para {aircraft}? Se conservarán los archivos añadidos por el parche.',
-    restoreSuccess: '{count} archivos restaurados desde la copia',
+    restoreSuccess:
+      '{count} archivo restaurado desde la copia | {count} archivos restaurados desde la copia',
     selectAircraft: 'Elige un avión',
     noReliableMatch:
       'No hay una coincidencia clara. Selecciona el avión al que va destinado este parche.',
@@ -239,7 +269,8 @@ export default {
     aircraftRoot: 'raíz del avión',
     unmappedHint: 'Carpetas sin asignar: haz clic para añadir una asignación:',
     backupLabel: 'Guardar una copia del parche',
-    backupHint: 'Guarda los archivos sobrescritos y registra los añadidos para poder restaurarlos.',
+    backupHint:
+      'Guarda los originales para poder restaurarlos. Los archivos instalados por el parche se registran aunque desactives esta opción.',
     preparing: 'Preparando…',
     install: 'Instalar parche',
     installAsPatch: 'Instalar como parche',

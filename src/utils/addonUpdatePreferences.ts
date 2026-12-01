@@ -6,6 +6,20 @@ export function addonUpdateItemKey(itemType: AddonUpdatableItemType, folderName:
   return `${itemType}:${folderName}`
 }
 
+export function patchChangeAffectsProduct(
+  itemType: AddonUpdatableItemType,
+  folderName: string,
+  changedAircraftFolder?: string,
+): boolean {
+  // Registered custom targets can resolve to an aircraft through a filesystem alias.
+  if (itemType === 'custom') return true
+  if (itemType !== 'aircraft' && itemType !== 'livery') return false
+  if (!changedAircraftFolder) return true
+  const folder = folderName.replaceAll('\\', '/').toLowerCase()
+  const changed = changedAircraftFolder.replaceAll('\\', '/').toLowerCase()
+  return folder === changed || folder.startsWith(changed + '/') || changed.startsWith(folder + '/')
+}
+
 export function normalizeAddonUpdateItemBetaPreferences(
   value: unknown,
 ): AddonUpdateItemBetaPreferences {

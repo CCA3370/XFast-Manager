@@ -48,7 +48,7 @@ const emit = defineEmits<{
   (e: 'toggle-select', folderName: string): void
   (e: 'update', folderName: string): void
   (e: 'install-patch', folderName: string): void
-  (e: 'restore-patch', folderName: string): void
+  (e: 'manage-patches', folderName: string): void
 }>()
 
 const { t } = useI18n()
@@ -298,6 +298,20 @@ function handleContextMenu(event: MouseEvent) {
     })
   }
 
+  if (props.itemType === 'aircraft') {
+    menuItems.push({
+      id: 'install-patch',
+      label: t('patch.installPatch'),
+      hidden: !hasToggleableFiles.value,
+      icon: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z"/></svg>',
+    })
+    menuItems.push({
+      id: 'manage-patches',
+      label: t('patch.managePatches'),
+      icon: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/></svg>',
+    })
+  }
+
   // Divider before lock/delete
   if (menuItems.length > 0) {
     menuItems[menuItems.length - 1].dividerAfter = true
@@ -310,19 +324,6 @@ function handleContextMenu(event: MouseEvent) {
       ? '<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>'
       : '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z"/></svg>',
   })
-
-  if (props.itemType === 'aircraft') {
-    menuItems.push({
-      id: 'install-patch',
-      label: t('patch.installPatch'),
-      icon: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z"/></svg>',
-    })
-    menuItems.push({
-      id: 'restore-patch',
-      label: t('patch.restoreBackup'),
-      icon: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12a9 9 0 1 0 9-9 9.7 9.7 0 0 0-6.7 2.7L3 8m0-5v5h5m4-1v5l3 2"/></svg>',
-    })
-  }
 
   if (props.itemType !== 'navdata') {
     menuItems.push({
@@ -356,8 +357,8 @@ function handleContextMenu(event: MouseEvent) {
       case 'install-patch':
         emit('install-patch', props.entry.folderName)
         break
-      case 'restore-patch':
-        emit('restore-patch', props.entry.folderName)
+      case 'manage-patches':
+        emit('manage-patches', props.entry.folderName)
         break
       case 'restore-backup':
         if (props.backupInfo) emit('restore-backup', props.backupInfo)

@@ -186,27 +186,55 @@ export default {
     Patch: 'Patch',
   },
   patch: {
-    backupAutoDeleteNotice:
-      'Diese Sicherung wird nach erfolgreicher Prüfung der Wiederherstellung gelöscht.',
-    backupDeleted: 'Sicherung gelöscht',
+    recoveryFiles: 'Temporäre Wiederherstellungsdateien',
+    recoveryHint:
+      'Ein abgebrochener Patch-Vorgang hat temporäre Kopien hinterlassen. Du kannst sie zur manuellen Wiederherstellung behalten oder löschen, um Speicherplatz freizugeben.',
+    cleanupButton: 'Temporäre Kopien löschen',
+    cleanupConfirm:
+      'Temporäre Wiederherstellungskopien für {name} endgültig löschen? Flugzeugdateien und andere Patch-Einträge bleiben erhalten.',
+    recoveryCleared: 'Temporäre Wiederherstellungskopien für {name} gelöscht',
+    managePatches: 'Patches verwalten',
+    installedPatches: 'Installierte Patches',
+    noPatches: 'Für dieses Flugzeug sind keine Patches erfasst.',
+    recordUnavailable: 'Der Patch-Eintrag kann nicht gelesen werden.',
+    protectPatch: 'Diesen Patch bei Updates behalten',
+    preserveHint:
+      'Bei aktivem Schutz überspringt SkunkCrafts die Dateien dieses Patches. Gemeinsam genutzte Dateien bleiben geschützt, wenn ein anderer Patch sie schützt.',
+    protectionOff:
+      'Der globale Patch-Schutz ist aus. Diese Wahl gilt, sobald du in SkunkCrafts „{option}“ aktivierst.',
+    overwrittenFiles: 'Überschriebene Dateien ({count})',
+    noOriginals:
+      'Es wurden keine Originale gesichert. Überschriebene Dateien lassen sich nicht wiederherstellen.',
+    overlap: 'Bearbeite zuerst {name}. Dieser neuere Patch betrifft einige der gleichen Dateien.',
+    unreadableBlocker:
+      'Kläre zuerst den unlesbaren Eintrag für {name}. Die betroffenen Dateien sind unbekannt.',
+    legacyRestore:
+      'Diese ältere Sicherung erkennt spätere Änderungen an überschriebenen Dateien nicht. Beim Wiederherstellen können diese Änderungen verloren gehen.',
+    interrupted:
+      'Die Installation wurde unterbrochen. Stelle den Patch wieder her, um gesicherte Originale zurückzuspielen und unveränderte Ergänzungen zu entfernen.',
+    restorePatch: 'Patch wiederherstellen',
+    afterRestore:
+      'Nach der Prüfung werden der Patch-Eintrag, seine Sicherungen und sein Update-Schutz entfernt.',
+    forgetPatch: 'Eintrag entfernen',
+    forgetConfirm:
+      '{name} dauerhaft aus der Liste entfernen und die Sicherungen löschen? Die aktuellen Flugzeugdateien bleiben erhalten. Der Update-Schutz durch diesen Patch endet.',
+    recordRemoved: 'Patch-Eintrag für {name} entfernt',
+    skippedFiles:
+      '{count} geänderte oder nicht gesicherte Datei beibehalten | {count} geänderte oder nicht gesicherte Dateien beibehalten',
+    refreshRecords: 'Patch-Einträge neu laden',
     backupCleanupFailed:
       'Wiederherstellung geprüft, aber Sicherung konnte nicht gelöscht werden: {reason}',
-    addedFiles: '{count} hinzugefügte Dateien',
-    removeAddedFiles: 'Vom Patch hinzugefügte Dateien ebenfalls entfernen',
+    addedFiles: '{count} hinzugefügte Datei | {count} hinzugefügte Dateien',
+    removeAddedFiles: 'Unveränderte, von diesem Patch hinzugefügte Dateien entfernen',
     addedFilesNotRecorded: 'Diese Sicherung enthält keine Liste hinzugefügter Dateien.',
     restoreRemoveConfirm:
       '{backup} für {aircraft} wiederherstellen? Nur unveränderte hinzugefügte Dateien werden entfernt.',
-    removedAddedFiles: '{count} hinzugefügte Dateien entfernt',
-    skippedAddedFiles: '{count} geänderte Dateien behalten',
-    backupTitle: 'Patch-Sicherungen',
-    backupFiles: '{count} gesicherte Dateien',
-    noBackups: 'Keine Patch-Sicherungen für dieses Flugzeug.',
-    backupUnavailable: 'Sicherung nicht verfügbar',
-    restoring: 'Wird wiederhergestellt…',
-    restoreBackup: 'Patch-Sicherung wiederherstellen…',
+    removedAddedFiles:
+      '{count} hinzugefügte Datei entfernt | {count} hinzugefügte Dateien entfernt',
     restoreConfirm:
       'Dateien aus {backup} für {aircraft} wiederherstellen? Vom Patch hinzugefügte Dateien bleiben erhalten.',
-    restoreSuccess: '{count} gesicherte Dateien wiederhergestellt',
+    restoreSuccess:
+      '{count} gesicherte Datei wiederhergestellt | {count} gesicherte Dateien wiederhergestellt',
     selectAircraft: 'Flugzeug auswählen',
     noReliableMatch: 'Keine eindeutige Übereinstimmung. Wähle das Flugzeug für diesen Patch aus.',
     title: 'Flugzeug-Patch installieren',
@@ -241,7 +269,7 @@ export default {
     unmappedHint: 'Nicht zugeordnete Ordner – zum Hinzufügen einer Zuordnung anklicken:',
     backupLabel: 'Patch-Sicherung behalten',
     backupHint:
-      'Sichert überschriebene Dateien und erfasst hinzugefügte Dateien für die Wiederherstellung.',
+      'Originale für die Wiederherstellung sichern. Alle installierten Patch-Dateien werden auch bei deaktivierter Option erfasst.',
     preparing: 'Wird vorbereitet…',
     install: 'Patch installieren',
     installAsPatch: 'Als Patch installieren',

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   getItem: vi.fn(),
   setItem: vi.fn(),
+  saveSettings: vi.fn(),
   isLocked: vi.fn(),
   setLocked: vi.fn(),
   locks: vi.fn(),
@@ -49,7 +50,11 @@ vi.mock('@/utils/validation', () => ({ validateXPlanePath: () => !!app.xplanePat
 vi.mock('@/services/storage', () => ({
   getItem: mocks.getItem,
   setItem: mocks.setItem,
-  STORAGE_KEYS: { ADDON_UPDATE_ITEM_BETA_PREFERENCES: 'betaItems' },
+  saveSettings: mocks.saveSettings,
+  STORAGE_KEYS: {
+    ADDON_UPDATE_ITEM_BETA_PREFERENCES: 'betaItems',
+    ADDON_UPDATE_PRESERVE_INSTALLED_PATCHES: 'preservePatches',
+  },
 }))
 
 import { useDiskUsageStore } from './diskUsage'
@@ -71,6 +76,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.getItem.mockResolvedValue(null)
   mocks.setItem.mockResolvedValue(undefined)
+  mocks.saveSettings.mockReset().mockResolvedValue(undefined)
   mocks.isLocked.mockReturnValue(false)
   mocks.setLocked.mockResolvedValue(undefined)
 })
@@ -184,6 +190,68 @@ describe('installation-bound store operations', () => {
       'aircraft:first': true,
       'plugin:second': false,
     })
+  })
+
+  it('persists patch protection globally and passes it to batch checks, previews and fresh installs', async () => {
+    let saved: unknown = 'invalid'
+    mocks.getItem.mockImplementation(async (key) => (key === 'preservePatches' ? saved : null))
+    mocks.saveSettings.mockImplementation(async (values) => {
+      saved = values.preservePatches
+    })
+    mocks.invoke.mockResolvedValue({})
+    const store = useManagementStore()
+    await store.loadAddonUpdateOptions()
+    expect(store.addonUpdateOptions.preserveInstalledPatches).toBe(true)
+    await store.setAddonUpdateOptions({ preserveInstalledPatches: false })
+    expect(mocks.saveSettings).toHaveBeenCalledExactlyOnceWith({ preservePatches: false })
+
+    app.xplanePath = '/B'
+    setActivePinia(createPinia())
+    const restarted = useManagementStore()
+    const item = { folderName: 'Demo', updateUrl: 'https://example.test/depot', hasUpdate: false }
+    mocks.invoke.mockResolvedValueOnce([item])
+    await restarted.checkItemUpdates({
+      itemsRef: ref([item]),
+      checkCommand: 'check_aircraft_updates',
+      checkParamName: 'aircraft',
+      itemType: 'aircraft',
+      logName: 'aircraft',
+    })
+    expect(mocks.invoke.mock.lastCall?.[1].checkOptions.preserveInstalledPatches).toBe(false)
+    await restarted.buildAddonUpdatePlan('aircraft', 'Demo', { fullCheck: true })
+    expect(mocks.invoke.mock.lastCall?.[1].options).toMatchObject({
+      preserveInstalledPatches: false,
+      fullCheck: true,
+    })
+    await restarted.executeAddonUpdate('aircraft', 'Demo', { freshInstall: true }, false)
+    expect(mocks.invoke.mock.lastCall?.[1].options).toMatchObject({
+      preserveInstalledPatches: false,
+      freshInstall: true,
+    })
+  })
+
+  it('keeps protection on when saving fails and retries a preview superseded by a successful change', async () => {
+    const store = useManagementStore()
+    mocks.saveSettings.mockRejectedValueOnce(new Error('disk full'))
+    await expect(store.setAddonUpdateOptions({ preserveInstalledPatches: false })).rejects.toThrow(
+      'disk full',
+    )
+    expect(store.addonUpdateOptions.preserveInstalledPatches).toBe(true)
+    expect(store.lastAircraftPatchChange).toBeUndefined()
+
+    const pending = deferred<unknown>()
+    mocks.invoke
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ provider: 'manifest', hasUpdate: true })
+    const preview = store.buildAddonUpdatePlan('aircraft', 'Demo')
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1))
+    expect(mocks.invoke.mock.lastCall?.[1].options.preserveInstalledPatches).toBe(true)
+    await store.setAddonUpdateOptions({ preserveInstalledPatches: false })
+    pending.resolve({ provider: 'manifest', hasUpdate: false })
+    expect((await preview).hasUpdate).toBe(true)
+    expect(mocks.invoke).toHaveBeenCalledTimes(2)
+    expect(mocks.invoke.mock.lastCall?.[1].options.preserveInstalledPatches).toBe(false)
+    expect(store.lastSkunkOperation?.result.status).toBe('ready')
   })
 
   it('rechecks SkunkCrafts replicas that share a Main URL and follow different channels', async () => {

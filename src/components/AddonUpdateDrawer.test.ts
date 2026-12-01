@@ -35,7 +35,12 @@ vi.mock('@/stores/management', () => ({
     setSkunkLiveries: mocks.setLiveries,
     setAddonUpdateOptions: mocks.setPreferences,
     executeAddonUpdate: mocks.execute,
-    addonUpdateOptions: { includeLiveries: true, applyBlacklist: true },
+    aircraft: [],
+    addonUpdateOptions: {
+      includeLiveries: true,
+      applyBlacklist: true,
+      preserveInstalledPatches: true,
+    },
   }),
 }))
 
@@ -98,6 +103,7 @@ describe('SkunkCrafts v4 channel selection', () => {
       expect(switches.map((s) => s.element.closest('label')?.textContent?.trim())).toEqual([
         'management.includeLiveries',
         'management.applyBlacklist',
+        'skunk.preserveInstalledPatches',
       ])
       expect(switches[0].attributes('aria-checked')).toBe('false')
       expect(switches[1].attributes('aria-checked')).toBe('true')
@@ -215,6 +221,71 @@ describe('SkunkCrafts v4 channel selection', () => {
       drawer.unmount()
     }
   })
+})
+
+it('keeps SkunkCrafts patch controls out of a failed X-Updater aircraft check', async () => {
+  mocks.buildPlan.mockRejectedValue(new Error('Update service unavailable'))
+  mocks.getChannels.mockResolvedValue(null)
+  const drawer = mount(AddonUpdateDrawer, {
+    props: { show: true, tasks: [{ ...felis, updateProvider: 'x-updater' }] },
+    global: { stubs: { Teleport: true } },
+  })
+  try {
+    await flushPromises()
+    expect(drawer.find('[aria-label="skunk.preserveInstalledPatches"]').exists()).toBe(false)
+  } finally {
+    drawer.unmount()
+  }
+})
+
+it('shows patch protection for a registered aircraft folder with a separate depot', async () => {
+  const registered = { ...felis, itemType: 'custom' as const, updateProvider: 'skunkcrafts' }
+  mocks.buildPlan.mockResolvedValue({ ...stablePlan, itemType: 'custom' })
+  const drawer = mount(AddonUpdateDrawer, {
+    props: { show: true, tasks: [registered] },
+    global: { stubs: { Teleport: true } },
+  })
+  try {
+    await flushPromises()
+    expect(
+      drawer.find('[role="switch"][aria-label="skunk.preserveInstalledPatches"]').exists(),
+    ).toBe(true)
+  } finally {
+    drawer.unmount()
+  }
+})
+
+it('explains and changes the global patch preference from an aircraft with a failed check', async () => {
+  mocks.buildPlan.mockRejectedValue(new Error('Unreadable patch record'))
+  mocks.getChannels.mockResolvedValue(null)
+  const drawer = mount(AddonUpdateDrawer, {
+    props: { show: true, tasks: [{ ...felis, updateProvider: 'skunkcrafts' }] },
+    global: { stubs: { Teleport: true } },
+  })
+  try {
+    await flushPromises()
+    const control = drawer.get('[role="switch"][aria-label="skunk.preserveInstalledPatches"]')
+    const help = drawer.get('button[aria-describedby]:not([role="switch"])')
+    expect(help.text()).toBe('?')
+    const tooltip = drawer.get('[role="tooltip"]')
+    expect(help.attributes('aria-describedby')).toBe(tooltip.attributes('id'))
+    expect(tooltip.text()).toBe('skunk.preserveInstalledPatchesHelp')
+    expect(tooltip.classes()).toContain('invisible')
+    await help.trigger('pointerenter')
+    expect(drawer.get('[role="tooltip"]').classes()).toContain('visible')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(drawer.get('[role="tooltip"]').classes()).toContain('invisible')
+    await drawer.get('button[aria-describedby]:not([role="switch"])').trigger('focus')
+    expect(drawer.get('[role="tooltip"]').classes()).toContain('visible')
+    await help.trigger('click')
+    expect(mocks.setPreferences).not.toHaveBeenCalled()
+    expect(control.attributes('aria-checked')).toBe('true')
+    await control.trigger('click')
+    expect(mocks.setPreferences).toHaveBeenCalledWith({ preserveInstalledPatches: false })
+  } finally {
+    drawer.unmount()
+  }
 })
 
 describe('SkunkCrafts legacy beta control', () => {

@@ -28,7 +28,7 @@ import { summarizeSkunkPlan } from '@/utils/skunkPlan'
 import { logError } from '@/services/logger'
 import { validateXPlanePath } from '@/utils/validation'
 import { rootStorageKey, xplanePathKey } from '@/utils/xplaneStorage'
-import { getItem, setItem, STORAGE_KEYS } from '@/services/storage'
+import { getItem, saveSettings, setItem, STORAGE_KEYS } from '@/services/storage'
 import {
   addonUpdateItemKey,
   getAddonUpdateBetaPreference,
@@ -36,6 +36,7 @@ import {
   getUpdateProvider,
   usesRemoteUpdateCheck,
   normalizeAddonUpdateItemBetaPreferences,
+  patchChangeAffectsProduct,
   type AddonUpdateItemBetaPreferences,
 } from '@/utils/addonUpdatePreferences'
 
@@ -48,6 +49,7 @@ const MAX_UPDATE_CACHE_SIZE = 500
 const DEFAULT_ADDON_UPDATE_OPTIONS: AddonUpdateOptions = {
   includeLiveries: true,
   applyBlacklist: true,
+  preserveInstalledPatches: true,
   rollbackOnFailure: false,
   parallelDownloads: 4,
   channel: 'stable',
@@ -56,6 +58,20 @@ const DEFAULT_ADDON_UPDATE_OPTIONS: AddonUpdateOptions = {
   threadsPerTask: 6,
   totalThreads: 32,
 }
+
+const ADDON_UPDATE_STORAGE_KEYS = {
+  includeLiveries: STORAGE_KEYS.ADDON_UPDATE_INCLUDE_LIVERIES,
+  applyBlacklist: STORAGE_KEYS.ADDON_UPDATE_APPLY_BLACKLIST,
+  preserveInstalledPatches: STORAGE_KEYS.ADDON_UPDATE_PRESERVE_INSTALLED_PATCHES,
+  rollbackOnFailure: STORAGE_KEYS.ADDON_UPDATE_ROLLBACK_ON_FAILURE,
+  parallelDownloads: STORAGE_KEYS.ADDON_UPDATE_PARALLEL_DOWNLOADS,
+  crcWorkers: STORAGE_KEYS.ADDON_UPDATE_CRC_WORKERS,
+  channel: STORAGE_KEYS.ADDON_UPDATE_CHANNEL,
+  freshInstall: STORAGE_KEYS.ADDON_UPDATE_FRESH_INSTALL,
+  chunkedDownloadEnabled: STORAGE_KEYS.ADDON_UPDATE_CHUNKED_DOWNLOAD_ENABLED,
+  threadsPerTask: STORAGE_KEYS.ADDON_UPDATE_THREADS_PER_TASK,
+  totalThreads: STORAGE_KEYS.ADDON_UPDATE_TOTAL_THREADS,
+} satisfies Partial<Record<keyof AddonUpdateOptions, string>>
 
 // Default X-Plane aircraft required for simulator startup — cannot be disabled
 const PROTECTED_AIRCRAFT_NAMES = new Set([
@@ -176,6 +192,7 @@ export const useManagementStore = defineStore('management', () => {
   const isCheckingUpdates = ref(false)
   const isRestoringBackup = ref(false)
   const isBuildingUpdatePlan = ref(false)
+  const lastAircraftPatchChange = ref<{ folderName?: string }>()
   const lastSkunkOperation = ref<{
     key: string
     result: ReturnType<typeof summarizeSkunkPlan> | { status: 'updated' }
@@ -352,6 +369,7 @@ export const useManagementStore = defineStore('management', () => {
       itemBetaPreferences,
       includeLiveries,
       applyBlacklist,
+      preserveInstalledPatches,
       parallelDownloads,
       crcWorkers,
       channel,
@@ -365,6 +383,7 @@ export const useManagementStore = defineStore('management', () => {
       ),
       getItem<boolean>(STORAGE_KEYS.ADDON_UPDATE_INCLUDE_LIVERIES),
       getItem<boolean>(STORAGE_KEYS.ADDON_UPDATE_APPLY_BLACKLIST),
+      getItem<boolean>(STORAGE_KEYS.ADDON_UPDATE_PRESERVE_INSTALLED_PATCHES),
       getItem<number>(STORAGE_KEYS.ADDON_UPDATE_PARALLEL_DOWNLOADS),
       getItem<number>(STORAGE_KEYS.ADDON_UPDATE_CRC_WORKERS),
       getItem<string>(STORAGE_KEYS.ADDON_UPDATE_CHANNEL),
@@ -387,6 +406,10 @@ export const useManagementStore = defineStore('management', () => {
         typeof applyBlacklist === 'boolean'
           ? applyBlacklist
           : DEFAULT_ADDON_UPDATE_OPTIONS.applyBlacklist,
+      preserveInstalledPatches:
+        typeof preserveInstalledPatches === 'boolean'
+          ? preserveInstalledPatches
+          : DEFAULT_ADDON_UPDATE_OPTIONS.preserveInstalledPatches,
       // UI no longer exposes this toggle; keep backend capability but default to no rollback.
       rollbackOnFailure: DEFAULT_ADDON_UPDATE_OPTIONS.rollbackOnFailure,
       parallelDownloads:
@@ -423,41 +446,28 @@ export const useManagementStore = defineStore('management', () => {
   async function setAddonUpdateOptions(next: Partial<AddonUpdateOptions>) {
     const { assertCurrent } = captureOperation()
     await loadAddonUpdateOptions()
-    assertCurrent()
-
-    const { useBeta: _ignoredUseBeta, ...nextWithoutUseBeta } = next
-    addonUpdateOptions.value = {
-      ...addonUpdateOptions.value,
-      ...nextWithoutUseBeta,
-    }
-
-    await Promise.all([
-      setItem(STORAGE_KEYS.ADDON_UPDATE_INCLUDE_LIVERIES, addonUpdateOptions.value.includeLiveries),
-      setItem(STORAGE_KEYS.ADDON_UPDATE_APPLY_BLACKLIST, addonUpdateOptions.value.applyBlacklist),
-      setItem(STORAGE_KEYS.ADDON_UPDATE_CRC_WORKERS, addonUpdateOptions.value.crcWorkers ?? 0),
-      setItem(
-        STORAGE_KEYS.ADDON_UPDATE_ROLLBACK_ON_FAILURE,
-        addonUpdateOptions.value.rollbackOnFailure,
-      ),
-      setItem(
-        STORAGE_KEYS.ADDON_UPDATE_PARALLEL_DOWNLOADS,
-        addonUpdateOptions.value.parallelDownloads ?? 4,
-      ),
-      setItem(STORAGE_KEYS.ADDON_UPDATE_CHANNEL, addonUpdateOptions.value.channel ?? 'stable'),
-      setItem(
-        STORAGE_KEYS.ADDON_UPDATE_FRESH_INSTALL,
-        addonUpdateOptions.value.freshInstall ?? false,
-      ),
-      setItem(
-        STORAGE_KEYS.ADDON_UPDATE_CHUNKED_DOWNLOAD_ENABLED,
-        addonUpdateOptions.value.chunkedDownloadEnabled ?? true,
-      ),
-      setItem(
-        STORAGE_KEYS.ADDON_UPDATE_THREADS_PER_TASK,
-        addonUpdateOptions.value.threadsPerTask ?? 6,
-      ),
-      setItem(STORAGE_KEYS.ADDON_UPDATE_TOTAL_THREADS, addonUpdateOptions.value.totalThreads ?? 32),
-    ])
+    const write = addonUpdatePreferenceWrite.then(async () => {
+      assertCurrent()
+      const { useBeta: _ignoredUseBeta, ...changes } = next
+      const options = { ...addonUpdateOptions.value, ...changes }
+      const values: Record<string, unknown> = {}
+      for (const key of Object.keys(
+        ADDON_UPDATE_STORAGE_KEYS,
+      ) as (keyof typeof ADDON_UPDATE_STORAGE_KEYS)[]) {
+        if (Object.hasOwn(changes, key)) {
+          values[ADDON_UPDATE_STORAGE_KEYS[key]] =
+            options[key] ?? DEFAULT_ADDON_UPDATE_OPTIONS[key] ?? 0
+        }
+      }
+      if (Object.keys(values).length) await saveSettings(values)
+      assertCurrent()
+      const protectionChanged =
+        options.preserveInstalledPatches !== addonUpdateOptions.value.preserveInstalledPatches
+      addonUpdateOptions.value = options
+      if (protectionChanged) invalidateAircraftPatchPlans()
+    })
+    addonUpdatePreferenceWrite = write.catch(() => {})
+    await write
   }
 
   async function fetchAddonUpdatePreview(
@@ -473,6 +483,7 @@ export const useManagementStore = defineStore('management', () => {
     }
 
     await loadAddonUpdateOptions()
+    await addonUpdatePreferenceWrite
     assertCurrent()
     const options = buildAddonUpdateOptionsForItem(itemType, folderName, optionsOverride)
 
@@ -611,6 +622,7 @@ export const useManagementStore = defineStore('management', () => {
     itemType: CheckableItemType
     extraArgs?: Record<string, unknown>
     forceRefresh?: boolean
+    filter?: (item: T) => boolean
   }
 
   interface UpdateCheckResult {
@@ -640,11 +652,12 @@ export const useManagementStore = defineStore('management', () => {
 
     try {
       await loadAddonUpdateOptions()
+      await addonUpdatePreferenceWrite
       if (!isLatestCheck()) return skippedUpdateCheck()
 
       if (!config.forceRefresh) config.itemsRef.value = applyCachedUpdates(config.itemsRef.value)
       const itemsToCheck = getItemsNeedingUpdateCheck(
-        config.itemsRef.value,
+        config.filter ? config.itemsRef.value.filter(config.filter) : config.itemsRef.value,
         config.itemType,
         config.forceRefresh,
       )
@@ -659,6 +672,7 @@ export const useManagementStore = defineStore('management', () => {
         checkOptions: {
           includeLiveries: addonUpdateOptions.value.includeLiveries,
           applyBlacklist: addonUpdateOptions.value.applyBlacklist,
+          preserveInstalledPatches: addonUpdateOptions.value.preserveInstalledPatches,
           crcWorkers: addonUpdateOptions.value.crcWorkers,
         },
         ...getAddonUpdateChannelOverrides(
@@ -746,6 +760,7 @@ export const useManagementStore = defineStore('management', () => {
   async function checkAircraftUpdates(
     forceRefresh: boolean = false,
     showUpToDateToast: boolean = false,
+    filter?: (item: AircraftInfo) => boolean,
   ) {
     const { operationRoot, invoke, isCurrent } = captureOperation()
 
@@ -784,6 +799,7 @@ export const useManagementStore = defineStore('management', () => {
       itemType: 'aircraft',
       extraArgs: { xplanePath: operationRoot },
       forceRefresh,
+      filter,
     })
     if (!isCurrent()) return
     // Show toast when check was actually performed and no updates found
@@ -792,6 +808,17 @@ export const useManagementStore = defineStore('management', () => {
     } else if (showUpToDateToast && result.checked && result.updateCount === 0) {
       toast.info(t('management.allUpToDate'))
     }
+  }
+
+  function invalidateAircraftPatchPlans(folderName?: string) {
+    lastAircraftPatchChange.value = { folderName }
+    // An active fleet check will be superseded, so restart that entire check.
+    const filter = activeUpdateChecks.has('aircraft')
+      ? undefined
+      : (item: AircraftInfo) =>
+          getUpdateProvider(item) === 'skunkcrafts' &&
+          patchChangeAffectsProduct('aircraft', item.folderName, folderName)
+    if (aircraft.value.length) void checkAircraftUpdates(false, false, filter)
   }
 
   // Load plugins data
@@ -891,24 +918,38 @@ export const useManagementStore = defineStore('management', () => {
 
     await loadAddonUpdateOptions()
     assertCurrent()
-    const options = buildAddonUpdateOptionsForItem(itemType, folderName, optionsOverride)
-
     isBuildingUpdatePlan.value = true
     try {
-      const plan = await invoke<AddonUpdatePlan>('build_addon_update_plan', {
-        xplanePath: operationRoot,
-        rootGeneration,
-        itemType,
-        folderName,
-        options,
-      })
-      if (isCurrent() && plan.provider === 'manifest' && !options.freshInstall) {
-        lastSkunkOperation.value = {
-          key: addonUpdateItemKey(itemType, folderName),
-          result: summarizeSkunkPlan(plan),
+      for (;;) {
+        await addonUpdatePreferenceWrite
+        assertCurrent()
+        const change = lastAircraftPatchChange.value
+        const stale = () =>
+          change !== lastAircraftPatchChange.value &&
+          patchChangeAffectsProduct(itemType, folderName)
+        const options = buildAddonUpdateOptionsForItem(itemType, folderName, optionsOverride)
+        let plan: AddonUpdatePlan
+        try {
+          plan = await invoke<AddonUpdatePlan>('build_addon_update_plan', {
+            xplanePath: operationRoot,
+            rootGeneration,
+            itemType,
+            folderName,
+            options,
+          })
+        } catch (error) {
+          if (stale()) continue
+          throw error
         }
+        if (stale()) continue
+        if (plan.provider === 'manifest' && !options.freshInstall) {
+          lastSkunkOperation.value = {
+            key: addonUpdateItemKey(itemType, folderName),
+            result: summarizeSkunkPlan(plan),
+          }
+        }
+        return plan
       }
-      return plan
     } catch (e) {
       logError(
         `Failed to build addon update plan for ${itemType}:${folderName}: ${e}`,
@@ -933,6 +974,7 @@ export const useManagementStore = defineStore('management', () => {
     }
 
     await loadAddonUpdateOptions()
+    await addonUpdatePreferenceWrite
     assertCurrent()
     const options = buildAddonUpdateOptionsForItem(itemType, folderName, optionsOverride)
 
@@ -1485,6 +1527,7 @@ export const useManagementStore = defineStore('management', () => {
     isCheckingUpdates,
     isRestoringBackup,
     isBuildingUpdatePlan,
+    lastAircraftPatchChange,
     lastSkunkOperation,
     isExecutingUpdate,
     error,
@@ -1511,6 +1554,7 @@ export const useManagementStore = defineStore('management', () => {
     fetchAircraftFolderState,
     refreshAircraftFolder,
     checkAircraftUpdates,
+    invalidateAircraftPatchPlans,
     loadPlugins,
     checkPluginsUpdates,
     checkItemUpdates,

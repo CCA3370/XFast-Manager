@@ -176,6 +176,7 @@ function openMember(p: SkunkProduct) {
     folderName: p.folderName,
     displayName: p.displayName,
     initialLocalVersion: p.version ?? undefined,
+    updateProvider: 'skunkcrafts',
   })
 }
 async function change(command: string, args: Record<string, unknown>) {

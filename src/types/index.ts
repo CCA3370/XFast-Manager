@@ -313,7 +313,7 @@ export interface InstallTask {
   patchBackup?: boolean
   /** For Patch: selected aircraft root that all write targets must stay inside */
   patchAircraftRoot?: string
-  /** For Patch: shared backup session dir for all tasks of one patch install */
+  /** Per-install record directory, including optional copies of the original files */
   patchBackupDir?: string
 }
 
@@ -404,8 +404,15 @@ export interface PatchBackupSession {
   id: string
   name: string
   timestamp: number | null
+  /** Size of the original file, whether or not a restorable copy was kept. */
   files: { path: string; sizeBytes: number }[]
   addedFiles: string[] | null
+  hasBackup: boolean
+  preserveEnabled: boolean
+  legacy: boolean
+  interrupted: boolean
+  cleanupOnly: boolean
+  blockedBy: string | null
   error: string | null
 }
 
@@ -714,12 +721,14 @@ export interface AddonUpdateDrawerTask {
   displayName: string
   initialLocalVersion?: string
   initialTargetVersion?: string
+  updateProvider?: string
 }
 
 export interface AddonUpdateOptions {
   useBeta?: boolean
   includeLiveries: boolean
   applyBlacklist: boolean
+  preserveInstalledPatches: boolean
   rollbackOnFailure: boolean
   parallelDownloads?: number
   crcWorkers?: number
