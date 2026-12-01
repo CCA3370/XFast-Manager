@@ -17,6 +17,7 @@ pub(super) struct LocalConfig {
     pub(super) cfg_path: PathBuf,
     pub(super) version: Option<String>,
     pub(super) liveries: bool,
+    pub(super) disabled: bool,
     pub(super) main_url: String,
     pub(super) main_name: Option<String>,
     pub(super) channels: BTreeMap<String, Channel>,
@@ -508,6 +509,9 @@ fn read_config(
     Ok(LocalConfig {
         cfg_path,
         version: field(&fields, "version").map(str::to_owned),
+        disabled: field(&fields, "disabled")
+            .and_then(parse_bool)
+            .unwrap_or(false),
         liveries: field(&fields, "liveries")
             .and_then(parse_bool)
             .unwrap_or(true),

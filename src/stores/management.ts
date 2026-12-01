@@ -46,7 +46,7 @@ const MAX_UPDATE_CACHE_SIZE = 500
 
 const DEFAULT_ADDON_UPDATE_OPTIONS: AddonUpdateOptions = {
   includeLiveries: true,
-  applyBlacklist: false,
+  applyBlacklist: true,
   rollbackOnFailure: false,
   parallelDownloads: 4,
   channel: 'stable',

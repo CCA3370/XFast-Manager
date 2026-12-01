@@ -2,7 +2,6 @@ use anyhow::{anyhow, Context, Result};
 use crc32fast::Hasher;
 use dashmap::DashMap;
 use futures::stream::{self, StreamExt};
-use glob::Pattern;
 use rayon::prelude::*;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -15,7 +14,6 @@ use std::sync::LazyLock;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::Semaphore;
-use walkdir::WalkDir;
 
 use crate::task_control::TaskControl;
 
@@ -219,12 +217,6 @@ struct PreparedUpdate {
 }
 
 #[derive(Debug, Clone)]
-struct LocalRelativeEntry {
-    rel_path: String,
-    is_dir: bool,
-}
-
-#[derive(Debug, Clone)]
 struct BackupEntry {
     original: PathBuf,
     backup: PathBuf,
@@ -418,6 +410,16 @@ pub async fn execute_update(
             skipped_files: plan.skip_files.len(),
             rollback_used: false,
         });
+    }
+
+    let free_bytes = fs2::available_space(&target_path)
+        .context("Could not check available disk space for the add-on")?;
+    if plan.estimated_download_bytes > free_bytes {
+        anyhow::bail!(
+            "Not enough disk space: {} bytes needed, {} free",
+            plan.estimated_download_bytes,
+            free_bytes
+        );
     }
 
     let mut whitelist_crc: HashMap<String, i64> = HashMap::new();
@@ -669,7 +671,8 @@ pub async fn execute_update(
             let destination = resolve_entry_path(&prepared.target_path, rel_path)?;
             if destination.exists() {
                 rollback.backup_if_needed(&destination)?;
-                remove_path(&destination)?;
+                fs::remove_file(&destination)
+                    .with_context(|| format!("Failed to delete obsolete file '{rel_path}'"))?;
             }
 
             processed_apply_units = processed_apply_units.saturating_add(1);
@@ -805,7 +808,7 @@ fn build_plan_internal(
             continue;
         }
 
-        if is_protected_path(rel_path) || is_ignored_path(rel_path, &ignored_paths) {
+        if is_protected_path(rel_path) || ignored_paths.contains(rel_path) {
             skip_files.push(rel_path.clone());
             continue;
         }
@@ -862,7 +865,7 @@ fn build_plan_internal(
     }
 
     if options.apply_blacklist {
-        delete_files = expand_blacklist_delete_files(
+        delete_files = blacklisted_files(
             &prepared.target_path,
             &prepared.manifest.blacklist,
             &whitelist_paths,
@@ -916,117 +919,45 @@ fn build_plan_internal(
     })
 }
 
-fn expand_blacklist_delete_files(
+fn blacklisted_files(
     target_root: &Path,
     blacklist: &HashSet<String>,
-    whitelist_paths: &HashSet<String>,
-    ignored_paths: &HashSet<String>,
+    whitelist: &HashSet<String>,
+    ignored: &HashSet<String>,
     include_liveries: bool,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<String>> {
-    if blacklist.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let local_entries = collect_local_relative_entries(target_root)?;
-    if local_entries.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let mut delete_candidates: HashSet<String> = HashSet::new();
-    let mut matched_blacklist_dirs: HashSet<String> = HashSet::new();
-
-    for blacklist_entry in blacklist {
-        let pattern = match Pattern::new(blacklist_entry) {
-            Ok(pattern) => pattern,
-            Err(e) => {
-                warnings.push(format!(
-                    "Skipped invalid blacklist pattern '{}': {}",
-                    blacklist_entry, e
-                ));
-                continue;
-            }
-        };
-
-        for entry in &local_entries {
-            if pattern.matches(&entry.rel_path) {
-                delete_candidates.insert(entry.rel_path.clone());
-                if entry.is_dir {
-                    matched_blacklist_dirs.insert(entry.rel_path.clone());
-                }
-            }
-        }
-    }
-
-    if !matched_blacklist_dirs.is_empty() {
-        for dir_path in &matched_blacklist_dirs {
-            let prefix = format!("{}/", dir_path);
-            for entry in &local_entries {
-                if entry.rel_path.starts_with(&prefix) {
-                    delete_candidates.insert(entry.rel_path.clone());
-                }
-            }
-        }
-    }
-
-    // An update can add whitelisted files after this local scan and before deletion.
-    let mut retained_ancestors: HashSet<String> = whitelist_paths
-        .iter()
-        .flat_map(|path| parent_paths(path).map(str::to_owned))
-        .collect();
-    let mut delete_entries = Vec::new();
-    for entry in local_entries {
-        let path = &entry.rel_path;
-        let candidate = delete_candidates.contains(path);
-        let whitelisted = whitelist_paths.contains(path);
-        if candidate && whitelisted {
+    let mut files = Vec::new();
+    for path in blacklist {
+        if whitelist.contains(path) {
             warnings.push(format!(
                 "Blacklist entry '{path}' is also in whitelist; skipped"
             ));
+            continue;
         }
-        if !candidate
-            || whitelisted
-            || is_protected_path(path)
-            || is_ignored_path(path, ignored_paths)
+        if is_protected_path(path)
+            || ignored.contains(path)
             || (!include_liveries && is_livery_path(path))
         {
-            retained_ancestors.extend(parent_paths(path).map(str::to_owned));
-        } else {
-            delete_entries.push(entry);
+            continue;
+        }
+        // Depot entries designate individual files. A directory or a wildcard cannot
+        // authorize deleting files a user added to the add-on.
+        if path.contains(['*', '?']) {
+            continue;
+        }
+        if resolve_entry_path(target_root, path)?.is_file() {
+            files.push(path.clone());
         }
     }
-    delete_entries.retain(|entry| !entry.is_dir || !retained_ancestors.contains(&entry.rel_path));
-
-    delete_entries.sort_by(|a, b| {
-        let a_depth = a.rel_path.matches('/').count();
-        let b_depth = b.rel_path.matches('/').count();
-        b_depth
-            .cmp(&a_depth)
-            .then_with(|| a.is_dir.cmp(&b.is_dir))
-            .then_with(|| a.rel_path.cmp(&b.rel_path))
-    });
-
-    Ok(delete_entries
-        .into_iter()
-        .map(|entry| entry.rel_path)
-        .collect())
-}
-
-fn parent_paths(path: &str) -> impl Iterator<Item = &str> {
-    std::iter::successors(Some(path), |path| {
-        path.rsplit_once('/').map(|(parent, _)| parent)
-    })
-    .skip(1)
-}
-
-fn is_ignored_path(path: &str, ignored_paths: &HashSet<String>) -> bool {
-    ignored_paths.contains(path) || parent_paths(path).any(|parent| ignored_paths.contains(parent))
+    files.sort();
+    Ok(files)
 }
 
 pub(crate) fn update_client(timeout: Duration) -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(timeout)
-        .user_agent("Mozilla/5.0 (compatible; XFast Manager)")
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0")
         .build()
         .context("Failed to build HTTP client")
 }
@@ -1102,6 +1033,9 @@ async fn resolve_remote_depot(
     client: &reqwest::Client,
     local: &LocalConfig,
 ) -> Result<Option<RemoteDepot>> {
+    if local.disabled {
+        anyhow::bail!("Online updates are disabled for this add-on");
+    }
     if let Some(channel) = &local.selected {
         let mut url = channel.url.clone();
         let mut config = fetch_remote_config(client, &url).await?.with_context(|| {
@@ -1942,57 +1876,6 @@ fn remove_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn collect_local_relative_entries(target_root: &Path) -> Result<Vec<LocalRelativeEntry>> {
-    let mut entries = Vec::new();
-
-    for entry in WalkDir::new(target_root).min_depth(1) {
-        let entry = entry.with_context(|| {
-            format!(
-                "Failed to enumerate local addon content under '{}'",
-                target_root.display()
-            )
-        })?;
-
-        let rel_path = normalize_local_relative_path(target_root, entry.path())?;
-        entries.push(LocalRelativeEntry {
-            rel_path,
-            is_dir: entry.file_type().is_dir(),
-        });
-    }
-
-    Ok(entries)
-}
-
-fn normalize_local_relative_path(target_root: &Path, path: &Path) -> Result<String> {
-    let relative = path.strip_prefix(target_root).with_context(|| {
-        format!(
-            "Failed to strip addon root '{}' from '{}'",
-            target_root.display(),
-            path.display()
-        )
-    })?;
-
-    let mut parts = Vec::new();
-    for component in relative.components() {
-        match component {
-            std::path::Component::Normal(segment) => {
-                parts.push(segment.to_string_lossy().to_string());
-            }
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                return Err(anyhow!("Local addon path escapes root: {}", path.display()));
-            }
-            _ => {}
-        }
-    }
-
-    if parts.is_empty() {
-        return Err(anyhow!("Local addon path is empty: {}", path.display()));
-    }
-
-    Ok(parts.join("/"))
-}
-
 fn update_local_cfg_fields(cfg_path: &Path, remote: &RemoteConfig) -> Result<()> {
     let content = fs::read_to_string(cfg_path)
         .with_context(|| format!("Failed to read cfg '{}'", cfg_path.display()))?;
@@ -2087,7 +1970,19 @@ fn normalize_manifest_path(path: &str) -> Result<String> {
 
 fn resolve_entry_path(target_root: &Path, rel_path: &str) -> Result<PathBuf> {
     let normalized = normalize_manifest_path(rel_path)?;
-    Ok(target_root.join(normalized.replace('/', std::path::MAIN_SEPARATOR_STR)))
+    let path = target_root.join(normalized);
+    // Check the closest existing ancestor before reading or creating a file.
+    for ancestor in path.ancestors() {
+        match fs::symlink_metadata(ancestor) {
+            Ok(_) => {
+                crate::path_utils::validate_child_path(target_root, ancestor)?;
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(path)
 }
 
 fn is_livery_path(rel_path: &str) -> bool {
@@ -2776,6 +2671,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn disabled_checks_and_updates_make_no_requests_and_disk_preflight_skips_payloads() {
+        let paths = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&paths);
+        let server = TestHttpServer::start(Arc::new(move |request| {
+            let url = request
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .split('?')
+                .next()
+                .unwrap();
+            seen.lock().unwrap().push(url.to_owned());
+            Some(match url {
+                "/skunkcrafts_updater.cfg" => test_response(200, "version|2"),
+                "/skunkcrafts_updater_whitelist.txt" => test_response(200, "part.bin|-1"),
+                "/skunkcrafts_updater_sizeslist.txt" => {
+                    test_response(200, format!("part.bin|{}", u64::MAX))
+                }
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let folder = xp.path().join("Aircraft/Demo");
+        let cfg = format!("module|{}\nversion|1\n", server.base_url);
+        write_fixture(&folder, LOCAL_CFG_FILE, &format!("{cfg}disabled|true\n"));
+        let client = update_client(Duration::from_secs(3)).unwrap();
+        assert!(check_local_version(&client, &folder, None).await.is_err());
+        assert!(
+            build_update_plan(xp.path(), "aircraft", "Demo", update_options())
+                .await
+                .is_err()
+        );
+        assert!(
+            execute_update(xp.path(), "aircraft", "Demo", update_options(), None, None)
+                .await
+                .is_err()
+        );
+        assert!(paths.lock().unwrap().is_empty());
+        write_fixture(&folder, LOCAL_CFG_FILE, &cfg);
+        let error = execute_update(xp.path(), "aircraft", "Demo", update_options(), None, None)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("disk space"), "{error}");
+        assert!(!paths.lock().unwrap().iter().any(|path| path == "/part.bin"));
+        assert!(!folder.join("part.bin").exists());
+        assert_eq!(
+            fs::read_to_string(folder.join(LOCAL_CFG_FILE)).unwrap(),
+            cfg
+        );
+    }
+
+    #[tokio::test]
     async fn classic_depot_reports_a_forbidden_whitelist() {
         let server = TestHttpServer::start(Arc::new(|request| {
             let url = request.split_whitespace().nth(1).unwrap();
@@ -3189,7 +3136,7 @@ mod tests {
                     ))
                 }
                 "/skunkcrafts_updater_blacklist.txt" => test_response(200,
-                    "files\nskunkcrafts\nskunkcrafts_updater.cfg\nuser\nskunkcrafts_updater_ignore.txt\n"),
+                    "files\nfiles/retired/old.bin\n*.ini\nskunkcrafts\nskunkcrafts_updater.cfg\nuser\nuser/remove.ini\nskunkcrafts_updater_ignore.txt\n"),
                 "/files/new/data.bin" => test_response(200, content.to_vec()),
                 _ => test_response(404, ""),
             };
@@ -3202,7 +3149,11 @@ mod tests {
             LOCAL_CFG_FILE,
             &format!("module|{}\nversion|1.0", server.base_url),
         );
-        write_fixture(&path, LOCAL_IGNORE_FILE, "user/keep.ini\nuser/profile/\n");
+        write_fixture(
+            &path,
+            LOCAL_IGNORE_FILE,
+            "user/keep.ini\nuser/profile/whitelisted.ini\n",
+        );
         write_fixture(&path, "user/keep.ini", "user file");
         write_fixture(&path, "user/profile/whitelisted.ini", "modified profile");
         write_fixture(&path, "user/profile/local.ini", "other profile");
@@ -3218,7 +3169,7 @@ mod tests {
         assert_eq!(plan.add_files, ["files/new/data.bin"]);
         assert_eq!(
             plan.delete_files,
-            ["files/retired/old.bin", "user/remove.ini", "files/retired"]
+            ["files/retired/old.bin", "user/remove.ini"]
         );
         assert_eq!(plan.estimated_download_bytes, content.len() as u64);
 
@@ -3235,7 +3186,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(fs::read(path.join("files/new/data.bin")).unwrap(), content);
-        assert!(!path.join("files/retired").exists());
+        assert!(path.join("files/retired").is_dir());
+        assert!(!path.join("files/retired/old.bin").exists());
         assert_eq!(
             fs::read_to_string(path.join("prefs.ini")).unwrap(),
             "modified preferences"
