@@ -86,11 +86,7 @@ pub fn generate(
             Some(departure.elevation),
             departure.pos,
         )];
-        for step in route {
-            let fix = &net.fixes[step.node];
-            let via = step.airway.map_or("DRCT", |i| net.airways[i].as_str());
-            native.push(Waypoint::new(fix.kind, &fix.id, via, None, fix.pos));
-        }
+        native.extend(route);
         native.push(Waypoint::new(
             1,
             &to,

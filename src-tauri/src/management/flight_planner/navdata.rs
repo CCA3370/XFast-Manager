@@ -71,6 +71,12 @@ pub(super) struct Fix {
     terminal: String,
 }
 
+impl Fix {
+    pub fn is_enroute(&self) -> bool {
+        self.terminal == "ENRT"
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Edge {
     pub to: usize,

@@ -107,6 +107,53 @@ fn open_ocean_gaps_use_directs_and_vector_departures_keep_the_published_runway()
 }
 
 #[test]
+fn non_shortest_routes_rejoin_distant_airways_and_break_up_an_unpublished_ocean_crossing() {
+    let sim = fixture();
+    let base = sim.path().join("Resources/default data");
+    data(
+        &base,
+        "earth_aptmeta.dat",
+        "PAAA PA 45 150 100\nPBBB PB 45 -90 200",
+    );
+    data(
+        &base,
+        "earth_fix.dat",
+        "45 150 WEST ENRT PA\n51 155 EXITW ENRT PA\n51 -95 ENTRYE ENRT PB\n45 -90 EAST ENRT PB",
+    );
+    data(
+        &base,
+        "earth_awy.dat",
+        "WEST PA 11 EXITW PA 11 F 2 180 450 A1\nENTRYE PB 11 EAST PB 11 F 2 180 450 A2",
+    );
+    let plans = super::generate(sim.path().to_str().unwrap(), "PAAA", "PBBB", 35_000).unwrap();
+    let longest = |plan: &super::GeneratedPlan| {
+        plan.track
+            .windows(2)
+            .filter(|leg| leg[1].fix.via == "DRCT")
+            .map(|leg| leg[0].fix.pos().distance(leg[1].fix.pos()))
+            .fold(0.0, f64::max)
+    };
+    assert!(longest(&plans[0]) > 2500.0);
+    for plan in &plans[1..] {
+        assert!(
+            longest(plan) <= 480.0,
+            "an entire ocean became a single DCT"
+        );
+        assert!(
+            plan.track
+                .iter()
+                .any(|p| p.fix.kind == 28 && p.fix.id.starts_with('N') && p.fix.id.len() == 11),
+            "missing native coordinate reporting points"
+        );
+        assert!(plan.profile.total_nm < plans[0].profile.total_nm + 420.1);
+    }
+    assert!(plans[4].content.contains("EXITW A1") && plans[4].content.contains("EAST A2"));
+    assert!(plans
+        .windows(2)
+        .all(|p| p[0].profile.total_nm <= p[1].profile.total_nm + 0.1));
+}
+
+#[test]
 fn missing_incompatible_and_unknown_data_are_reported_without_fabricating_a_plan() {
     let sim = fixture();
     let root = sim.path().to_str().unwrap();
