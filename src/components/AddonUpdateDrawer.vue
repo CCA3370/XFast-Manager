@@ -38,6 +38,8 @@ interface TaskUiState {
   progress: number
   speedBytes: number
   status: 'idle' | 'planning' | 'installing' | 'completed' | 'failed' | 'cancelled'
+  runningPrompt: boolean
+  waitingForSimulator: boolean
   installing: boolean
   message: string
   ziboPreserveLiveries: boolean
@@ -81,6 +83,8 @@ let preDragExpandedHeight = 500
 
 const expandedTaskKey = ref('')
 const taskStateMap = ref<Record<string, TaskUiState>>({})
+type RunningChoice = AddonUpdateOptions['runningAction']
+const runningChoices = new Map<string, (choice: RunningChoice) => void>()
 const preferenceSaving = ref(false)
 const preferenceRefreshPending = ref(false)
 const freshInstallDialogTask = ref<AddonUpdateDrawerTask | null>(null)
@@ -110,6 +114,8 @@ function createTaskState(): TaskUiState {
     progress: 0,
     speedBytes: 0,
     status: 'idle',
+    runningPrompt: false,
+    waitingForSimulator: false,
     installing: false,
     message: '',
     ziboPreserveLiveries: true,
@@ -134,6 +140,7 @@ function syncTaskStates() {
     const key = taskKeyOf(task)
     next[key] = taskStateMap.value[key] || createTaskState()
   }
+  for (const key of runningChoices.keys()) if (!next[key]) resolveRunningChoice(key)
   taskStateMap.value = next
 
   if (!taskCards.value.length) {
@@ -220,6 +227,10 @@ function hasInstallingTasks(): boolean {
 
 async function requestCancelAndClose() {
   if (!isCurrent()) return
+  if (runningChoices.has(key)) {
+    resolveRunningChoice(key)
+    return
+  }
   try {
     await invoke('cancel_installation')
   } catch {
@@ -611,6 +622,41 @@ async function handleInstallError(task: AddonUpdateDrawerTask, state: TaskUiStat
   if (channelChanged) await loadPlanForTask(task, true)
 }
 
+function resolveRunningChoice(key: string, choice?: RunningChoice) {
+  const resolve = runningChoices.get(key)
+  runningChoices.delete(key)
+  resolve?.(choice)
+}
+
+async function executeWithRunningChoice(
+  task: AddonUpdateDrawerTask,
+  options: Partial<AddonUpdateOptions>,
+) {
+  try {
+    return await managementStore.executeAddonUpdate(task.itemType, task.folderName, options)
+  } catch (error) {
+    if (!String(error).includes('SKUNK_XPLANE_RUNNING')) throw error
+  }
+  const key = taskKeyOf(task)
+  if (!isCurrent() || !props.show || !taskKeySet.value.has(key)) throw new Error('Update cancelled')
+  const state = stateFor(task)
+  state.runningPrompt = true
+  state.installing = true
+  state.status = 'installing'
+  const action = await new Promise<RunningChoice>((resolve) => runningChoices.set(key, resolve))
+  state.runningPrompt = false
+  if (!action || !isCurrent() || !taskKeySet.value.has(key)) throw new Error('Update cancelled')
+  state.waitingForSimulator = action === 'wait'
+  try {
+    return await managementStore.executeAddonUpdate(task.itemType, task.folderName, {
+      ...options,
+      runningAction: action,
+    })
+  } finally {
+    state.waitingForSimulator = false
+  }
+}
+
 async function startUpdate(task: AddonUpdateDrawerTask) {
   if (!isCurrent()) return
   const key = taskKeyOf(task)
@@ -647,7 +693,7 @@ async function startUpdate(task: AddonUpdateDrawerTask) {
   state.message = ''
 
   try {
-    const result = await managementStore.executeAddonUpdate(task.itemType, task.folderName, {
+    const result = await executeWithRunningChoice(task, {
       expectedSkunkModule: state.plan.provider === 'manifest' ? state.plan.remoteModule : undefined,
       ...(isZiboMajorCleanPlan(state.plan) && {
         freshInstall: true,
@@ -717,7 +763,7 @@ async function confirmFreshInstall() {
 
   try {
     const isAircraft = task.itemType === 'aircraft'
-    const result = await managementStore.executeAddonUpdate(task.itemType, task.folderName, {
+    const result = await executeWithRunningChoice(task, {
       freshInstall: true,
       expectedSkunkModule: plan.provider === 'manifest' ? plan.remoteModule : undefined,
       ...(isAircraft && {
@@ -772,6 +818,7 @@ function applyAddonProgressEvent(event: AddonUpdateProgressEvent) {
     if (status === 'started' || status === 'in_progress' || status === 'running') {
       state.installing = true
       state.status = 'installing'
+      state.waitingForSimulator = false
       state.progress = Math.max(state.progress, totalBytes > 0 && processedBytes <= 0 ? 0 : percent)
       const nextSpeed = Math.max(0, Number(event.speedBytesPerSec || 0))
       state.speedBytes =
@@ -819,6 +866,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   disposed = true
+  for (const key of runningChoices.keys()) resolveRunningChoice(key)
   stopResize()
   clearPreferenceRefreshTimer()
   if (unlistenAddonUpdateProgress) {
@@ -852,6 +900,7 @@ watch(
   () => props.show,
   (open) => {
     if (!open) {
+      for (const key of runningChoices.keys()) resolveRunningChoice(key)
       stopResize()
       cancelFreshInstall()
       preferenceRefreshPending.value = false
@@ -1021,6 +1070,39 @@ watch(
                       </span>
                     </div>
                   </button>
+
+                  <div
+                    v-if="stateFor(task).runningPrompt"
+                    class="p-3 text-sm bg-amber-50 dark:bg-amber-950"
+                    role="group"
+                    :aria-label="t('management.skunkRunning')"
+                  >
+                    <p>{{ t('management.skunkRunning') }}</p>
+                    <div class="mt-2 flex flex-wrap gap-3">
+                      <button
+                        class="font-semibold text-sky-700 dark:text-sky-300"
+                        @click="resolveRunningChoice(taskKeyOf(task), 'wait')"
+                      >
+                        {{ t('management.skunkWhenClosed') }}
+                      </button>
+                      <button
+                        class="text-amber-700 dark:text-amber-300"
+                        @click="resolveRunningChoice(taskKeyOf(task), 'force')"
+                      >
+                        {{ t('management.skunkUpdateAnyway') }}
+                      </button>
+                      <button @click="resolveRunningChoice(taskKeyOf(task))">
+                        {{ t('common.cancel') }}
+                      </button>
+                    </div>
+                  </div>
+                  <p
+                    v-else-if="stateFor(task).waitingForSimulator"
+                    role="status"
+                    class="p-3 text-sm"
+                  >
+                    {{ t('management.skunkWaiting') }}
+                  </p>
 
                   <Transition name="task-detail">
                     <div

@@ -914,6 +914,10 @@ export default {
     ziboMajorCleanInstallHint:
       'Dieses Zibo-Hauptupdate installiert zuerst das passende Vollpaket und wendet danach automatisch den neuesten Patch für diese Version an. Wähle zuerst aus, was erhalten bleiben soll.',
     useBeta: 'Nutzen Sie den Beta-Kanal',
+    skunkRunning: 'X-Plane läuft aus dieser Installation.',
+    skunkWhenClosed: 'Nach dem Schließen aktualisieren',
+    skunkUpdateAnyway: 'Trotzdem aktualisieren',
+    skunkWaiting: 'Warten, bis X-Plane beendet wird',
     skunkVerifyIntegrity: 'Dateiintegrität prüfen',
     removeChannel: 'Kanal entfernen',
     removeChannelPrompt: '{channel} entfernen und zum Hauptkanal wechseln?',

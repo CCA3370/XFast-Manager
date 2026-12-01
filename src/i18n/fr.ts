@@ -919,6 +919,10 @@ export default {
     ziboMajorCleanInstallHint:
       "Cette mise à jour majeure de Zibo installera d'abord le package complet correspondant, puis appliquera automatiquement le dernier correctif de cette version. Choisissez d'abord ce que vous souhaitez conserver.",
     useBeta: 'Utiliser le canal bêta',
+    skunkRunning: 'X-Plane utilise cette installation.',
+    skunkWhenClosed: 'Mettre à jour à la fermeture',
+    skunkUpdateAnyway: 'Mettre à jour quand même',
+    skunkWaiting: 'En attente de la fermeture de X-Plane',
     skunkVerifyIntegrity: 'Vérifier l’intégrité',
     removeChannel: 'Supprimer le canal',
     removeChannelPrompt: 'Supprimer {channel} et revenir au canal principal ?',

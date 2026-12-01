@@ -23,7 +23,7 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 vi.mock('@/stores/modal', () => ({ useModalStore: () => ({}) }))
-vi.mock('@/stores/toast', () => ({ useToastStore: () => ({ error: vi.fn() }) }))
+vi.mock('@/stores/toast', () => ({ useToastStore: () => ({ error: vi.fn(), success: vi.fn() }) }))
 vi.mock('@/stores/management', () => ({
   useManagementStore: () => ({
     buildAddonUpdatePlan: mocks.buildPlan,
@@ -213,6 +213,46 @@ describe('SkunkCrafts legacy beta control', () => {
         ['plugin', 'Demo', false],
       ])
       expect(drawer.text()).not.toContain('Beta server unavailable')
+    } finally {
+      drawer.unmount()
+    }
+  })
+})
+
+describe('SkunkCrafts update while the simulator is running', () => {
+  it.each(['wait', 'force', 'cancel'] as const)('honors the %s choice', async (choice) => {
+    mocks.buildPlan.mockResolvedValue(stablePlan)
+    mocks.execute
+      .mockRejectedValueOnce('SKUNK_XPLANE_RUNNING')
+      .mockResolvedValue({ updatedFiles: 1, deletedFiles: 0 })
+    const drawer = mount(AddonUpdateDrawer, {
+      props: { show: true, tasks: [task] },
+      global: { stubs: { Teleport: true } },
+    })
+    try {
+      await flushPromises()
+      await drawer
+        .findAll('button')
+        .find((b) => b.text() === 'management.startUpdate')!
+        .trigger('click')
+      await flushPromises()
+      const label = {
+        wait: 'management.skunkWhenClosed',
+        force: 'management.skunkUpdateAnyway',
+        cancel: 'common.cancel',
+      }[choice]
+      await drawer
+        .get('[role="group"]')
+        .findAll('button')
+        .find((b) => b.text() === label)!
+        .trigger('click')
+      await flushPromises()
+      expect(mocks.execute).toHaveBeenCalledTimes(choice === 'cancel' ? 1 : 2)
+      if (choice !== 'cancel')
+        expect(mocks.execute).toHaveBeenLastCalledWith('plugin', 'Demo', {
+          expectedSkunkModule: stablePlan.remoteModule,
+          runningAction: choice,
+        })
     } finally {
       drawer.unmount()
     }

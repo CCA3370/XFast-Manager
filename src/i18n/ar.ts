@@ -876,6 +876,10 @@ export default {
     ziboMajorCleanInstallHint:
       'سيقوم هذا التحديث الرئيسي لـ Zibo أولًا بتثبيت الحزمة الكاملة المناسبة، ثم يطبق تلقائيًا أحدث تصحيح لهذا الإصدار. اختر أولًا ما تريد الاحتفاظ به.',
     useBeta: 'استخدام القناة التجريبية',
+    skunkRunning: 'يعمل X-Plane من هذا التثبيت.',
+    skunkWhenClosed: 'التحديث بعد إغلاق X-Plane',
+    skunkUpdateAnyway: 'التحديث على أي حال',
+    skunkWaiting: 'بانتظار إغلاق X-Plane',
     skunkVerifyIntegrity: 'التحقق من سلامة الملفات',
     removeChannel: 'إزالة القناة',
     removeChannelPrompt: 'هل تريد إزالة {channel} والعودة إلى القناة الرئيسية؟',

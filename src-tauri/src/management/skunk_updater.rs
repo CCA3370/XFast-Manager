@@ -6,7 +6,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,6 +17,9 @@ use crate::task_control::TaskControl;
 
 #[path = "skunk_updater/channels.rs"]
 mod channels;
+#[path = "skunk_updater/running.rs"]
+mod running;
+pub use running::RunningAction;
 #[path = "skunk_updater/crc_cache.rs"]
 mod crc_cache;
 
@@ -62,6 +65,8 @@ pub struct SkunkUpdateOptions {
     pub fresh_install: bool,
     #[serde(default)]
     pub full_check: bool,
+    #[serde(default)]
+    pub running_action: Option<RunningAction>,
     #[serde(default)]
     pub preserve_liveries: bool,
     #[serde(default)]
@@ -256,17 +261,11 @@ impl RollbackState {
             .to_path_buf();
         let backup_path = temp_root.join(format!("backup_{}", self.backups.len()));
 
-        if path.is_dir() {
-            copy_dir_recursive(path, &backup_path)?;
-        } else {
-            if let Some(parent) = backup_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(path, &backup_path).with_context(|| {
-                format!("Failed to backup file '{}' before update", path.display())
-            })?;
+        if !path.is_file() {
+            anyhow::bail!("Cannot back up non-file '{}'", path.display());
         }
-
+        fs::copy(path, &backup_path)
+            .with_context(|| format!("Failed to back up '{}'", path.display()))?;
         self.backups.push(BackupEntry {
             original: path.to_path_buf(),
             backup: backup_path,
@@ -289,29 +288,16 @@ impl RollbackState {
 
         for created in self.created_paths.iter().rev() {
             if created.exists() {
-                remove_path(created)?;
+                fs::remove_file(created)?;
             }
         }
 
         for backup in self.backups.iter().rev() {
-            if backup.original.exists() {
-                remove_path(&backup.original)?;
+            if let Some(parent) = backup.original.parent() {
+                fs::create_dir_all(parent)?;
             }
-
-            if backup.backup.is_dir() {
-                copy_dir_recursive(&backup.backup, &backup.original)?;
-            } else {
-                if let Some(parent) = backup.original.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::copy(&backup.backup, &backup.original).with_context(|| {
-                    format!(
-                        "Failed to restore backup '{}' -> '{}'",
-                        backup.backup.display(),
-                        backup.original.display()
-                    )
-                })?;
-            }
+            fs::copy(&backup.backup, &backup.original)
+                .with_context(|| format!("Failed to restore '{}'", backup.original.display()))?;
         }
 
         Ok(())
@@ -339,13 +325,23 @@ pub async fn execute_update(
     progress_callback: Option<SkunkUpdateProgressCallback>,
 ) -> Result<SkunkUpdateResult> {
     let target_path = resolve_target_path(xplane_path, item_type, folder_name)?;
-    let prepared = prepare_update_context(
-        &target_path,
-        options.use_beta,
-        options.expected_skunk_module.as_deref(),
-    )
-    .await?;
-    let plan = build_plan_internal(&prepared, item_type, folder_name, &options)?;
+    let (prepared, plan) = loop {
+        ensure_not_cancelled(task_control.as_ref(), "install")?;
+        let prepared = prepare_update_context(
+            &target_path,
+            options.use_beta,
+            options.expected_skunk_module.as_deref(),
+        )
+        .await?;
+        let plan = build_plan_internal(&prepared, item_type, folder_name, &options)?;
+        if !plan.has_update
+            || !running::wait_if_needed(xplane_path, options.running_action, task_control.as_ref())
+                .await?
+        {
+            break (prepared, plan);
+        }
+        // Re-check the selected channel, version and files after the simulator closes.
+    };
     let install_started = Instant::now();
 
     emit_progress_event(
@@ -372,10 +368,9 @@ pub async fn execute_update(
     }
 
     if plan.add_files.is_empty() && plan.replace_files.is_empty() && plan.delete_files.is_empty() {
-        ensure_local_config_current(&prepared, options.use_beta)?;
-        if plan.remote_version.is_some() {
-            update_local_cfg_fields(&prepared.local.cfg_path, &prepared.remote)?;
-        }
+        channels::with_current(&prepared.target_path, &prepared.local, || {
+            update_local_cfg_fields(&prepared.local.cfg_path, &prepared.remote)
+        })?;
         emit_progress_event(
             &progress_callback,
             SkunkUpdateProgressEvent {
@@ -522,186 +517,64 @@ pub async fn execute_update(
     let chunked_enabled = options.chunked_download_enabled.unwrap_or(true);
     let threads_per_task = options.threads_per_task.unwrap_or(6).clamp(1, 32);
     let total_threads = options.total_threads.unwrap_or(32).clamp(1, 64);
-    let downloaded = match download_files(
-        &prepared.module_url,
-        &download_targets,
-        ContentDownloadBatchConfig {
-            expected_crc: &whitelist_crc,
-            parallel_downloads: parallel,
-            task_control: task_control.clone(),
-            chunk_progress_callback,
-            file_completed_callback,
-            file_sizes: &prepared.manifest.sizes,
-            chunked_enabled,
-            threads_per_task,
-            total_threads,
-        },
-    )
-    .await
-    {
-        Ok(result) => result,
-        Err(e) => {
-            let status = if is_cancelled_error(&e) {
-                "cancelled"
-            } else {
-                "failed"
-            };
-            emit_progress_event(
-                &progress_callback,
-                SkunkUpdateProgressEvent {
-                    stage: "install".to_string(),
-                    status: status.to_string(),
-                    percentage: 0.0,
-                    processed_units: processed_download_units.load(Ordering::Relaxed),
-                    total_units: total_download_units,
-                    processed_bytes: processed_download_bytes.load(Ordering::Relaxed),
-                    total_bytes: total_download_bytes,
-                    speed_bytes_per_sec: 0.0,
-                    current_file: None,
-                    message: Some(e.to_string()),
-                },
-            );
-            return Err(e);
-        }
-    };
-
-    ensure_local_config_current(&prepared, options.use_beta)?;
     let mut rollback = RollbackState::new(options.rollback_on_failure)?;
-    let total_apply_units =
-        (plan.replace_files.len() + plan.add_files.len() + plan.delete_files.len()) as u64;
-    let apply_base_percentage = download_phase_weight;
-    let apply_span = 100.0 - apply_base_percentage;
-    let mut processed_apply_units = 0u64;
-
-    let apply_result: Result<()> = (|| {
-        for rel_path in &plan.replace_files {
-            ensure_not_cancelled(task_control.as_ref(), "install")?;
-            let destination = resolve_entry_path(&prepared.target_path, rel_path)?;
-            let existed = destination.exists();
-
-            if existed {
-                rollback.backup_if_needed(&destination)?;
-            } else {
-                rollback.record_created_path(&destination);
+    let mut updated_files = 0;
+    let mut deleted_files = 0;
+    let total_apply_units = total_download_units + plan.delete_files.len() as u64;
+    let apply_result: Result<()> = async {
+        download_files(
+            &prepared.module_url,
+            &download_targets,
+            ContentDownloadBatchConfig {
+                expected_crc: &whitelist_crc,
+                parallel_downloads: parallel,
+                task_control: task_control.clone(),
+                chunk_progress_callback,
+                file_completed_callback,
+                file_sizes: &prepared.manifest.sizes,
+                chunked_enabled,
+                threads_per_task,
+                total_threads,
+            },
+            |rel_path, bytes| {
+                ensure_not_cancelled(task_control.as_ref(), "install")?;
+                channels::with_current(&prepared.target_path, &prepared.local, || {
+                    let destination = resolve_entry_path(&prepared.target_path, rel_path)?;
+                    if whitelist_crc.get(rel_path) == Some(&-1) && destination.exists() {
+                        return Ok(());
+                    }
+                    if destination.exists() {
+                        rollback.backup_if_needed(&destination)?;
+                    } else {
+                        rollback.record_created_path(&destination);
+                    }
+                    write_file_atomic(
+                        &destination,
+                        bytes,
+                        options.running_action == Some(RunningAction::Force),
+                    )?;
+                    updated_files += 1;
+                    Ok(())
+                })
+            },
+        )
+        .await?;
+        channels::with_current(&prepared.target_path, &prepared.local, || {
+            for rel_path in &plan.delete_files {
+                ensure_not_cancelled(task_control.as_ref(), "install")?;
+                let destination = resolve_entry_path(&prepared.target_path, rel_path)?;
+                if destination.is_file() {
+                    rollback.backup_if_needed(&destination)?;
+                    fs::remove_file(&destination)
+                        .with_context(|| format!("Failed to delete obsolete file '{rel_path}'"))?;
+                    deleted_files += 1;
+                }
             }
-
-            let bytes = downloaded
-                .get(rel_path)
-                .ok_or_else(|| anyhow!("Missing downloaded data for '{}'", rel_path))?;
-            write_file_atomic(&destination, bytes)?;
-
-            processed_apply_units = processed_apply_units.saturating_add(1);
-            let processed_bytes = processed_download_bytes.load(Ordering::Relaxed);
-            let ratio = if total_apply_units > 0 {
-                processed_apply_units as f64 / total_apply_units as f64
-            } else {
-                1.0
-            };
-            let percentage = (apply_base_percentage + ratio * apply_span).clamp(0.0, 100.0);
-            let elapsed = install_started.elapsed().as_secs_f64().max(0.001);
-            let speed = processed_bytes as f64 / elapsed;
-            emit_progress_event(
-                &progress_callback,
-                SkunkUpdateProgressEvent {
-                    stage: "install".to_string(),
-                    status: "in_progress".to_string(),
-                    percentage,
-                    processed_units: processed_apply_units,
-                    total_units: total_apply_units,
-                    processed_bytes,
-                    total_bytes: total_download_bytes,
-                    speed_bytes_per_sec: speed,
-                    current_file: Some(rel_path.clone()),
-                    message: Some("Applying changes".to_string()),
-                },
-            );
-        }
-
-        for rel_path in &plan.add_files {
             ensure_not_cancelled(task_control.as_ref(), "install")?;
-            let destination = resolve_entry_path(&prepared.target_path, rel_path)?;
-            let existed = destination.exists();
-
-            if existed {
-                rollback.backup_if_needed(&destination)?;
-            } else {
-                rollback.record_created_path(&destination);
-            }
-
-            let bytes = downloaded
-                .get(rel_path)
-                .ok_or_else(|| anyhow!("Missing downloaded data for '{}'", rel_path))?;
-            write_file_atomic(&destination, bytes)?;
-
-            processed_apply_units = processed_apply_units.saturating_add(1);
-            let processed_bytes = processed_download_bytes.load(Ordering::Relaxed);
-            let ratio = if total_apply_units > 0 {
-                processed_apply_units as f64 / total_apply_units as f64
-            } else {
-                1.0
-            };
-            let percentage = (apply_base_percentage + ratio * apply_span).clamp(0.0, 100.0);
-            let elapsed = install_started.elapsed().as_secs_f64().max(0.001);
-            let speed = processed_bytes as f64 / elapsed;
-            emit_progress_event(
-                &progress_callback,
-                SkunkUpdateProgressEvent {
-                    stage: "install".to_string(),
-                    status: "in_progress".to_string(),
-                    percentage,
-                    processed_units: processed_apply_units,
-                    total_units: total_apply_units,
-                    processed_bytes,
-                    total_bytes: total_download_bytes,
-                    speed_bytes_per_sec: speed,
-                    current_file: Some(rel_path.clone()),
-                    message: Some("Applying changes".to_string()),
-                },
-            );
-        }
-
-        for rel_path in &plan.delete_files {
-            ensure_not_cancelled(task_control.as_ref(), "install")?;
-            let destination = resolve_entry_path(&prepared.target_path, rel_path)?;
-            if destination.exists() {
-                rollback.backup_if_needed(&destination)?;
-                fs::remove_file(&destination)
-                    .with_context(|| format!("Failed to delete obsolete file '{rel_path}'"))?;
-            }
-
-            processed_apply_units = processed_apply_units.saturating_add(1);
-            let processed_bytes = processed_download_bytes.load(Ordering::Relaxed);
-            let ratio = if total_apply_units > 0 {
-                processed_apply_units as f64 / total_apply_units as f64
-            } else {
-                1.0
-            };
-            let percentage = (apply_base_percentage + ratio * apply_span).clamp(0.0, 100.0);
-            let elapsed = install_started.elapsed().as_secs_f64().max(0.001);
-            let speed = processed_bytes as f64 / elapsed;
-            emit_progress_event(
-                &progress_callback,
-                SkunkUpdateProgressEvent {
-                    stage: "install".to_string(),
-                    status: "in_progress".to_string(),
-                    percentage,
-                    processed_units: processed_apply_units,
-                    total_units: total_apply_units,
-                    processed_bytes,
-                    total_bytes: total_download_bytes,
-                    speed_bytes_per_sec: speed,
-                    current_file: Some(rel_path.clone()),
-                    message: Some("Applying changes".to_string()),
-                },
-            );
-        }
-
-        if plan.remote_version.is_some() {
-            update_local_cfg_fields(&prepared.local.cfg_path, &prepared.remote)?;
-        }
-
-        Ok(())
-    })();
+            update_local_cfg_fields(&prepared.local.cfg_path, &prepared.remote)
+        })
+    }
+    .await;
 
     if let Err(e) = apply_result {
         if options.rollback_on_failure {
@@ -725,7 +598,7 @@ pub async fn execute_update(
                 stage: "install".to_string(),
                 status: status.to_string(),
                 percentage: 0.0,
-                processed_units: processed_apply_units,
+                processed_units: (updated_files + deleted_files) as u64,
                 total_units: total_apply_units,
                 processed_bytes: processed_download_bytes.load(Ordering::Relaxed),
                 total_bytes: total_download_bytes,
@@ -761,8 +634,8 @@ pub async fn execute_update(
         folder_name: folder_name.to_string(),
         local_version: prepared.local.version,
         remote_version: plan.remote_version.clone(),
-        updated_files: plan.add_files.len() + plan.replace_files.len(),
-        deleted_files: plan.delete_files.len(),
+        updated_files,
+        deleted_files,
         skipped_files: plan.skip_files.len(),
         rollback_used: false,
     })
@@ -791,7 +664,15 @@ fn build_plan_internal(
         whitelist_paths.insert(entry.path.clone());
     }
 
-    let include_liveries = options.include_liveries && prepared.local.liveries;
+    let include_liveries = options.include_liveries
+        && prepared.local.liveries
+        && !(options.fresh_install && options.preserve_liveries);
+    let preserve_prefs = |rel: &str| {
+        options.fresh_install
+            && options.preserve_config_files
+            && !rel.contains('/')
+            && rel.to_ascii_lowercase().ends_with("_prefs.txt")
+    };
     let force_all = options.fresh_install;
 
     for entry in &prepared.manifest.whitelist {
@@ -808,6 +689,17 @@ fn build_plan_internal(
         }
 
         let local_path = resolve_entry_path(&prepared.target_path, rel_path)?;
+        #[cfg(windows)]
+        if is_plugin_binary(&local_path) && local_path.is_file() {
+            let old = plugin_backup(&local_path);
+            if old.is_file() {
+                let _ = fs::remove_file(old);
+            }
+        }
+        if preserve_prefs(rel_path) && local_path.is_file() {
+            skip_files.push(rel_path.clone());
+            continue;
+        }
         if entry.crc32 == -1 {
             if local_path.exists() {
                 skip_files.push(rel_path.clone());
@@ -875,6 +767,7 @@ fn build_plan_internal(
         )?;
     }
 
+    delete_files.retain(|rel| !preserve_prefs(rel));
     let mut estimated_download_bytes: u64 = 0;
     for rel_path in add_files.iter().chain(replace_files.iter()) {
         if let Some(size) = prepared.manifest.sizes.get(rel_path) {
@@ -1077,13 +970,6 @@ async fn inspect_depot(
         active_channel,
         target_path: target_path.to_path_buf(),
     }))
-}
-
-fn ensure_local_config_current(prepared: &PreparedUpdate, use_beta: Option<bool>) -> Result<()> {
-    if read_local_config(&prepared.target_path, use_beta)? != prepared.local {
-        return Err(anyhow!(CHANNEL_CHANGED));
-    }
-    Ok(())
 }
 
 async fn resolve_remote_depot(
@@ -1785,9 +1671,10 @@ async fn download_files(
     base_url: &str,
     paths: &[String],
     config: ContentDownloadBatchConfig<'_>,
-) -> Result<HashMap<String, Vec<u8>>> {
+    mut install: impl FnMut(&str, &[u8]) -> Result<()>,
+) -> Result<()> {
     if paths.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(());
     }
 
     let ContentDownloadBatchConfig {
@@ -1831,7 +1718,6 @@ async fn download_files(
         let expected_crc = Arc::clone(&expected_crc);
         let task_control = task_control.clone();
         let chunk_progress_callback = chunk_progress_callback.clone();
-        let file_completed_callback = file_completed_callback.clone();
         let semaphore = Arc::clone(&semaphore);
         let file_sizes = Arc::clone(&file_sizes);
         async move {
@@ -1844,98 +1730,121 @@ async fn download_files(
                 && threads_per_task > 1
                 && file_size >= CHUNKED_DOWNLOAD_MIN_SIZE;
 
-            let data = if use_chunked {
-                download_file_chunked(
-                    &client,
-                    url.as_str(),
-                    file_size,
-                    threads_per_task,
-                    &semaphore,
-                    &task_control,
-                    &chunk_progress_callback,
-                    &rel_path,
-                )
-                .await?
-            } else {
-                download_file_single_with_retry(ContentDownloadContext {
-                    client: &client,
-                    url: url.as_str(),
-                    expected_file_bytes: (file_size > 0).then_some(file_size),
-                    semaphore: &semaphore,
-                    task_control: task_control.as_ref(),
-                    progress_callback: &chunk_progress_callback,
-                    rel_path: &rel_path,
-                })
-                .await?
-            };
-
-            if let Some(expected) = expected_crc.get(&rel_path) {
-                if *expected >= 0 {
-                    let actual_crc = crc32fast::hash(&data) as i64;
-                    if actual_crc != *expected {
-                        return Err(anyhow!(
-                            "CRC mismatch for '{}': expected {}, got {}",
-                            rel_path,
-                            expected,
-                            actual_crc
-                        ));
+            for attempt in 1..=3 {
+                ensure_not_cancelled(task_control.as_ref(), "install")?;
+                let data = if use_chunked {
+                    download_file_chunked(
+                        &client,
+                        url.as_str(),
+                        file_size,
+                        threads_per_task,
+                        &semaphore,
+                        &task_control,
+                        &chunk_progress_callback,
+                        &rel_path,
+                    )
+                    .await?
+                } else {
+                    download_file_single_with_retry(ContentDownloadContext {
+                        client: &client,
+                        url: url.as_str(),
+                        expected_file_bytes: file_sizes.get(&rel_path).copied(),
+                        semaphore: &semaphore,
+                        task_control: task_control.as_ref(),
+                        progress_callback: &chunk_progress_callback,
+                        rel_path: &rel_path,
+                    })
+                    .await?
+                };
+                if let Some(expected) = expected_crc.get(&rel_path).copied().filter(|n| *n >= 0) {
+                    let actual = i64::from(crc32fast::hash(&data));
+                    if actual != expected {
+                        if attempt < 3 {
+                            continue;
+                        }
+                        anyhow::bail!(
+                            "CRC mismatch for '{rel_path}': expected {expected}, got {actual}"
+                        );
                     }
                 }
+                return Ok((rel_path, data));
             }
-
-            if let Some(cb) = file_completed_callback.as_ref() {
-                cb(rel_path.clone());
-            }
-
-            Ok::<(String, Vec<u8>), anyhow::Error>((rel_path, data))
+            unreachable!("the final checksum mismatch returns an error")
         }
     });
 
-    let mut result: HashMap<String, Vec<u8>> = HashMap::new();
     let mut buffered = stream.buffer_unordered(parallel_downloads);
     while let Some(item) = buffered.next().await {
         let (path, data) = item?;
-        result.insert(path, data);
+        install(&path, &data)?;
+        if let Some(cb) = &file_completed_callback {
+            cb(path);
+        }
     }
 
-    Ok(result)
-}
-
-fn write_file_atomic(destination: &Path, data: &[u8]) -> Result<()> {
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    let file_name = destination
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| anyhow!("Invalid destination file name: {}", destination.display()))?;
-    let temp_name = format!(".xfm_tmp_{}_{}", std::process::id(), file_name);
-    let temp_path = destination.with_file_name(temp_name);
-
-    fs::write(&temp_path, data)
-        .with_context(|| format!("Failed to write temporary file '{}'", temp_path.display()))?;
-    fs::rename(&temp_path, destination).with_context(|| {
-        format!(
-            "Failed to replace '{}' with '{}'",
-            destination.display(),
-            temp_path.display()
-        )
-    })?;
     Ok(())
 }
 
-fn remove_path(path: &Path) -> Result<()> {
-    if !path.exists() {
-        return Ok(());
+fn write_file_atomic(destination: &Path, bytes: &[u8], allow_in_use: bool) -> Result<()> {
+    let parent = destination
+        .parent()
+        .context("Missing destination directory")?;
+    fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(old) = destination.metadata() {
+            file.as_file().set_permissions(old.permissions())?;
+        } else if destination
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("xpl"))
+        {
+            file.as_file()
+                .set_permissions(fs::Permissions::from_mode(0o755))?;
+        }
     }
-    if path.is_dir() {
-        fs::remove_dir_all(path)
-            .with_context(|| format!("Failed to remove directory '{}'", path.display()))?;
-    } else {
-        fs::remove_file(path).with_context(|| format!("Failed to remove '{}'", path.display()))?;
+    match file.persist(destination) {
+        Ok(_) => Ok(()),
+        #[cfg(windows)]
+        Err(error)
+            if allow_in_use
+                && is_plugin_binary(destination)
+                && matches!(error.error.raw_os_error(), Some(5 | 32 | 33)) =>
+        {
+            let backup = plugin_backup(destination);
+            if backup.exists() {
+                anyhow::bail!(
+                    "Close X-Plane to release the previous copy of '{}'",
+                    destination.display()
+                );
+            }
+            fs::rename(destination, &backup).context("Close X-Plane to release this plugin")?;
+            if let Err(write_error) = error.file.persist(destination) {
+                fs::rename(&backup, destination).context("Could not restore the in-use plugin")?;
+                return Err(write_error.into());
+            }
+            Ok(())
+        }
+        Err(error) => {
+            let _ = allow_in_use;
+            Err(error).with_context(|| format!("Failed to replace '{}'", destination.display()))
+        }
     }
-    Ok(())
+}
+
+#[cfg(windows)]
+fn is_plugin_binary(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("xpl"))
+}
+
+#[cfg(windows)]
+fn plugin_backup(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".skuold");
+    PathBuf::from(name)
 }
 
 fn update_local_cfg_fields(cfg: &Path, remote: &RemoteConfig) -> Result<()> {
@@ -2327,39 +2236,6 @@ fn parse_bool(value: &str) -> Option<bool> {
     }
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
-    if !src.exists() {
-        return Err(anyhow!(
-            "Source directory does not exist: {}",
-            src.display()
-        ));
-    }
-
-    fs::create_dir_all(dst)
-        .with_context(|| format!("Failed to create directory '{}'", dst.display()))?;
-
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let src_path = entry.path();
-        let dst_path = dst.join(entry.file_name());
-        if src_path.is_dir() {
-            copy_dir_recursive(&src_path, &dst_path)?;
-        } else {
-            if let Some(parent) = dst_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(&src_path, &dst_path).with_context(|| {
-                format!(
-                    "Failed to copy '{}' -> '{}'",
-                    src_path.display(),
-                    dst_path.display()
-                )
-            })?;
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2519,6 +2395,88 @@ mod tests {
 
     fn remote_version(check: CheckedVersion) -> (String, bool) {
         (check.remote, check.locked)
+    }
+
+    #[tokio::test]
+    async fn verified_files_survive_interruption_or_roll_back_by_preference() {
+        for rollback in [false, true] {
+            let first_count = Arc::new(AtomicUsize::new(0));
+            let corrupt_count = Arc::new(AtomicUsize::new(0));
+            let repair = Arc::new(AtomicBool::new(false));
+            let (first, last, good) = (first_count.clone(), corrupt_count.clone(), repair.clone());
+            let server = TestHttpServer::start(Arc::new(move |request| {
+                let path = request
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .split('?')
+                    .next()
+                    .unwrap();
+                Some(match path {
+                    "/skunkcrafts_updater.cfg" => test_response(200, "version|2"),
+                    "/skunkcrafts_updater_whitelist.txt" => test_response(
+                        200,
+                        format!(
+                            "a|{}\nb|{}",
+                            crc32fast::hash(b"one"),
+                            crc32fast::hash(b"two")
+                        ),
+                    ),
+                    "/a" => {
+                        first.fetch_add(1, Ordering::Relaxed);
+                        test_response(200, "one")
+                    }
+                    "/b" => {
+                        last.fetch_add(1, Ordering::Relaxed);
+                        test_response(
+                            200,
+                            if good.load(Ordering::Relaxed) {
+                                "two"
+                            } else {
+                                "bad"
+                            },
+                        )
+                    }
+                    _ => test_response(404, ""),
+                })
+            }));
+            let xp = tempfile::tempdir().unwrap();
+            let target = xp.path().join("Resources/plugins/Demo");
+            write_fixture(
+                &target,
+                LOCAL_CFG_FILE,
+                &format!("module|{}\nversion|1", server.base_url),
+            );
+            write_fixture(&target, "b", "original");
+            let mut opts = update_options();
+            opts.rollback_on_failure = rollback;
+            opts.parallel_downloads = Some(1);
+            opts.chunked_download_enabled = Some(false);
+            let apply = || execute_update(xp.path(), "plugin", "Demo", opts.clone(), None, None);
+            assert!(apply()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("CRC mismatch"));
+            assert_eq!(corrupt_count.load(Ordering::Relaxed), 3);
+            assert_eq!(target.join("a").is_file(), !rollback);
+            assert_eq!(fs::read(target.join("b")).unwrap(), b"original");
+            assert_eq!(
+                read_local_config(&target, None).unwrap().version.as_deref(),
+                Some("1")
+            );
+            repair.store(true, Ordering::Relaxed);
+            assert!(apply().await.unwrap().success);
+            assert_eq!(
+                first_count.load(Ordering::Relaxed),
+                if rollback { 2 } else { 1 }
+            );
+            assert_eq!(fs::read(target.join("b")).unwrap(), b"two");
+            assert_eq!(
+                read_local_config(&target, None).unwrap().version.as_deref(),
+                Some("2")
+            );
+        }
     }
 
     #[tokio::test]

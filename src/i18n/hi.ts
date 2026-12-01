@@ -893,6 +893,10 @@ export default {
     ziboMajorCleanInstallHint:
       'यह Zibo मुख्य अपडेट पहले संबंधित पूर्ण पैकेज स्थापित करेगा, फिर उसी संस्करण का नवीनतम पैच अपने-आप लागू करेगा। पहले चुनें कि क्या सुरक्षित रखना है।',
     useBeta: 'बीटा चैनल का उपयोग करें',
+    skunkRunning: 'इस इंस्टॉलेशन से X-Plane चल रहा है।',
+    skunkWhenClosed: 'X-Plane बंद होने पर अपडेट करें',
+    skunkUpdateAnyway: 'फिर भी अपडेट करें',
+    skunkWaiting: 'X-Plane बंद होने की प्रतीक्षा है',
     skunkVerifyIntegrity: 'फ़ाइलों की अखंडता जाँचें',
     removeChannel: 'चैनल हटाएँ',
     removeChannelPrompt: '{channel} को हटाकर मुख्य चैनल पर वापस जाएँ?',

@@ -892,6 +892,10 @@ export default {
     ziboMajorCleanInstallHint:
       'This Zibo major update will install the latest full package, then automatically apply the newest patch for that version. Choose what to preserve first.',
     useBeta: 'Use Beta Channel',
+    skunkRunning: 'X-Plane is running from this installation.',
+    skunkWhenClosed: 'Update when X-Plane closes',
+    skunkUpdateAnyway: 'Update anyway',
+    skunkWaiting: 'Waiting for X-Plane to close',
     skunkVerifyIntegrity: 'Verify integrity',
     removeChannel: 'Remove channel',
     removeChannelPrompt: 'Remove {channel} and return to Main?',

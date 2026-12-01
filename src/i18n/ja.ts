@@ -880,6 +880,10 @@ export default {
     ziboMajorCleanInstallHint:
       'この Zibo のメジャーアップデートでは、まず対応するフルパッケージをインストールし、その後この版向けの最新パッチを自動適用します。先に保持する内容を選択してください。',
     useBeta: 'ベータチャネルを使用する',
+    skunkRunning: 'このインストール先の X-Plane が起動しています。',
+    skunkWhenClosed: 'X-Plane 終了後に更新',
+    skunkUpdateAnyway: '今すぐ更新',
+    skunkWaiting: 'X-Plane の終了を待機中',
     skunkVerifyIntegrity: '整合性を検証',
     removeChannel: 'チャンネルを削除',
     removeChannelPrompt: '{channel} を削除してメインチャンネルに戻りますか？',

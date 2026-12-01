@@ -4169,6 +4169,7 @@ mod tests {
             channel: None,
             fresh_install: false,
             full_check: false,
+            running_action: None,
             preserve_liveries: false,
             preserve_config_files: false,
             chunked_download_enabled: Some(false),

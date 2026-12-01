@@ -527,6 +527,19 @@ pub(super) fn read_local_config(target: &Path, use_beta: Option<bool>) -> Result
     snapshot(cfg, &fields, &files, None)
 }
 
+pub(super) fn with_current<T>(
+    target: &Path,
+    expected: &LocalConfig,
+    action: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (cfg, fields, files) = import_local(target, None)?;
+    if snapshot(cfg, &fields, &files, None)? != *expected {
+        anyhow::bail!(CHANNEL_CHANGED);
+    }
+    action()
+}
+
 pub(crate) fn local_channel_choices(
     root: &Path,
     item_type: &str,
