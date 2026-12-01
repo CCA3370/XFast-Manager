@@ -84,6 +84,54 @@ fn slider_trades_detours_for_directs_between_published_transitions() {
 }
 
 #[test]
+fn airway_routes_choose_both_procedure_transitions_on_the_connected_airway() {
+    let sim = fixture();
+    let base = sim.path().join("Resources/default data");
+    data(
+        &base,
+        "earth_fix.dat",
+        "0 0.5 EXIT ENRT K1\n0 3.5 ENTRY ENRT K1\n0.45 0.45 NORTH ENRT K1\n0.45 3.55 SOUTH ENRT K1",
+    );
+    data(
+        &base,
+        "earth_awy.dat",
+        "NORTH K1 11 SOUTH K1 11 F 2 180 450 Q99",
+    );
+    fs::write(
+        base.join("CIFP/KAAA.dat"),
+        concat!(
+            "RWY:RW09, , ,00100;N00000000,E000000000,0000;\n",
+            "SID:010,6,DEP1,EXIT,EXIT,K1,E,A, , , ,TF;\n",
+            "SID:010,6,DEP1,NORTH,NORTH,K1,E,A, , , ,TF;\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        base.join("CIFP/KBBB.dat"),
+        concat!(
+            "RWY:RW09, , ,00200;N00000000,E004000000,0000;\n",
+            "STAR:010,4,ARR1,ENTRY,ENTRY,K1,E,A, , , ,IF;\n",
+            "STAR:010,4,ARR1,SOUTH,SOUTH,K1,E,A, , , ,IF;\n"
+        ),
+    )
+    .unwrap();
+    let plans = super::generate(sim.path().to_str().unwrap(), "KAAA", "KBBB", 35_000).unwrap();
+    assert!(
+        plans[0].content.contains("SIDTRANS EXIT") && plans[0].content.contains("STARTRANS ENTRY")
+    );
+    let published = &plans[4];
+    assert!(
+        published.content.contains("SIDTRANS NORTH")
+            && published.content.contains("STARTRANS SOUTH")
+    );
+    assert!(published.content.contains("SOUTH Q99"));
+    assert!(published
+        .track
+        .iter()
+        .any(|p| p.section == Section::Sid && p.fix.id == "NORTH"));
+}
+
+#[test]
 fn open_ocean_gaps_use_directs_and_vector_departures_keep_the_published_runway() {
     let sim = fixture();
     let root = sim.path().to_str().unwrap();

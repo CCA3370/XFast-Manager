@@ -68,17 +68,14 @@ pub fn generate(
     if f64::from(cruise_altitude) < higher_airport {
         return Err(format!("belowAirport:{:.0}", higher_airport.ceil()));
     }
-    let (sid, star) = procedures::select(&net, &departure, &arrival);
-    let routes = routing::routes(
-        &net,
-        (departure.pos, sid.and_then(|p| p.anchor)),
-        (arrival.pos, star.and_then(|p| p.anchor)),
-        cruise_altitude,
-    );
-    let mut header = format!("I\n1100 Version\nCYCLE {}\n", net.cycle);
-    airport_header(&mut header, &departure, sid, true);
-    airport_header(&mut header, &arrival, star, false);
+    let terminals = procedures::terminals(&net, &departure, &arrival);
+    let routes = routing::routes(&net, &departure, &arrival, &terminals, cruise_altitude);
     Ok(routes.map(|route| {
+        let sid = route.sid.map(|i| &departure.procedures[i]);
+        let star = route.star.map(|i| &arrival.procedures[i]);
+        let mut fms = format!("I\n1100 Version\nCYCLE {}\n", net.cycle);
+        airport_header(&mut fms, &departure, sid, true);
+        airport_header(&mut fms, &arrival, star, false);
         let mut native = vec![Waypoint::new(
             1,
             &from,
@@ -86,7 +83,7 @@ pub fn generate(
             Some(departure.elevation),
             departure.pos,
         )];
-        native.extend(route);
+        native.extend(route.waypoints);
         native.push(Waypoint::new(
             1,
             &to,
@@ -96,7 +93,6 @@ pub fn generate(
         ));
         let mut track = track::expand(native, &net, sid, star);
         let profile = vertical::plan(&mut track, cruise_altitude);
-        let mut fms = header.clone();
         let rows = track
             .iter()
             .filter_map(|p| p.fms_via.as_ref().map(|via| (&p.fix, via)));

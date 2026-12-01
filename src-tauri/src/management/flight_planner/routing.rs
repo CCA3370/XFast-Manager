@@ -1,4 +1,5 @@
 use super::navdata::{Network, Position};
+use super::procedures::{Airport, Terminal, Terminals};
 use super::Waypoint;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
@@ -40,11 +41,52 @@ struct Step {
     airway: Option<usize>,
 }
 
-#[derive(Default)]
-struct Path {
-    steps: Vec<Step>,
+#[derive(Clone)]
+pub(super) struct Route {
+    pub waypoints: Vec<Waypoint>,
+    pub sid: Option<usize>,
+    pub star: Option<usize>,
     distance: f64,
     direct_penalty: f64,
+}
+
+struct Cruise<'a> {
+    net: &'a Network,
+    altitude: u32,
+    airway_nodes: Vec<(usize, Position)>,
+    reporting_fixes: Vec<(usize, Position)>,
+}
+
+impl<'a> Cruise<'a> {
+    fn new(net: &'a Network, altitude: u32) -> Self {
+        let mut eligible = vec![false; net.fixes.len()];
+        for (i, edges) in net.edges.iter().enumerate() {
+            for e in edges.iter().filter(|e| e.allows(altitude)) {
+                eligible[i] = true;
+                eligible[e.to] = true;
+            }
+        }
+        let airway_nodes = net
+            .airway_nodes
+            .iter()
+            .copied()
+            .filter(|&i| eligible[i])
+            .map(|i| (i, net.fixes[i].pos))
+            .collect();
+        let reporting_fixes = net
+            .fixes
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.is_enroute())
+            .map(|(i, f)| (i, f.pos))
+            .collect();
+        Self {
+            net,
+            altitude,
+            airway_nodes,
+            reporting_fixes,
+        }
+    }
 }
 
 struct Corridor<'a> {
@@ -52,8 +94,8 @@ struct Corridor<'a> {
     // Two virtual airports are followed by coordinate reporting points in gaps.
     extra: Vec<Position>,
     links: HashMap<usize, Vec<(usize, f64)>>,
-    start: usize,
-    end: usize,
+    starts: Vec<(usize, Terminal)>,
+    ends: HashMap<usize, Terminal>,
 }
 
 fn nearest(nodes: &[(usize, Position)], at: Position, radius: f64, count: usize) -> Vec<usize> {
@@ -83,64 +125,46 @@ impl<'a> Corridor<'a> {
     }
 
     fn new(
-        net: &'a Network,
-        departure: (Position, Option<usize>),
-        arrival: (Position, Option<usize>),
-        altitude: u32,
+        cruise: &Cruise<'a>,
+        a: Position,
+        starts: &[Terminal],
+        b: Position,
+        ends: &[Terminal],
     ) -> Self {
+        let net = cruise.net;
         let n = net.fixes.len();
         let mut graph = Self {
             net,
-            extra: vec![departure.0, arrival.0],
+            extra: vec![a, b],
             links: HashMap::new(),
-            start: departure.1.unwrap_or(n),
-            end: arrival.1.unwrap_or(n + 1),
+            starts: starts.iter().map(|&t| (t.node.unwrap_or(n), t)).collect(),
+            ends: ends.iter().map(|&t| (t.node.unwrap_or(n + 1), t)).collect(),
         };
-        let a = graph.position(graph.start);
-        let b = graph.position(graph.end);
         let distance = a.distance(b);
         let course = a.bearing(b);
         let count = (distance / STATION_NM).ceil().max(1.0) as usize;
-        let mut eligible = vec![false; n];
-        for (i, edges) in net.edges.iter().enumerate() {
-            for e in edges.iter().filter(|e| e.allows(altitude)) {
-                eligible[i] = true;
-                eligible[e.to] = true;
-            }
-        }
-        let airway_nodes: Vec<_> = net
-            .airway_nodes
-            .iter()
-            .copied()
-            .filter(|&i| eligible[i])
-            .map(|i| (i, net.fixes[i].pos))
-            .collect();
-        let reporting_fixes: Vec<_> = net
-            .fixes
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.is_enroute())
-            .map(|(i, f)| (i, f.pos))
-            .collect();
-        let mut layers = vec![vec![graph.start]];
+        let first: Vec<_> = graph.starts.iter().map(|&(i, _)| i).collect();
+        let mut last: Vec<_> = graph.ends.keys().copied().collect();
+        last.sort_unstable();
+        let mut layers = vec![first.clone()];
         for k in 0..=count {
             let sample = if k == count {
                 b
             } else {
                 a.along(course, distance * k as f64 / count as f64)
             };
-            let mut layer = nearest(&airway_nodes, sample, 120.0, 8);
+            let mut layer = nearest(&cruise.airway_nodes, sample, 120.0, 8);
             if k == 0 {
-                layer.push(graph.start);
+                layer.extend(&first);
             } else if k == count {
-                layer.push(graph.end);
+                layer.extend(&last);
             } else {
                 // Allow entry into neighboring airway networks on both sides of the great circle.
                 let lateral = (distance * 0.08).min(155.0);
                 let track = sample.bearing(b);
                 for side in [-1.0, 1.0] {
                     let offset = sample.along(track + side * std::f64::consts::FRAC_PI_2, lateral);
-                    layer.extend(nearest(&airway_nodes, offset, 105.0, 6));
+                    layer.extend(nearest(&cruise.airway_nodes, offset, 105.0, 6));
                 }
                 // Where coverage runs out, keep a navigable sequence across the gap.
                 // Prefer an actual enroute fix; coordinate points stay native FMS type 28.
@@ -148,7 +172,7 @@ impl<'a> Corridor<'a> {
                     .iter()
                     .any(|&i| sample.distance(net.fixes[i].pos) <= 28.0)
                 {
-                    if let Some(i) = nearest(&reporting_fixes, sample, 28.0, 1).first() {
+                    if let Some(i) = nearest(&cruise.reporting_fixes, sample, 28.0, 1).first() {
                         layer.push(*i);
                     } else {
                         layer.push(n + graph.extra.len());
@@ -160,7 +184,7 @@ impl<'a> Corridor<'a> {
             layer.dedup();
             layers.push(layer);
         }
-        layers.push(vec![graph.end]);
+        layers.push(last.clone());
         for j in 1..layers.len() {
             for before in &layers[j.saturating_sub(2)..j] {
                 for &from in before {
@@ -170,7 +194,11 @@ impl<'a> Corridor<'a> {
                 }
             }
         }
-        graph.connect(graph.start, graph.end);
+        for &from in &first {
+            for &to in &last {
+                graph.connect(from, to);
+            }
+        }
         graph
     }
 
@@ -187,18 +215,23 @@ impl<'a> Corridor<'a> {
         }
     }
 
-    fn search(&self, altitude: u32, weight: f64, remaining: &[f64], limit: f64) -> Option<Path> {
+    fn search(&self, altitude: u32, weight: f64, remaining: &[f64], limit: f64) -> Option<Route> {
         let mut cost = vec![f64::INFINITY; remaining.len()];
         let mut flown = vec![0.0; remaining.len()];
         let mut parent = vec![None; remaining.len()];
         let mut queue = BinaryHeap::new();
-        cost[self.start] = 0.0;
-        queue.push(Visit {
-            node: self.start,
-            estimate: remaining[self.start],
-        });
+        for &(node, terminal) in &self.starts {
+            cost[node] = terminal.nm;
+            flown[node] = terminal.nm;
+            queue.push(Visit {
+                node,
+                estimate: terminal.nm + remaining[node],
+            });
+        }
+        let mut best = None;
+        let mut best_score = f64::INFINITY;
         while let Some(Visit { node, estimate }) = queue.pop() {
-            if node == self.end {
+            if estimate >= best_score {
                 break;
             }
             let score = cost[node];
@@ -206,6 +239,12 @@ impl<'a> Corridor<'a> {
                 continue;
             }
             let distance = flown[node];
+            if let Some(end) = self.ends.get(&node) {
+                if distance + end.nm <= limit && score + end.nm < best_score {
+                    best = Some((node, *end));
+                    best_score = score + end.nm;
+                }
+            }
             let mut relax = |to: usize, nm: f64, airway: Option<usize>| {
                 let next_distance = distance + nm;
                 if next_distance + remaining[to] > limit {
@@ -239,27 +278,27 @@ impl<'a> Corridor<'a> {
                 }
             }
         }
-        if !cost[self.end].is_finite() {
-            return None;
-        }
-        let mut path = Path {
-            distance: flown[self.end],
-            ..Path::default()
-        };
-        let mut node = self.end;
+        let (mut node, end) = best?;
+        let distance = flown[node] + end.nm;
+        let mut direct_penalty = 0.0;
+        let mut steps = Vec::new();
         while let Some((from, airway)) = parent[node] {
             if airway.is_none() {
-                path.direct_penalty += self.position(from).distance(self.position(node)) + 4.0;
+                direct_penalty += self.position(from).distance(self.position(node)) + 4.0;
             }
-            path.steps.push(Step { node, airway });
+            steps.push(Step { node, airway });
             node = from;
         }
-        path.steps.push(Step {
-            node: self.start,
-            airway: None,
-        });
-        path.steps.reverse();
-        Some(path)
+        let start = self.starts.iter().find(|&&(i, _)| i == node)?.1;
+        steps.push(Step { node, airway: None });
+        steps.reverse();
+        Some(Route {
+            waypoints: self.waypoints(&steps, altitude),
+            sid: start.procedure,
+            star: end.procedure,
+            distance,
+            direct_penalty,
+        })
     }
 
     fn waypoints(&self, steps: &[Step], altitude: u32) -> Vec<Waypoint> {
@@ -301,57 +340,78 @@ impl<'a> Corridor<'a> {
     }
 }
 
-pub(super) fn routes(
-    net: &Network,
-    departure: (Position, Option<usize>),
-    arrival: (Position, Option<usize>),
-    altitude: u32,
-) -> [Vec<Waypoint>; 5] {
-    let mut graph = Corridor::new(net, departure, arrival, altitude);
-    let a = graph.position(graph.start);
-    let b = graph.position(graph.end);
-    let distance = a.distance(b);
-    let direct = |node| Step { node, airway: None };
-    let mut shortest = vec![direct(graph.start), direct(graph.end)];
-    shortest.dedup_by_key(|s| s.node);
-    let remaining: Vec<_> = (0..net.fixes.len() + graph.extra.len())
-        .map(|i| graph.position(i).distance(b))
+fn solutions(graph: &Corridor<'_>, altitude: u32, limit: f64) -> Vec<Route> {
+    let b = graph.extra[1];
+    let slack = graph
+        .ends
+        .iter()
+        .map(|(&i, t)| graph.position(i).distance(b) - t.nm)
+        .fold(0.0, f64::max);
+    let remaining: Vec<_> = (0..graph.net.fixes.len() + graph.extra.len())
+        .map(|i| (graph.position(i).distance(b) - slack).max(0.0))
         .collect();
-    // Bound the actual flown distance, including previous detours, not just how far a single fix lies off track.
-    let limit = distance + (distance * 0.12).clamp(90.0, 420.0);
-    let paths: Vec<_> = DIRECT_WEIGHTS
+    DIRECT_WEIGHTS
         .iter()
         .filter_map(|&w| graph.search(altitude, w, &remaining, limit))
-        .collect();
+        .collect()
+}
+
+pub(super) fn routes(
+    net: &Network,
+    departure: &Airport,
+    arrival: &Airport,
+    terminals: &Terminals,
+    altitude: u32,
+) -> [Route; 5] {
+    let cruise = Cruise::new(net, altitude);
+    let (a, b) = (departure.pos, arrival.pos);
+    let mut graph = Corridor::new(&cruise, a, &terminals.departures, b, &terminals.arrivals);
+    let (sid, star) = terminals.shortest;
+    let start = sid.node.unwrap_or(net.fixes.len());
+    let end = star.node.unwrap_or(net.fixes.len() + 1);
+    let distance = a.distance(b);
+    let direct = |node| Step { node, airway: None };
+    let mut steps = vec![direct(start), direct(end)];
+    steps.dedup_by_key(|s| s.node);
+    let join = graph.position(start).distance(graph.position(end));
+    let shortest = Route {
+        waypoints: graph.waypoints(&steps, altitude),
+        sid: sid.procedure,
+        star: star.procedure,
+        distance: sid.nm + join + star.nm,
+        direct_penalty: join + 4.0,
+    };
+    // Bound the actual flown distance, including previous detours, not just how far a single fix lies off track.
+    let limit = distance + (distance * 0.12).clamp(90.0, 420.0);
+    let mut paths = solutions(&graph, cruise.altitude, limit);
     if paths.is_empty() {
         // Even a sparse or disconnected dataset must retain manageable off-airway legs.
-        let segments = (distance / MAX_DIRECT_NM).ceil() as usize;
-        let mut steps = vec![direct(graph.start)];
+        let (a, b) = (graph.position(start), graph.position(end));
+        let segments = (join / MAX_DIRECT_NM).ceil() as usize;
+        let mut steps = vec![direct(start)];
         for i in 1..segments {
-            let pos = a.along(a.bearing(b), distance * i as f64 / segments as f64);
+            let pos = a.along(a.bearing(b), join * i as f64 / segments as f64);
             steps.push(direct(net.fixes.len() + graph.extra.len()));
             graph.extra.push(pos);
         }
-        steps.push(direct(graph.end));
-        let waypoint_route = graph.waypoints(&steps, altitude);
-        return std::array::from_fn(|i| {
-            if i == 0 {
-                graph.waypoints(&shortest, altitude)
-            } else {
-                waypoint_route.clone()
-            }
+        if start != end {
+            steps.push(direct(end));
+        }
+        paths.push(Route {
+            waypoints: graph.waypoints(&steps, altitude),
+            ..shortest.clone()
         });
     }
     std::array::from_fn(|i| {
         if i == 0 {
-            return graph.waypoints(&shortest, altitude);
+            return shortest.clone();
         }
         let w = DIRECT_WEIGHTS[i - 1];
-        let score = |p: &Path| p.distance + w * p.direct_penalty;
+        let score = |p: &Route| p.distance + w * p.direct_penalty;
         let best = paths
             .iter()
             .min_by(|a, b| score(a).total_cmp(&score(b)))
             .unwrap();
-        graph.waypoints(&best.steps, altitude)
+        best.clone()
     })
 }

@@ -246,56 +246,104 @@ impl Airport {
     }
 }
 
-/// Choose the pair together so short routes do not independently select crossing transitions.
-pub(super) fn select<'a>(
-    net: &Network,
-    from: &'a Airport,
-    to: &'a Airport,
-) -> (Option<&'a Procedure>, Option<&'a Procedure>) {
-    let options = |airport: &'a Airport, course: f64| {
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Terminal {
+    pub node: Option<usize>,
+    pub procedure: Option<usize>,
+    pub nm: f64,
+}
+
+impl Terminal {
+    pub fn at(node: Option<usize>) -> Self {
+        Self {
+            node,
+            procedure: None,
+            nm: 0.0,
+        }
+    }
+}
+
+pub(super) struct Terminals {
+    pub shortest: (Terminal, Terminal),
+    pub departures: Vec<Terminal>,
+    pub arrivals: Vec<Terminal>,
+}
+
+pub(super) fn terminals(net: &Network, from: &Airport, to: &Airport) -> Terminals {
+    let options = |airport: &Airport, course: f64, departing: bool| {
         let mut best = BTreeMap::new();
-        let named_exits = airport.procedures.iter().any(|p| p.anchor.is_some());
-        for p in &airport.procedures {
-            if named_exits && p.anchor.is_none() {
+        let named = airport.procedures.iter().any(|p| p.anchor.is_some());
+        for (index, p) in airport.procedures.iter().enumerate() {
+            if named && p.anchor.is_none() {
                 continue;
             }
             let heading = p.runway[2..4].parse::<f64>().unwrap() * 10.0;
-            let cost = p.cost + 2.0 * (1.0 - (heading.to_radians() - course).cos());
-            let pos = p.anchor.map_or(airport.pos, |i| net.fixes[i].pos);
-            let entry = best.entry(p.anchor).or_insert((cost, Some(p), pos));
-            if cost < entry.0 {
-                *entry = (cost, Some(p), pos);
+            let rank = p.cost + 2.0 * (1.0 - (heading.to_radians() - course).cos());
+            let node = p.anchor.or_else(|| p.fixes.last().map(|&(i, _)| i));
+            // Match the distance displayed in the expanded airport-to-airport track.
+            let nearest = if departing {
+                p.fixes.first()
+            } else {
+                p.fixes.last()
+            };
+            let nm = nearest.map_or(0.0, |&(i, _)| airport.pos.distance(net.fixes[i].pos))
+                + p.fixes
+                    .windows(2)
+                    .map(|leg| net.fixes[leg[0].0].pos.distance(net.fixes[leg[1].0].pos))
+                    .sum::<f64>();
+            let terminal = Terminal {
+                node,
+                procedure: Some(index),
+                nm,
+            };
+            let entry = best.entry(node).or_insert((rank, terminal));
+            if rank < entry.0 {
+                *entry = (rank, terminal);
             }
         }
         best.into_values()
-            .chain(std::iter::once((0.0, None, airport.pos)))
+            .map(|(_, t)| t)
+            .chain([Terminal::at(None)])
             .collect::<Vec<_>>()
     };
-    let departures = options(from, from.pos.bearing(to.pos));
-    let arrivals = options(to, to.pos.bearing(from.pos) + std::f64::consts::PI);
+    let mut departures = options(from, from.pos.bearing(to.pos), true);
+    let mut arrivals = options(to, to.pos.bearing(from.pos) + std::f64::consts::PI, false);
     // Nearby airports may publish transitions intended solely for long-haul traffic.
     // Prefer both procedures when they fit the trip, then either one, then a direct join.
     let direct = from.pos.distance(to.pos);
     let length_limit = direct + (direct * 0.5).clamp(15.0, 120.0);
     let mut selected_count = 0;
     let mut score = f64::INFINITY;
-    let mut pair = (None, None);
-    for (dep_cost, sid, exit) in departures {
-        for (arr_cost, star, entry) in &arrivals {
-            let join = exit.distance(*entry);
-            if sid.map_or(0.0, |p| p.cost) + star.map_or(0.0, |p| p.cost) + join > length_limit {
+    let mut shortest = (Terminal::at(None), Terminal::at(None));
+    let pos = |t: Terminal, airport: &Airport| t.node.map_or(airport.pos, |i| net.fixes[i].pos);
+    for &dep in &departures {
+        for &arr in &arrivals {
+            let join = pos(dep, from).distance(pos(arr, to));
+            if dep.nm + arr.nm + join > length_limit {
                 continue;
             }
-            let count = usize::from(sid.is_some()) + usize::from(star.is_some());
-            let cost = dep_cost + arr_cost + 1.15 * join;
+            let count = usize::from(dep.procedure.is_some()) + usize::from(arr.procedure.is_some());
+            let cost = dep.nm + arr.nm + join;
             if count > selected_count || (count == selected_count && cost < score) {
                 selected_count = count;
                 score = cost;
-                pair = (sid, *star);
+                shortest = (dep, arr);
             }
         }
     }
-    pair
+    departures.retain(|t| {
+        t.procedure.is_some() == shortest.0.procedure.is_some()
+            && t.nm + pos(*t, from).distance(to.pos) <= length_limit
+    });
+    arrivals.retain(|t| {
+        t.procedure.is_some() == shortest.1.procedure.is_some()
+            && t.nm + pos(*t, to).distance(from.pos) <= length_limit
+    });
+    Terminals {
+        shortest,
+        departures,
+        arrivals,
+    }
 }
 
 /// Older navdata has no airport reference-point table. Resolve airports without CIFP from apt.dat.
