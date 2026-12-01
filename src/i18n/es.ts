@@ -916,6 +916,11 @@ export default {
     skunkWhenClosed: 'Actualizar cuando se cierre',
     skunkUpdateAnyway: 'Actualizar de todos modos',
     skunkWaiting: 'Esperando a que se cierre X-Plane',
+    skunkChangelog: 'Historial de cambios',
+    skunkReadme: 'Léame',
+    skunkReinstall:
+      'Reinstalar los archivos de este canal. Se conservan los archivos ignorados y los de instalación única.',
+    skunkAircraftLiveries: 'Permitir actualizar las libreas de este avión',
     skunkVerifyIntegrity: 'Verificar la integridad',
     removeChannel: 'Eliminar canal',
     removeChannelPrompt: '¿Eliminar {channel} y volver al canal principal?',

@@ -888,6 +888,11 @@ export default {
     skunkWhenClosed: 'X-Plane 종료 후 업데이트',
     skunkUpdateAnyway: '지금 업데이트',
     skunkWaiting: 'X-Plane 종료 대기 중',
+    skunkChangelog: '변경 기록',
+    skunkReadme: '안내 문서',
+    skunkReinstall:
+      '이 채널의 파일을 다시 설치합니다. 제외한 파일과 한 번만 설치하는 기존 파일은 유지됩니다.',
+    skunkAircraftLiveries: '이 항공기의 도장 업데이트 허용',
     skunkVerifyIntegrity: '무결성 검사',
     removeChannel: '채널 삭제',
     removeChannelPrompt: '{channel} 채널을 삭제하고 기본 채널로 돌아갈까요?',

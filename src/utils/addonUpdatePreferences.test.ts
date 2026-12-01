@@ -1,3 +1,4 @@
+import { isBatchUpdateCandidate } from './addonUpdate'
 import { describe, expect, it } from 'vitest'
 import {
   addonUpdateItemKey,
@@ -29,5 +30,19 @@ describe('addon update beta preferences', () => {
 
   it('uses the same item key contract for every update consumer', () => {
     expect(addonUpdateItemKey('scenery', 'Global Scenery')).toBe('scenery:Global Scenery')
+  })
+})
+
+describe('SkunkCrafts bulk update eligibility', () => {
+  it('counts unchecked and repairable items, including same-version repairs', () => {
+    const item = { updateUrl: 'https://example.test/depot', hasUpdate: false }
+    expect(isBatchUpdateCandidate(item, false)).toBe(true)
+    expect(isBatchUpdateCandidate({ ...item, latestVersion: '1' }, false)).toBe(false)
+    expect(isBatchUpdateCandidate({ ...item, latestVersion: '1', hasUpdate: true }, false)).toBe(
+      true,
+    )
+    expect(isBatchUpdateCandidate({ ...item, updateCheckFailed: true }, false)).toBe(false)
+    expect(isBatchUpdateCandidate({ ...item, cfgDisabled: true }, false)).toBe(false)
+    expect(isBatchUpdateCandidate(item, true)).toBe(false)
   })
 })

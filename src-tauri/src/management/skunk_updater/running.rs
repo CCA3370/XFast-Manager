@@ -62,7 +62,7 @@ pub(super) async fn wait_if_needed(
         return Ok(false);
     }
     if action.is_none() {
-        anyhow::bail!("SKUNK_XPLANE_RUNNING");
+        anyhow::bail!(super::XPLANE_RUNNING);
     }
     loop {
         ensure_not_cancelled(control, "install")?;

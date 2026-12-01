@@ -918,6 +918,11 @@ export default {
     skunkWhenClosed: 'Nach dem Schließen aktualisieren',
     skunkUpdateAnyway: 'Trotzdem aktualisieren',
     skunkWaiting: 'Warten, bis X-Plane beendet wird',
+    skunkChangelog: 'Änderungen',
+    skunkReadme: 'Liesmich',
+    skunkReinstall:
+      'Dateien dieses Kanals erneut installieren. Ignorierte und einmalig installierte Dateien bleiben erhalten.',
+    skunkAircraftLiveries: 'Bemalungen dieses Flugzeugs aktualisieren',
     skunkVerifyIntegrity: 'Dateiintegrität prüfen',
     removeChannel: 'Kanal entfernen',
     removeChannelPrompt: '{channel} entfernen und zum Hauptkanal wechseln?',

@@ -258,3 +258,28 @@ describe('SkunkCrafts update while the simulator is running', () => {
     }
   })
 })
+
+it('shows publisher notes, marks the installed version and requests a full integrity check', async () => {
+  mocks.buildPlan.mockResolvedValue({
+    ...stablePlan,
+    localVersion: '1',
+    notes: { changelog: '2\n- repair\n\n1\n- first', readme: 'instructions for Main' },
+  })
+  const drawer = mount(AddonUpdateDrawer, {
+    props: { show: true, tasks: [task] },
+    global: { stubs: { Teleport: true } },
+  })
+  try {
+    await flushPromises()
+    expect(drawer.text()).toContain('1 (home.installed)')
+    expect(drawer.text()).toContain('instructions for Main')
+    const button = drawer
+      .findAll('button')
+      .find((b) => b.text() === 'management.skunkVerifyIntegrity')
+    await button!.trigger('click')
+    await flushPromises()
+    expect(mocks.buildPlan).toHaveBeenLastCalledWith('plugin', 'Demo', { fullCheck: true })
+  } finally {
+    drawer.unmount()
+  }
+})

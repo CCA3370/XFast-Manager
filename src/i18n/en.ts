@@ -896,6 +896,11 @@ export default {
     skunkWhenClosed: 'Update when X-Plane closes',
     skunkUpdateAnyway: 'Update anyway',
     skunkWaiting: 'Waiting for X-Plane to close',
+    skunkChangelog: 'Changelog',
+    skunkReadme: 'Readme',
+    skunkReinstall:
+      'Reinstall files published on this channel. Your ignore list and install-once files are preserved.',
+    skunkAircraftLiveries: 'Allow livery updates for this aircraft',
     skunkVerifyIntegrity: 'Verify integrity',
     removeChannel: 'Remove channel',
     removeChannelPrompt: 'Remove {channel} and return to Main?',

@@ -583,6 +583,8 @@ export interface SceneryIndexScanResult {
 }
 
 export interface SceneryManagerEntry {
+  cfgDisabled?: boolean
+  updateCheckFailed?: boolean
   folderName: string
   category: SceneryCategory
   subPriority: number
@@ -620,6 +622,7 @@ export interface SceneryManagerData {
 // ========== Management Types ==========
 
 export interface AircraftInfo {
+  updateCheckFailed?: boolean
   folderName: string
   displayName: string
   acfFile: string
@@ -648,6 +651,7 @@ export interface LiveryInfo {
 }
 
 export interface PluginInfo {
+  updateCheckFailed?: boolean
   folderName: string
   displayName: string
   xplFiles: string[]
@@ -733,6 +737,9 @@ export interface AddonUpdatePlan {
   warnings: string[]
   hasBetaConfig: boolean
   activeChannel?: string
+  productName?: string
+  liveryUpdates?: boolean
+  notes?: { changelog?: string | null; readme?: string | null }
   skunkChannels?: SkunkChannelChoices
   legacyBetaEnabled?: boolean
 }

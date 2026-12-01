@@ -227,10 +227,7 @@ function hasInstallingTasks(): boolean {
 
 async function requestCancelAndClose() {
   if (!isCurrent()) return
-  if (runningChoices.has(key)) {
-    resolveRunningChoice(key)
-    return
-  }
+  for (const key of runningChoices.keys()) resolveRunningChoice(key)
   try {
     await invoke('cancel_installation')
   } catch {
@@ -490,7 +487,21 @@ function confirmRemoveChannel(task: AddonUpdateDrawerTask) {
   })
 }
 
-async function setPreference(key: 'includeLiveries', value: boolean) {
+async function setAircraftLiveries(task: AddonUpdateDrawerTask, event: Event) {
+  const input = event.target as HTMLInputElement
+  preferenceSaving.value = true
+  try {
+    await managementStore.setSkunkLiveries(task.folderName, input.checked)
+    if (isCurrent()) await loadPlanForTask(task, true)
+  } catch (error) {
+    input.checked = stateFor(task).plan?.liveryUpdates ?? true
+    toast.error(String(error))
+  } finally {
+    preferenceSaving.value = false
+  }
+}
+
+async function setPreference(key: 'includeLiveries' | 'applyBlacklist', value: boolean) {
   const token = ++preferenceMutationToken
   preferenceSaving.value = true
   clearPreferenceRefreshTimer()
@@ -541,6 +552,20 @@ function skunkChannelOptions(state: TaskUiState) {
     { value: 'stable', label: mainLabel },
     ...choices.channels.map((name) => ({ value: name, label: name })),
   ]
+}
+
+function changelogSections(plan: AddonUpdatePlan | null) {
+  const blocks = plan?.notes?.changelog?.trim().split(/\r?\n\s*\r?\n/) ?? []
+  const installed = blocks.findIndex(
+    (block) => block.split(/\r?\n/, 1)[0]?.trim() === plan?.localVersion,
+  )
+  return blocks.map((text, index) => ({
+    text:
+      index === installed
+        ? text.replace(/^[^\r\n]+/, (version) => version + ' (' + t('home.installed') + ')')
+        : text,
+    newer: installed > index,
+  }))
 }
 
 function isCancelledError(error: unknown): boolean {
@@ -723,6 +748,10 @@ async function cancelTask(task: AddonUpdateDrawerTask) {
   if (!isCurrent()) return
   const key = taskKeyOf(task)
   const state = ensureTaskState(key)
+  if (runningChoices.has(key)) {
+    resolveRunningChoice(key)
+    return
+  }
   try {
     await invoke('cancel_installation')
   } catch {
@@ -974,7 +1003,9 @@ watch(
                         <p
                           class="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate"
                         >
-                          {{ task.displayName || task.folderName }}
+                          {{
+                            stateFor(task).plan?.productName || task.displayName || task.folderName
+                          }}
                         </p>
                         <p class="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
                           {{ t('management.currentVersionLabel') }}
@@ -1257,6 +1288,7 @@ watch(
                           </div>
                           <div
                             v-if="
+                              stateFor(task).plan?.provider === 'manifest' ||
                               stateFor(task).legacyBetaEnabled !== undefined ||
                               (stateFor(task).plan &&
                                 stateFor(task).plan?.provider !== 'zibo' &&
@@ -1316,6 +1348,38 @@ watch(
                                 <span class="font-semibold">{{
                                   t('management.includeLiveries')
                                 }}</span>
+                              </label>
+                              <label
+                                v-if="stateFor(task).plan?.liveryUpdates !== undefined"
+                                class="flex items-center gap-2 px-2.5 py-1.5 text-xs"
+                              >
+                                <input
+                                  type="checkbox"
+                                  :checked="stateFor(task).plan?.liveryUpdates"
+                                  :disabled="
+                                    taskUpdateOptionsDisabled(task) ||
+                                    !managementStore.addonUpdateOptions.includeLiveries
+                                  "
+                                  @change="setAircraftLiveries(task, $event)"
+                                />
+                                {{ t('management.skunkAircraftLiveries') }}
+                              </label>
+                              <label
+                                v-if="stateFor(task).plan?.provider === 'manifest'"
+                                class="flex items-center gap-2 px-2.5 py-1.5 text-xs"
+                              >
+                                <input
+                                  type="checkbox"
+                                  :checked="managementStore.addonUpdateOptions.applyBlacklist"
+                                  :disabled="taskUpdateOptionsDisabled(task)"
+                                  @change="
+                                    setPreference(
+                                      'applyBlacklist',
+                                      ($event.target as HTMLInputElement).checked,
+                                    )
+                                  "
+                                />
+                                {{ t('management.applyBlacklist') }}
                               </label>
                             </div>
                           </div>
@@ -1416,6 +1480,33 @@ watch(
                         >
                           {{ t('management.skunkVerifyIntegrity') }}
                         </button>
+                        <details
+                          v-if="stateFor(task).plan?.notes?.changelog"
+                          class="rounded-md border border-slate-200 p-2 dark:border-slate-700"
+                        >
+                          <summary class="cursor-pointer text-xs font-semibold">
+                            {{ t('management.skunkChangelog') }}
+                          </summary>
+                          <pre
+                            v-for="(section, index) in changelogSections(stateFor(task).plan)"
+                            :key="index"
+                            class="mt-2 whitespace-pre-wrap break-words font-mono text-xs"
+                            :class="{ 'text-sky-700 dark:text-sky-300': section.newer }"
+                            >{{ section.text }}</pre
+                          >
+                        </details>
+                        <details
+                          v-if="stateFor(task).plan?.notes?.readme"
+                          class="rounded-md border border-slate-200 p-2 dark:border-slate-700"
+                        >
+                          <summary class="cursor-pointer text-xs font-semibold">
+                            {{ t('management.skunkReadme') }}
+                          </summary>
+                          <pre class="mt-2 whitespace-pre-wrap break-words font-mono text-xs">{{
+                            stateFor(task).plan?.notes?.readme
+                          }}</pre>
+                        </details>
+
                         <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
                           <div
                             v-if="(stateFor(task).plan?.addFiles?.length || 0) > 0"
@@ -1541,9 +1632,11 @@ watch(
           </h3>
           <p class="mt-2 text-sm text-slate-600 dark:text-slate-400">
             {{
-              freshInstallDialogTask?.itemType === 'aircraft'
-                ? t('management.freshInstallDialogMessage')
-                : t('management.freshInstallDialogMessageGeneric')
+              stateFor(freshInstallDialogTask).plan?.provider === 'manifest'
+                ? t('management.skunkReinstall')
+                : freshInstallDialogTask?.itemType === 'aircraft'
+                  ? t('management.freshInstallDialogMessage')
+                  : t('management.freshInstallDialogMessageGeneric')
             }}
           </p>
 
@@ -1569,7 +1662,12 @@ watch(
               <span
                 class="relative h-5 w-9 shrink-0 rounded-full border border-slate-300 bg-slate-200 transition-colors duration-200 dark:border-slate-600 dark:bg-slate-700 after:absolute after:left-[2px] after:top-[2px] after:h-3.5 after:w-3.5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:duration-200 peer-checked:border-amber-500 peer-checked:bg-amber-500 peer-checked:after:translate-x-4"
               ></span>
-              <span class="font-medium">{{ t('management.preserveConfigFiles') }}</span>
+              <span class="font-medium"
+                >{{ t('management.preserveConfigFiles')
+                }}<template v-if="stateFor(freshInstallDialogTask).plan?.provider === 'manifest'">
+                  (*_prefs.txt)</template
+                ></span
+              >
             </label>
           </div>
 

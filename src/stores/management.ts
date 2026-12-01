@@ -134,6 +134,8 @@ function setCacheEntry(url: string, entry: UpdateCacheEntry) {
 
 // Type for items that can have update info
 interface UpdatableItem {
+  displayName?: string
+  manualUpdateUrl?: string
   updateUrl?: string
   updateProvider?: string
   version?: string
@@ -526,11 +528,16 @@ export const useManagementStore = defineStore('management', () => {
 
   // Get items that need update check (no valid cache, and not locked)
   function getItemsNeedingUpdateCheck<
-    T extends { updateUrl?: string; updateProvider?: string; folderName: string },
+    T extends {
+      updateUrl?: string
+      updateProvider?: string
+      cfgDisabled?: boolean
+      folderName: string
+    },
   >(items: T[], itemType: CheckableItemType, forceRefresh = false): T[] {
     const lockStore = useLockStore()
     return items.filter((item) => {
-      if (!usesRemoteUpdateCheck(item)) return false
+      if (item.cfgDisabled || !usesRemoteUpdateCheck(item)) return false
       if (!forceRefresh && getCachedUpdate(item)) return false
       // Skip locked items - they shouldn't be checked for updates
       if (lockStore.isLocked(itemType, item.folderName)) return false
@@ -637,6 +644,10 @@ export const useManagementStore = defineStore('management', () => {
       // Send only items needing check to backend
       const updated = await invoke<T[]>(config.checkCommand, {
         ...(config.extraArgs || {}),
+        checkOptions: {
+          includeLiveries: addonUpdateOptions.value.includeLiveries,
+          applyBlacklist: addonUpdateOptions.value.applyBlacklist,
+        },
         ...getAddonUpdateChannelOverrides(
           addonUpdateItemBetaPreferences.value,
           config.itemType,
@@ -664,6 +675,9 @@ export const useManagementStore = defineStore('management', () => {
         if (updatedItem) {
           return {
             ...item,
+            ...(updatedItem.displayName && { displayName: updatedItem.displayName }),
+            manualUpdateUrl: updatedItem.manualUpdateUrl,
+            updateCheckFailed: !updatedItem.latestVersion,
             latestVersion: updatedItem.latestVersion,
             hasUpdate: updatedItem.hasUpdate,
           }
@@ -846,6 +860,11 @@ export const useManagementStore = defineStore('management', () => {
     })
   }
 
+  function setSkunkLiveries(folderName: string, enabled: boolean) {
+    const { operationRoot, invoke } = captureOperation()
+    return invoke<void>('set_skunk_liveries', { xplanePath: operationRoot, folderName, enabled })
+  }
+
   function removeSkunkChannel(
     itemType: AddonUpdatableItemType,
     folderName: string,
@@ -929,7 +948,8 @@ export const useManagementStore = defineStore('management', () => {
 
       return result
     } catch (e) {
-      logError(`Failed to execute addon update for ${itemType}:${folderName}: ${e}`, 'management')
+      if (!String(e).includes('SKUNK_XPLANE_RUNNING'))
+        logError(`Failed to execute addon update for ${itemType}:${folderName}: ${e}`, 'management')
       throw e
     } finally {
       if (isCurrent()) executingUpdateCount.value = Math.max(0, executingUpdateCount.value - 1)
@@ -1486,6 +1506,7 @@ export const useManagementStore = defineStore('management', () => {
     getSkunkChannelChoices,
     setSkunkChannel,
     removeSkunkChannel,
+    setSkunkLiveries,
     fetchAddonUpdatePreview,
     buildAddonUpdatePlan,
     executeAddonUpdate,

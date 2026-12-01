@@ -21,6 +21,7 @@ type Fields = HashMap<String, String>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct LocalConfig {
+    pub(super) name: Option<String>,
     pub(super) cfg_path: PathBuf,
     pub(super) version: Option<String>,
     pub(super) liveries: bool,
@@ -478,7 +479,7 @@ fn snapshot(
     let mut channels = BTreeMap::new();
     for r in files.records.iter().filter(|r| r.status == Status::Active) {
         if let Some(url) = &r.url {
-            if same_depot(url, &main_url) {
+            if same_depot(url, &main_url) && r.name != files.selected {
                 continue;
             }
             if channels
@@ -505,6 +506,7 @@ fn snapshot(
         })?)
     };
     Ok(LocalConfig {
+        name: field(fields, "name").map(str::to_owned),
         cfg_path,
         version: field(fields, "version").map(str::to_owned),
         liveries: field(fields, "liveries")
@@ -580,6 +582,16 @@ pub(crate) async fn select_channel(
     files.save_selection(if is_main(name) { MAIN } else { name })
 }
 
+pub(crate) fn set_liveries(root: &Path, folder: &str, enabled: bool) -> Result<()> {
+    let target = super::resolve_target_path(root, "aircraft", folder)?;
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (cfg, _, _) = import_local(&target, None)?;
+    edit_fields(
+        &cfg,
+        &[("liveries", Some(if enabled { "true" } else { "false" }))],
+    )
+}
+
 pub(crate) fn remove_channel(root: &Path, item_type: &str, folder: &str, name: &str) -> Result<()> {
     let target = super::resolve_target_path(root, item_type, folder)?;
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -609,7 +621,7 @@ pub(super) fn reconcile(
     if remote.locked {
         return snapshot(cfg, &fields, &files, None);
     }
-    let production = same_depot(&before.main_url, depot);
+    let production = before.selected.is_none() && same_depot(&before.main_url, depot);
     if let Some(selected) = &before.selected {
         if let Some(i) = files.find(&selected.name, &selected.url) {
             let name = remote

@@ -2852,11 +2852,17 @@ async fn check_aircraft_updates(
     mut aircraft: Vec<AircraftInfo>,
     beta_folders: Option<Vec<String>>,
     stable_folders: Option<Vec<String>>,
+    check_options: Option<skunk_updater::CheckOptions>,
 ) -> Result<Vec<AircraftInfo>, String> {
     let legacy_beta = legacy_beta_preferences(beta_folders, stable_folders);
     let xplane_path = PathBuf::from(xplane_path);
-    management_index::check_aircraft_updates(xplane_path.as_path(), &mut aircraft, &legacy_beta)
-        .await;
+    management_index::check_aircraft_updates(
+        xplane_path.as_path(),
+        &mut aircraft,
+        &legacy_beta,
+        check_options.unwrap_or_default(),
+    )
+    .await;
     Ok(aircraft)
 }
 
@@ -2866,6 +2872,7 @@ async fn check_plugins_updates(
     mut plugins: Vec<PluginInfo>,
     beta_folders: Option<Vec<String>>,
     stable_folders: Option<Vec<String>>,
+    check_options: Option<skunk_updater::CheckOptions>,
     check_migrations: Option<bool>,
 ) -> Result<Vec<PluginInfo>, String> {
     let legacy_beta = legacy_beta_preferences(beta_folders, stable_folders);
@@ -2874,6 +2881,7 @@ async fn check_plugins_updates(
         xplane_path.as_path(),
         &mut plugins,
         &legacy_beta,
+        check_options.unwrap_or_default(),
         check_migrations.unwrap_or(false),
     )
     .await;
@@ -2886,6 +2894,7 @@ async fn check_scenery_updates(
     mut scenery: Vec<SceneryManagerEntry>,
     beta_folders: Option<Vec<String>>,
     stable_folders: Option<Vec<String>>,
+    check_options: Option<skunk_updater::CheckOptions>,
     check_migrations: Option<bool>,
 ) -> Result<Vec<SceneryManagerEntry>, String> {
     let legacy_beta = legacy_beta_preferences(beta_folders, stable_folders);
@@ -2894,6 +2903,7 @@ async fn check_scenery_updates(
         xplane_path.as_path(),
         &mut scenery,
         &legacy_beta,
+        check_options.unwrap_or_default(),
         check_migrations.unwrap_or(false),
     )
     .await;
@@ -2919,6 +2929,16 @@ async fn set_skunk_channel(
 ) -> Result<(), String> {
     skunk_updater::select_channel(Path::new(&xplane_path), &item_type, &folder_name, &channel)
         .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_skunk_liveries(
+    xplane_path: String,
+    folder_name: String,
+    enabled: bool,
+) -> Result<(), String> {
+    skunk_updater::set_liveries(Path::new(&xplane_path), &folder_name, enabled)
         .map_err(|e| e.to_string())
 }
 
@@ -3114,6 +3134,7 @@ async fn execute_addon_update(
             .await;
             Ok(result)
         }
+        Err(e) if e.to_string() == skunk_updater::XPLANE_RUNNING => Err(e.to_string()),
         Err(e) => {
             let (status, message) = addon_update_error_status_and_message(&e);
             activity::log_activity(
@@ -4590,6 +4611,7 @@ pub fn run() {
             get_skunk_channel_choices,
             set_skunk_channel,
             remove_skunk_channel,
+            set_skunk_liveries,
             fetch_addon_update_preview,
             execute_addon_update,
             set_addon_updater_credentials,

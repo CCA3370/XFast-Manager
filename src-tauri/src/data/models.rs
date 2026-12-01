@@ -710,6 +710,8 @@ pub struct SceneryManagerEntry {
     /// URL for checking updates (from skunkcrafts_updater.cfg module| field)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cfg_disabled: Option<bool>,
     /// Update provider (currently always "skunkcrafts" when update_url is set)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_provider: Option<String>,
@@ -1261,6 +1263,7 @@ mod tests {
             sub_priority: 0,
             enabled: true,
             sort_order: 10,
+            cfg_disabled: None,
             update_url: Some("https://example.com".to_string()),
             update_provider: Some("skunkcrafts".to_string()),
             version: Some("1.0".to_string()),

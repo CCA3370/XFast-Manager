@@ -22,7 +22,7 @@ import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { logError } from '@/services/logger'
 import { airportFlattenSetState, sceneryGetFlattenTarget } from '@/services/airport-flatten-api'
 import { buildVercelApiUrl } from '@/services/vercelApi'
-import { isDrawerUpdatable } from '@/utils/addonUpdate'
+import { isBatchUpdateCandidate } from '@/utils/addonUpdate'
 import {
   buildSmartSceneryRows,
   type SceneryCustomGroup,
@@ -1306,14 +1306,16 @@ async function handleCheckSceneryUpdates() {
 }
 
 const sceneryDrawerUpdatableCount = computed(() => {
-  return sceneryStore.entries.filter((entry) => isDrawerUpdatable(entry)).length
+  return buildSceneryUpdateAllTargets().length
 })
 
 const sceneryUpdateAllAvailable = computed(() => sceneryDrawerUpdatableCount.value > 0)
 
 function buildSceneryUpdateAllTargets(): AddonUpdateDrawerTask[] {
   return sceneryStore.entries
-    .filter((entry) => isDrawerUpdatable(entry) && entry.hasUpdate)
+    .filter((entry) =>
+      isBatchUpdateCandidate(entry, lockStore.isLocked('scenery', entry.folderName)),
+    )
     .map((entry) => ({
       itemType: 'scenery' as const,
       folderName: entry.folderName,

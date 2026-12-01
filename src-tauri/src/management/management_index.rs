@@ -1769,6 +1769,7 @@ pub async fn check_aircraft_updates(
     xplane_path: &Path,
     aircraft: &mut [AircraftInfo],
     legacy_beta: &HashMap<String, bool>,
+    preferences: skunk_updater::CheckOptions,
 ) {
     if let Ok(client) = skunk_updater::update_client(Duration::from_secs(10)) {
         let client = &client;
@@ -1789,8 +1790,14 @@ pub async fn check_aircraft_updates(
                         "aircraft",
                         &item.folder_name,
                         legacy_beta.get(&item.folder_name).copied(),
+                        preferences,
                     )
                     .await;
+                    if let Ok(Some(check)) = &checked {
+                        if let Some(name) = &check.name {
+                            item.display_name.clone_from(name);
+                        }
+                    }
                     let (version, has_update, _) =
                         checked_version_status(client, checked, item.version.as_deref(), None)
                             .await;
@@ -1824,6 +1831,7 @@ pub async fn check_plugins_updates(
     xplane_path: &Path,
     plugins: &mut [PluginInfo],
     legacy_beta: &HashMap<String, bool>,
+    preferences: skunk_updater::CheckOptions,
     check_migrations: bool,
 ) {
     let Ok(client) = skunk_updater::update_client(Duration::from_secs(10)) else {
@@ -1845,8 +1853,14 @@ pub async fn check_plugins_updates(
                     "plugin",
                     &item.folder_name,
                     legacy_beta.get(&item.folder_name).copied(),
+                    preferences,
                 )
                 .await;
+                if let Ok(Some(check)) = &checked {
+                    if let Some(name) = &check.name {
+                        item.display_name.clone_from(name);
+                    }
+                }
                 let migration = item
                     .update_url
                     .as_deref()
@@ -1868,6 +1882,7 @@ pub async fn check_scenery_updates(
     xplane_path: &Path,
     scenery: &mut [SceneryManagerEntry],
     legacy_beta: &HashMap<String, bool>,
+    preferences: skunk_updater::CheckOptions,
     check_migrations: bool,
 ) {
     let Ok(client) = skunk_updater::update_client(Duration::from_secs(10)) else {
@@ -1889,6 +1904,7 @@ pub async fn check_scenery_updates(
                     "scenery",
                     &item.folder_name,
                     legacy_beta.get(&item.folder_name).copied(),
+                    preferences,
                 )
                 .await;
                 let migration = item
@@ -1913,9 +1929,12 @@ async fn check_skunk_version(
     item_type: &str,
     folder_name: &str,
     use_beta: Option<bool>,
+    preferences: skunk_updater::CheckOptions,
 ) -> Result<Option<skunk_updater::CheckedVersion>> {
     let result = match resolve_management_path(xplane_path, item_type, folder_name) {
-        Ok(target_path) => skunk_updater::check_local_version(client, &target_path, use_beta).await,
+        Ok(target_path) => {
+            skunk_updater::check_local_version(client, &target_path, use_beta, preferences).await
+        }
         Err(error) => Err(error),
     };
     if let Err(error) = &result {
@@ -1951,7 +1970,7 @@ async fn checked_version_status(
 ) -> (Option<String>, bool, Option<String>) {
     match checked {
         Ok(Some(check)) => {
-            let has_update = check.has_update;
+            let has_update = !check.locked && check.has_update;
             (Some(check.remote), has_update, None)
         }
         // Only a confirmed missing Main depot can trigger the existing manual migration.
@@ -2711,32 +2730,40 @@ mod tests {
         .unwrap();
 
         let request = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut reader = BufReader::new(&stream);
-            let mut request = String::new();
-            reader.read_line(&mut request).unwrap();
-            for line in reader.lines() {
-                if line.unwrap().is_empty() {
-                    break;
+            let mut paths = Vec::new();
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                for line in reader.lines() {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
                 }
+                let version = if request.contains("/candidate/") {
+                    "2.0b3"
+                } else {
+                    "1.0r2"
+                };
+                let body = if request.contains("/skunkcrafts_updater.cfg?") {
+                    format!("name|Candidate aircraft\nversion|{version}\n")
+                } else {
+                    String::new()
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+                paths.push(request);
             }
-            let version = if request.contains("/candidate/") {
-                "2.0b3"
-            } else {
-                "1.0r2"
-            };
-            let body = format!("version|{version}\n");
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            )
-            .unwrap();
-            request
+            paths
         });
 
         let mut aircraft = scan_aircraft(root.path()).unwrap().entries;
@@ -2744,15 +2771,20 @@ mod tests {
         aircraft[0].latest_version = Some("1.0r2".into());
         aircraft[0].has_update = true;
         let legacy_beta = HashMap::from([("DemoPlane".to_string(), false)]);
-        check_aircraft_updates(root.path(), &mut aircraft, &legacy_beta).await;
+        check_aircraft_updates(root.path(), &mut aircraft, &legacy_beta, Default::default()).await;
         assert_eq!(aircraft[0].latest_version.as_deref(), Some("2.0b3"));
         assert!(!aircraft[0].has_update);
-        assert!(request.join().unwrap().contains("/candidate/"));
+        assert!(request
+            .join()
+            .unwrap()
+            .iter()
+            .all(|path| path.contains("/candidate/")));
+        assert_eq!(aircraft[0].display_name, "Candidate aircraft");
 
         fs::remove_file(selected_channel).unwrap();
         aircraft[0].latest_version = Some("1.0r2".into());
         aircraft[0].has_update = true;
-        check_aircraft_updates(root.path(), &mut aircraft, &legacy_beta).await;
+        check_aircraft_updates(root.path(), &mut aircraft, &legacy_beta, Default::default()).await;
         assert_eq!(aircraft[0].latest_version, None);
         assert!(!aircraft[0].has_update);
     }

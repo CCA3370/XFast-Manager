@@ -690,21 +690,6 @@ pub async fn execute_update(
     }
     enforce_obfuscated_xupdater_lock(item_type, folder_name, &target_path)?;
 
-    emit_progress_event(
-        &progress_callback,
-        item_type,
-        folder_name,
-        "install",
-        "started",
-        0.0,
-        0,
-        0,
-        0,
-        0,
-        0.0,
-        None,
-        Some("Preparing installation".to_string()),
-    );
     ensure_not_cancelled(task_control.as_ref(), "install")?;
 
     if local_config_path(&target_path).is_some() {
@@ -743,6 +728,22 @@ pub async fn execute_update(
         )
         .await;
     }
+
+    emit_progress_event(
+        &progress_callback,
+        item_type,
+        folder_name,
+        "install",
+        "started",
+        0.0,
+        0,
+        0,
+        0,
+        0,
+        0.0,
+        None,
+        Some("Preparing installation".to_string()),
+    );
 
     let context = prepare_xupdater_context(
         item_type,
@@ -1092,6 +1093,9 @@ fn build_xupdater_plan(
         manual_download_url: None,
         manual_download_reason: None,
         zibo_install_mode: None,
+        notes: None,
+        product_name: None,
+        livery_updates: None,
         remote_locked: false,
         has_update: !add_files.is_empty() || !replace_files.is_empty() || !delete_files.is_empty(),
         estimated_download_bytes,

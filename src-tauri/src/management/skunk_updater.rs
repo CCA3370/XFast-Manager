@@ -22,11 +22,15 @@ mod running;
 pub use running::RunningAction;
 #[path = "skunk_updater/crc_cache.rs"]
 mod crc_cache;
+#[path = "skunk_updater/metadata.rs"]
+mod metadata;
+use metadata::fetch_text_optional;
+pub use metadata::DepotNotes;
 
 pub use channels::SkunkChannelChoices;
 use channels::{is_protected_path, public_channels, read_local_config, same_depot, LocalConfig};
 pub(crate) use channels::{
-    local_channel_choices, local_config_path, remove_channel, select_channel,
+    local_channel_choices, local_config_path, remove_channel, select_channel, set_liveries,
 };
 
 const LOCAL_CFG_FILE: &str = "skunkcrafts_updater.cfg";
@@ -36,6 +40,7 @@ const REMOTE_MANIFEST_FILE: &str = "skunkcrafts_updater_manifest.txt";
 const REMOTE_WHITELIST_FILE: &str = "skunkcrafts_updater_whitelist.txt";
 const REMOTE_SIZESLIST_FILE: &str = "skunkcrafts_updater_sizeslist.txt";
 const REMOTE_BLACKLIST_FILE: &str = "skunkcrafts_updater_blacklist.txt";
+pub(crate) const XPLANE_RUNNING: &str = "SKUNK_XPLANE_RUNNING";
 const CHANNEL_CHANGED: &str =
     "SkunkCrafts update channel changed. Review the new plan before updating.";
 const CRC_READ_BUFFER_SIZE: usize = 64 * 1024;
@@ -95,6 +100,12 @@ pub struct SkunkUpdatePlan {
     pub manual_download_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zibo_install_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<DepotNotes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub livery_updates: Option<bool>,
     pub remote_locked: bool,
     pub has_update: bool,
     pub estimated_download_bytes: u64,
@@ -178,6 +189,8 @@ struct RemoteConfig {
     module: Option<String>,
     name: Option<String>,
     main_name: Option<String>,
+    changelog: Option<String>,
+    readme: Option<String>,
     public_channels: BTreeMap<String, String>,
     member_fields: BTreeMap<String, String>,
     channel_name: Option<String>,
@@ -210,6 +223,7 @@ struct PreparedUpdate {
     local: LocalConfig,
     remote: RemoteConfig,
     manifest: RemoteManifest,
+    notes: Option<DepotNotes>,
     module_url: String,
     active_channel: Option<String>,
     target_path: PathBuf,
@@ -403,7 +417,14 @@ pub async fn execute_update(
 
     let free_bytes = fs2::available_space(&target_path)
         .context("Could not check available disk space for the add-on")?;
-    if plan.estimated_download_bytes > free_bytes {
+    // 4.2.18 leaves 200 MiB for the simulator on the target volume.
+    const SIMULATOR_RESERVE: u64 = 200 * 1024 * 1024;
+    if plan
+        .estimated_download_bytes
+        .saturating_add(SIMULATOR_RESERVE)
+        > free_bytes
+        && plan.estimated_download_bytes > 0
+    {
         anyhow::bail!(
             "Not enough disk space: {} bytes needed, {} free",
             plan.estimated_download_bytes,
@@ -607,6 +628,9 @@ pub async fn execute_update(
                 message: Some(e.to_string()),
             },
         );
+        if e.to_string() == CHANNEL_CHANGED {
+            return Err(e);
+        }
         return Err(anyhow!("Update failed: {}", e));
     }
 
@@ -797,6 +821,9 @@ fn build_plan_internal(
         manual_download_url: None,
         manual_download_reason: None,
         zibo_install_mode: None,
+        notes: prepared.notes.clone(),
+        product_name: prepared.local.name.clone(),
+        livery_updates: (item_type == "aircraft").then_some(prepared.local.liveries),
         remote_locked: prepared.remote.locked,
         has_update,
         estimated_download_bytes,
@@ -855,9 +882,25 @@ pub(crate) fn update_client(timeout: Duration) -> Result<reqwest::Client> {
         .context("Failed to build HTTP client")
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct CheckOptions {
+    pub include_liveries: bool,
+    pub apply_blacklist: bool,
+}
+impl Default for CheckOptions {
+    fn default() -> Self {
+        Self {
+            include_liveries: true,
+            apply_blacklist: true,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct CheckedVersion {
     pub(crate) remote: String,
+    pub(crate) name: Option<String>,
     pub(crate) locked: bool,
     pub(crate) has_update: bool,
 }
@@ -866,20 +909,22 @@ pub(crate) async fn check_local_version(
     client: &reqwest::Client,
     target_path: &Path,
     use_beta: Option<bool>,
+    preferences: CheckOptions,
 ) -> Result<Option<CheckedVersion>> {
     let Some(prepared) = inspect_depot(client, target_path, use_beta, None).await? else {
         return Ok(None);
     };
     let locked = prepared.remote.locked;
     let options = SkunkUpdateOptions {
-        include_liveries: true,
-        apply_blacklist: true,
+        include_liveries: preferences.include_liveries,
+        apply_blacklist: preferences.apply_blacklist,
         ..Default::default()
     };
     let plan =
         tokio::task::spawn_blocking(move || build_plan_internal(&prepared, "addon", "", &options))
             .await??;
     Ok(Some(CheckedVersion {
+        name: plan.product_name,
         remote: plan.remote_version.unwrap_or_default(),
         locked,
         has_update: plan.has_update,
@@ -916,7 +961,7 @@ async fn inspect_depot(
     let Some(depot) = resolve_remote_depot(client, &local).await? else {
         return Ok(None);
     };
-    let was_main = same_depot(&depot.url, &local.main_url);
+    let was_main = local.selected.is_none() && same_depot(&depot.url, &local.main_url);
     let content_url = if was_main && !depot.config.locked {
         match depot.config.module.as_deref() {
             Some(module) => resolve_module_url(
@@ -932,10 +977,15 @@ async fn inspect_depot(
         return Err(anyhow!(CHANNEL_CHANGED));
     }
     let mut local = channels::reconcile(target_path, &local, &depot.url, &depot.config)?;
-    let manifest = if depot.config.locked {
+    let mut manifest = if depot.config.locked {
         RemoteManifest::default()
     } else {
         fetch_remote_manifest(client, &content_url, &depot.config).await?
+    };
+    let notes = if depot.config.locked {
+        None
+    } else {
+        metadata::notes(client, &content_url, &depot.config, &mut manifest).await
     };
     let mut offers = Vec::new();
     for entry in &manifest.whitelist {
@@ -965,6 +1015,7 @@ async fn inspect_depot(
     Ok(Some(PreparedUpdate {
         local,
         remote: depot.config,
+        notes,
         manifest,
         module_url: content_url,
         active_channel,
@@ -1097,6 +1148,8 @@ async fn fetch_remote_config(
         name,
         main_name,
         public_channels,
+        changelog: map.remove("changelog").filter(|name| !name.is_empty()),
+        readme: map.remove("readme").filter(|name| !name.is_empty()),
         channel_name: map.remove("channel"),
         member_fields: ["pack", "member", "pack_name", "pack_members"]
             .into_iter()
@@ -1952,6 +2005,13 @@ fn resolve_module_url(zone: Option<&str>, module: &str) -> Result<String> {
     }
 
     if ensure_http_or_https(module_value).is_ok() {
+        let mut url = Url::parse(module_value)?;
+        if url.host_str() == Some("72.2.11.34") && url.port() == Some(8080) {
+            url.set_host(Some("updates.thranda.org"))?;
+            url.set_port(None)
+                .map_err(|_| anyhow!("Invalid Thranda depot address"))?;
+            return Ok(url.to_string());
+        }
         return Ok(module_value.to_string());
     }
 
@@ -2004,7 +2064,7 @@ fn compute_file_crc32(path: &Path, buffer: &mut [u8]) -> Result<u32> {
 
 fn parse_cfg_lines(content: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    for raw_line in content.lines() {
+    for raw_line in content.trim_start_matches('\u{feff}').lines() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -2034,7 +2094,11 @@ fn parse_file_list(
     let mut files = BTreeMap::new();
     let mut sizes = HashMap::new();
     let mut rows = 0;
-    for line in content.lines().map(str::trim) {
+    for line in content
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+    {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -2094,7 +2158,7 @@ fn parse_file_list(
 
 fn parse_path_set(content: &str, warnings: &mut Vec<String>) -> HashSet<String> {
     let mut set = HashSet::new();
-    for raw_line in content.lines() {
+    for raw_line in content.trim_start_matches('\u{feff}').lines() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -2118,7 +2182,7 @@ fn parse_path_set(content: &str, warnings: &mut Vec<String>) -> HashSet<String> 
 
 fn parse_sizes_list(content: &str, warnings: &mut Vec<String>) -> HashMap<String, u64> {
     let mut map = HashMap::new();
-    for raw_line in content.lines() {
+    for raw_line in content.trim_start_matches('\u{feff}').lines() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -2163,56 +2227,6 @@ fn ensure_http_or_https(url: &str) -> Result<()> {
         "http" | "https" => Ok(()),
         _ => Err(anyhow!("Only HTTP(S) module URLs are supported")),
     }
-}
-
-async fn fetch_text_optional(
-    client: &reqwest::Client,
-    url: &str,
-    cache_parameter: (&str, &str),
-) -> Result<Option<String>> {
-    use reqwest::StatusCode;
-
-    let mut response = client
-        .get(url)
-        .query(&[cache_parameter])
-        .send()
-        .await
-        .with_context(|| format!("Failed to request '{url}'"))?;
-    if matches!(
-        response.status(),
-        StatusCode::NOT_FOUND | StatusCode::FORBIDDEN
-    ) {
-        // Some depots reject query parameters.
-        response = client
-            .get(url)
-            .send()
-            .await
-            .with_context(|| format!("Failed to request '{url}'"))?;
-    }
-    if response.status() == StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    if !response.status().is_success() {
-        return Err(anyhow!(
-            "Request to '{url}' failed with HTTP {}",
-            response.status()
-        ));
-    }
-
-    let text = response
-        .text()
-        .await
-        .with_context(|| format!("Failed to read response from '{url}'"))?;
-    let start = text.trim_start_matches('\u{feff}').trim_start();
-    let prefix: String = start
-        .chars()
-        .take(16)
-        .flat_map(char::to_lowercase)
-        .collect();
-    if prefix.starts_with("<!doctype html") || prefix.starts_with("<html") {
-        return Err(anyhow!("SkunkCrafts depot returned a web page for '{url}'"));
-    }
-    Ok(Some(text))
 }
 
 fn join_url(base_url: &str, path: &str) -> Result<String> {
@@ -2395,6 +2409,131 @@ mod tests {
 
     fn remote_version(check: CheckedVersion) -> (String, bool) {
         (check.remote, check.locked)
+    }
+
+    #[tokio::test]
+    async fn individual_aircraft_livery_choice_is_shared_with_the_list_and_the_official_cfg() {
+        let server = TestHttpServer::start(Arc::new(|request| {
+            let path = request
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .split('?')
+                .next()
+                .unwrap();
+            Some(match path {
+                "/skunkcrafts_updater.cfg" => test_response(200, "version|1"),
+                "/skunkcrafts_updater_whitelist.txt" => {
+                    test_response(200, "liveries/new/paint.dat|0")
+                }
+                "/skunkcrafts_updater_blacklist.txt" => {
+                    test_response(200, "liveries/old/paint.dat")
+                }
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let target = xp.path().join("Aircraft/Demo");
+        write_fixture(
+            &target,
+            LOCAL_CFG_FILE,
+            &format!("module|{}\nversion|1\nfuture|keep", server.base_url),
+        );
+        write_fixture(&target, "liveries/old/paint.dat", "old");
+        set_liveries(xp.path(), "Demo", false).unwrap();
+        let client = update_client(Duration::from_secs(3)).unwrap();
+        let check = || check_local_version(&client, &target, None, Default::default());
+        assert!(!check().await.unwrap().unwrap().has_update);
+        let plan = || build_update_plan(xp.path(), "aircraft", "Demo", update_options());
+        assert_eq!(plan().await.unwrap().livery_updates, Some(false));
+        let cfg = fs::read_to_string(target.join(LOCAL_CFG_FILE)).unwrap();
+        assert!(cfg.contains("liveries|false") && cfg.contains("future|keep"));
+        set_liveries(xp.path(), "Demo", true).unwrap();
+        assert!(check().await.unwrap().unwrap().has_update);
+        let plan = plan().await.unwrap();
+        assert_eq!(plan.add_files, ["liveries/new/paint.dat"]);
+        assert_eq!(plan.delete_files, ["liveries/old/paint.dat"]);
+    }
+
+    #[test]
+    fn thranda_previous_host_preserves_the_depot_path() {
+        assert_eq!(
+            resolve_module_url(Some("custom"), "http://72.2.11.34:8080/Thranda_V35_Bonanza")
+                .unwrap(),
+            "http://updates.thranda.org/Thranda_V35_Bonanza"
+        );
+        assert_eq!(
+            resolve_module_url(None, "http://example.test:8080/Thranda_V35_Bonanza").unwrap(),
+            "http://example.test:8080/Thranda_V35_Bonanza"
+        );
+    }
+
+    #[tokio::test]
+    async fn plans_refresh_the_selected_depots_notes_and_revalidate_its_lists() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let conditional = hits.clone();
+        let server = TestHttpServer::start(Arc::new(move |request| {
+            let url = request.split_whitespace().nth(1).unwrap();
+            let path = url.split('?').next().unwrap();
+            Some(match path {
+                "/main/skunkcrafts_updater.cfg" => {
+                    test_response(200, "version|2\nreadme|docs/info.txt")
+                }
+                "/beta/skunkcrafts_updater.cfg" => test_response(200, "version|2b"),
+                "/main/skunkcrafts_updater_whitelist.txt"
+                | "/beta/skunkcrafts_updater_whitelist.txt" => {
+                    if request_header(request, "If-None-Match").as_deref() == Some("\"v1\"") {
+                        conditional.fetch_add(1, Ordering::Relaxed);
+                        return Some(test_response(304, ""));
+                    }
+                    let mut response = test_response(
+                        200,
+                        if path.starts_with("/beta/") {
+                            "README.txt|-1"
+                        } else {
+                            "Changelog.TXT|-1"
+                        },
+                    );
+                    response.headers.push(("ETag".into(), "\"v1\"".into()));
+                    response
+                }
+                "/main/docs/info.txt" if url.ends_with("?v=2") => {
+                    test_response(200, "stable instructions")
+                }
+                "/main/Changelog.TXT" if url.ends_with("?v=2") => {
+                    test_response(200, "2\n- fixed\n\n1\n- first")
+                }
+                "/beta/README.txt" if url.ends_with("?v=2b") => {
+                    test_response(200, "beta instructions")
+                }
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let target = xp.path().join("Aircraft/Demo");
+        write_fixture(
+            &target,
+            LOCAL_CFG_FILE,
+            &format!("module|{}/main\nversion|1", server.base_url),
+        );
+        write_fixture(
+            &target,
+            "skunkcrafts/channels/preview.cfg",
+            &format!("channel|Preview\nmodule|{}/beta", server.base_url),
+        );
+        let plan = || build_update_plan(xp.path(), "aircraft", "Demo", update_options());
+        for _ in 0..2 {
+            let notes = plan().await.unwrap().notes.unwrap();
+            assert_eq!(notes.readme.as_deref(), Some("stable instructions"));
+            assert!(notes.changelog.as_deref().unwrap().contains("fixed"));
+        }
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        select_channel(xp.path(), "aircraft", "Demo", "Preview")
+            .await
+            .unwrap();
+        let notes = plan().await.unwrap().notes.unwrap();
+        assert_eq!(notes.readme.as_deref(), Some("beta instructions"));
+        assert!(notes.changelog.is_none());
     }
 
     #[tokio::test]
@@ -2626,7 +2765,11 @@ mod tests {
         let cfg = format!("module|{}\nversion|1\n", server.base_url);
         write_fixture(&folder, LOCAL_CFG_FILE, &format!("{cfg}disabled|true\n"));
         let client = update_client(Duration::from_secs(3)).unwrap();
-        assert!(check_local_version(&client, &folder, None).await.is_err());
+        assert!(
+            check_local_version(&client, &folder, None, CheckOptions::default())
+                .await
+                .is_err()
+        );
         assert!(
             build_update_plan(xp.path(), "aircraft", "Demo", update_options())
                 .await
@@ -2717,7 +2860,8 @@ mod tests {
         );
         write_fixture(&path, "plugin.xpl", "beta build 1");
         let client = update_client(Duration::from_secs(5)).unwrap();
-        let check_version = |use_beta| check_local_version(&client, &path, use_beta);
+        let check_version =
+            |use_beta| check_local_version(&client, &path, use_beta, CheckOptions::default());
         assert_eq!(
             check_version(None).await.unwrap().map(remote_version),
             Some(("2.8.23.1".into(), false))
@@ -3118,7 +3262,7 @@ mod tests {
         write_fixture(path, LOCAL_CFG_FILE, &cfg);
         let client = update_client(Duration::from_secs(5)).unwrap();
         assert_eq!(
-            check_local_version(&client, path, None)
+            check_local_version(&client, path, None, CheckOptions::default())
                 .await
                 .unwrap()
                 .map(remote_version),
@@ -3127,7 +3271,7 @@ mod tests {
         let legacy_beta = "skunkcrafts_updater_beta.cfg";
         write_fixture(path, legacy_beta, &format!("module|{}/z", server.base_url));
         assert_eq!(
-            check_local_version(&client, path, Some(false))
+            check_local_version(&client, path, Some(false), CheckOptions::default())
                 .await
                 .unwrap()
                 .map(remote_version),
@@ -3136,14 +3280,16 @@ mod tests {
         assert!(!path.join(legacy_beta).exists());
 
         main_status.store(503, Ordering::SeqCst);
-        assert!(check_local_version(&client, path, None)
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("503"));
+        assert!(
+            check_local_version(&client, path, None, CheckOptions::default())
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("503")
+        );
         write_fixture(path, "skunkcrafts/channel.cfg", "channel|Z beta\n");
         assert_eq!(
-            check_local_version(&client, path, None)
+            check_local_version(&client, path, None, CheckOptions::default())
                 .await
                 .unwrap()
                 .map(remote_version),

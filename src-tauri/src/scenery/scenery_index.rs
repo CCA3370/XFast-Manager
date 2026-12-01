@@ -317,10 +317,9 @@ fn apply_known_package_profiles(packages: &mut [SceneryPackageInfo]) -> bool {
     changed
 }
 
-fn read_scenery_update_info(folder_path: &Path) -> (Option<String>, Option<String>) {
+fn read_scenery_update_info(folder_path: &Path) -> (Option<String>, Option<String>, Option<bool>) {
     let cfg_path = skunk_updater::local_config_path(folder_path);
-    let (version, update_url, _cfg_disabled) = read_version_from_paths(cfg_path.as_deref(), &[]);
-    (version, update_url)
+    read_version_from_paths(cfg_path.as_deref(), &[])
 }
 
 /// Common sorting comparison for non-FixedHighPriority scenery packages
@@ -1696,7 +1695,7 @@ impl SceneryIndexManager {
         for info in packages.drain(..) {
             let flatten_target =
                 crate::airport_flatten::inspect_scenery_flatten_target(&self.xplane_path, info);
-            let (version, update_url) =
+            let (version, update_url, cfg_disabled) =
                 read_scenery_update_info(&custom_scenery_path.join(&info.folder_name));
             let update_provider = update_url.as_ref().map(|_| "skunkcrafts".to_string());
             entries_with_sort.push((
@@ -1708,6 +1707,7 @@ impl SceneryIndexManager {
                     sub_priority: info.sub_priority,
                     enabled: info.enabled,
                     sort_order: info.sort_order,
+                    cfg_disabled,
                     update_url,
                     update_provider,
                     version,
@@ -1745,6 +1745,7 @@ impl SceneryIndexManager {
                 sub_priority: 0,
                 enabled: global_airports.enabled,
                 sort_order: global_airports.sort_order,
+                cfg_disabled: None,
                 update_url: None,
                 update_provider: None,
                 version: None,

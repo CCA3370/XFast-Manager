@@ -884,6 +884,11 @@ export default {
     skunkWhenClosed: 'X-Plane 終了後に更新',
     skunkUpdateAnyway: '今すぐ更新',
     skunkWaiting: 'X-Plane の終了を待機中',
+    skunkChangelog: '変更履歴',
+    skunkReadme: '説明書',
+    skunkReinstall:
+      'このチャンネルのファイルを再インストールします。除外したファイルと初回のみインストールするファイルは保持されます。',
+    skunkAircraftLiveries: 'この機体の塗装更新を許可',
     skunkVerifyIntegrity: '整合性を検証',
     removeChannel: 'チャンネルを削除',
     removeChannelPrompt: '{channel} を削除してメインチャンネルに戻りますか？',

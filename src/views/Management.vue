@@ -11,7 +11,8 @@ import { useAddonUpdateDrawerStore } from '@/stores/addonUpdateDrawer'
 import { usePatchStore } from '@/stores/patch'
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
 import { getNavdataCycleStatus } from '@/utils/airac'
-import { isDrawerUpdatable } from '@/utils/addonUpdate'
+import { useLockStore } from '@/stores/lock'
+import { isBatchUpdateCandidate, isDrawerUpdatable } from '@/utils/addonUpdate'
 import AircraftAcfManagerModal from '@/components/AircraftAcfManagerModal.vue'
 import PatchBackupModal from '@/components/PatchBackupModal.vue'
 import ManagementEntryCard from '@/components/ManagementEntryCard.vue'
@@ -31,6 +32,7 @@ const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const managementStore = useManagementStore()
+const lockStore = useLockStore()
 const toastStore = useToastStore()
 const appStore = useAppStore()
 const { xplanePath, isCurrentRoot } = useXplaneViewRoot()
@@ -293,13 +295,8 @@ function toggleSelect(folderName: string) {
 
 const isBatchProcessing = ref(false)
 
-const skunkUpdatableAircraftCount = computed(() => {
-  return managementStore.sortedAircraft.filter((item) => isDrawerUpdatable(item)).length
-})
-
-const skunkUpdatablePluginCount = computed(() => {
-  return managementStore.sortedPlugins.filter((item) => isDrawerUpdatable(item)).length
-})
+const skunkUpdatableAircraftCount = computed(() => buildUpdateAllTargets('aircraft').length)
+const skunkUpdatablePluginCount = computed(() => buildUpdateAllTargets('plugin').length)
 
 const currentSkunkUpdatableCount = computed(() => {
   if (activeTab.value === 'aircraft') return skunkUpdatableAircraftCount.value
@@ -443,22 +440,12 @@ async function batchSetEnabled(enabled: boolean) {
 }
 
 function buildUpdateAllTargets(tab: 'aircraft' | 'plugin'): AddonUpdateDrawerTask[] {
-  if (tab === 'aircraft') {
-    return managementStore.sortedAircraft
-      .filter((item) => isDrawerUpdatable(item))
-      .map((item) => ({
-        itemType: 'aircraft' as const,
-        folderName: item.folderName,
-        displayName: item.displayName,
-        initialLocalVersion: item.version || '',
-        initialTargetVersion: item.latestVersion || '',
-      }))
-  }
-
-  return managementStore.sortedPlugins
-    .filter((item) => isDrawerUpdatable(item))
+  const entries =
+    tab === 'aircraft' ? managementStore.sortedAircraft : managementStore.sortedPlugins
+  return entries
+    .filter((item) => isBatchUpdateCandidate(item, lockStore.isLocked(tab, item.folderName)))
     .map((item) => ({
-      itemType: 'plugin' as const,
+      itemType: tab,
       folderName: item.folderName,
       displayName: item.displayName,
       initialLocalVersion: item.version || '',

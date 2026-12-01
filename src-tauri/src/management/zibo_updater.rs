@@ -2186,6 +2186,9 @@ pub async fn build_update_plan(
             .install_mode
             .as_ref()
             .map(|mode| mode.as_plan_value().to_string()),
+        notes: None,
+        product_name: None,
+        livery_updates: None,
         remote_locked: false,
         has_update: context.has_update,
         estimated_download_bytes: context.estimated_download_bytes,
