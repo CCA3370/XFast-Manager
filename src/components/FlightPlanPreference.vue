@@ -17,12 +17,7 @@ const levels = ['shortest', 'preferDistance', 'balanced', 'preferAirways', 'airw
         : 'space-y-3'
     "
   >
-    <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-      <label :for="id" class="text-sm font-semibold">{{ t('flightPlanner.preference') }}</label>
-      <output :for="id" class="text-xs font-semibold text-blue-700 dark:text-blue-300">
-        {{ t('flightPlanner.' + levels[preference]) }} · {{ preference + 1 }}/5
-      </output>
-    </div>
+    <label :for="id" class="block text-sm font-semibold">{{ t('flightPlanner.preference') }}</label>
     <div class="space-y-1">
       <input
         :id="id"
