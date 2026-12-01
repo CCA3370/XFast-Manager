@@ -30,7 +30,7 @@ async function copyRoute() {
 
 <template>
   <section class="space-y-3">
-    <div class="grid gap-2 sm:grid-cols-2">
+    <div class="grid gap-2 @min-[17rem]:grid-cols-2">
       <div
         v-for="p in procedures"
         :key="p.key"
@@ -90,5 +90,42 @@ async function copyRoute() {
         >
       </p>
     </div>
+    <section v-if="plan.profile" class="space-y-2 rounded-lg border border-gray-400/30 px-3 py-3">
+      <dl class="grid grid-cols-3 gap-3">
+        <div>
+          <dt class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('flightPlanner.cruiseAltitude') }}
+          </dt>
+          <dd class="mt-1 text-sm font-semibold tabular-nums">
+            {{ plan.profile.cruiseAltitude.toLocaleString() }} ft
+          </dd>
+        </div>
+        <div>
+          <dt class="text-xs text-gray-500 dark:text-gray-400">TOC</dt>
+          <dd class="mt-1 text-sm font-semibold tabular-nums">
+            {{ plan.profile.climbEndNm.toFixed(1) }} NM
+          </dd>
+        </div>
+        <div>
+          <dt class="text-xs text-gray-500 dark:text-gray-400">TOD</dt>
+          <dd class="mt-1 text-sm font-semibold tabular-nums">
+            {{ plan.profile.descentStartNm.toFixed(1) }} NM
+          </dd>
+        </div>
+      </dl>
+      <p
+        v-if="Math.round(plan.profile.peakAltitude) < plan.profile.cruiseAltitude"
+        class="text-xs font-semibold text-amber-700 dark:text-amber-300"
+      >
+        {{
+          t('flightPlanner.shortPeak', {
+            altitude: Math.round(plan.profile.peakAltitude).toLocaleString(),
+          })
+        }}
+      </p>
+      <p class="text-xs text-slate-500 dark:text-slate-400">
+        {{ t('flightPlanner.verticalHint') }}
+      </p>
+    </section>
   </section>
 </template>

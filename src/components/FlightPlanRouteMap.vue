@@ -359,19 +359,19 @@ function attribution(event: MouseEvent) {
         ><b aria-hidden="true">◇</b>{{ t('flightPlanner.junction') }}</span
       >
     </div>
-    <div
-      ref="host"
-      class="route-map rounded-lg border border-gray-400/20"
-      role="region"
-      :aria-label="t('flightPlanDetails.route')"
-      @click="attribution"
-    />
     <p v-if="failures" role="status" class="text-xs text-amber-600">
       {{ t('flightPlanDetails.missingMap') }}
     </p>
     <p v-else-if="offline" role="status" class="text-xs text-amber-600">
       {{ t('flightPlanDetails.mapUnavailable') }}
     </p>
+    <div
+      ref="host"
+      class="route-map aspect-[4/3] w-full rounded-lg border border-gray-400/20"
+      role="region"
+      :aria-label="t('flightPlanDetails.route')"
+      @click="attribution"
+    />
   </section>
 </template>
 <style scoped>
@@ -382,7 +382,6 @@ function attribution(event: MouseEvent) {
   transition-duration: 0.14s;
 }
 .route-map {
-  height: clamp(280px, 42vh, 420px);
   z-index: 0;
   background: #e5edf3;
 }

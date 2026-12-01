@@ -2,7 +2,8 @@
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
-import FlightPlanCharts from './FlightPlanCharts.vue'
+import FlightPlanAltitudeProfile from './FlightPlanAltitudeProfile.vue'
+import FlightPlanRouteMap from './FlightPlanRouteMap.vue'
 import FlightPlanRouteSummary from './FlightPlanRouteSummary.vue'
 import {
   enrichPlan,
@@ -169,55 +170,72 @@ onBeforeUnmount(() => {
             {{ label(item) }}
           </button>
         </nav>
-        <div class="min-h-0 overflow-y-auto p-5 space-y-5">
-          <template v-if="tab === 'route'">
-            <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div
-                v-for="(value, key) in {
-                  departure: plan.fields.ADEP || plan.fields.DEP || plan.points[0]?.id || '—',
-                  destination: plan.fields.ADES || plan.fields.DES || plan.points.at(-1)?.id || '—',
-                  distance: total.toFixed(1) + ' NM',
-                  waypoints: track.length,
-                }"
-                :key="key"
-                class="rounded-lg bg-gray-500/5 px-3 py-2"
+        <div class="min-h-0 space-y-5 overflow-y-auto p-5">
+          <div v-if="tab === 'route'" class="route-overview grid gap-4">
+            <div class="route-information @container min-w-0 space-y-4">
+              <div class="grid grid-cols-2 gap-3 @min-[25rem]:grid-cols-4">
+                <div
+                  v-for="(value, key) in {
+                    departure: plan.fields.ADEP || plan.fields.DEP || plan.points[0]?.id || '—',
+                    destination:
+                      plan.fields.ADES || plan.fields.DES || plan.points.at(-1)?.id || '—',
+                    distance: total.toFixed(1) + ' NM',
+                    waypoints: track.length,
+                  }"
+                  :key="key"
+                  class="rounded-lg bg-gray-500/5 px-3 py-2"
+                >
+                  <p class="text-xs text-gray-500">{{ label(key) }}</p>
+                  <p class="mt-1 font-semibold tabular-nums">{{ value }}</p>
+                </div>
+              </div>
+              <p v-if="known.length !== routeLegs.length" class="text-sm text-amber-600">
+                {{ label('partial') }}
+              </p>
+              <FlightPlanRouteSummary v-if="nativeRoute" :plan="plan" />
+              <p
+                v-if="
+                  !plan.track && !busy && (plan.fields.SID || plan.fields.STAR || plan.fields.APP)
+                "
+                class="text-xs text-gray-600 dark:text-gray-400"
               >
-                <p class="text-xs text-gray-500">{{ label(key) }}</p>
-                <p class="mt-1 font-semibold tabular-nums">{{ value }}</p>
-              </div>
-            </div>
-            <p v-if="known.length !== routeLegs.length" class="text-sm text-amber-600">
-              {{ label('partial') }}
-            </p>
-            <FlightPlanRouteSummary v-if="nativeRoute" :plan="plan" />
-            <p
-              v-if="
-                !plan.track && !busy && (plan.fields.SID || plan.fields.STAR || plan.fields.APP)
-              "
-              class="text-xs text-gray-600 dark:text-gray-400"
-            >
-              {{ label('scope') }}
-            </p>
-            <dl
-              v-if="Object.keys(procedureFields).length"
-              class="flex flex-wrap gap-x-5 gap-y-2 text-sm"
-            >
-              <div v-for="(value, key) in procedureFields" :key="key" class="flex gap-2">
-                <dt class="text-gray-500">{{ key }}</dt>
-                <dd class="font-mono">{{ value }}</dd>
-              </div>
-            </dl>
-            <FlightPlanCharts :points="track" :vertical="plan.profile" />
-            <div v-if="busy || lookup || error" class="border-t border-gray-400/20 pt-4 space-y-2">
-              <p v-if="busy" class="text-sm text-gray-500">{{ t('common.loading') }}</p>
-              <p v-if="error" role="alert" class="select-text text-sm text-red-600">{{ error }}</p>
-              <template v-if="lookup">
-                <p v-for="warning in lookup.warnings" :key="warning" class="text-xs text-amber-600">
-                  {{ warning.startsWith('unreadable:') ? warning : label(warning) }}
+                {{ label('scope') }}
+              </p>
+              <dl
+                v-if="Object.keys(procedureFields).length"
+                class="flex flex-wrap gap-x-5 gap-y-2 text-sm"
+              >
+                <div v-for="(value, key) in procedureFields" :key="key" class="flex gap-2">
+                  <dt class="text-gray-500">{{ key }}</dt>
+                  <dd class="font-mono">{{ value }}</dd>
+                </div>
+              </dl>
+              <div
+                v-if="busy || lookup || error"
+                class="border-t border-gray-400/20 pt-4 space-y-2"
+              >
+                <p v-if="busy" class="text-sm text-gray-500">{{ t('common.loading') }}</p>
+                <p v-if="error" role="alert" class="select-text text-sm text-red-600">
+                  {{ error }}
                 </p>
-              </template>
+                <template v-if="lookup">
+                  <p
+                    v-for="warning in lookup.warnings"
+                    :key="warning"
+                    class="text-xs text-amber-600"
+                  >
+                    {{ warning.startsWith('unreadable:') ? warning : label(warning) }}
+                  </p>
+                </template>
+              </div>
             </div>
-          </template>
+            <FlightPlanRouteMap class="route-geography min-w-0" :points="track" />
+            <FlightPlanAltitudeProfile
+              class="route-profile"
+              :points="track"
+              :vertical="plan.profile"
+            />
+          </div>
           <template v-else-if="tab === 'legs'">
             <div v-if="stats" class="flex flex-wrap gap-5 text-sm">
               <p v-for="(value, key) in stats" :key="key">
@@ -332,6 +350,26 @@ onBeforeUnmount(() => {
   </Teleport>
 </template>
 <style scoped>
+.flight-detail {
+  container: flight-detail / inline-size;
+}
+@container flight-detail (min-width: 40rem) {
+  .route-overview {
+    grid-template:
+      'info map' auto
+      'profile map' 1fr / minmax(0, 0.96fr) minmax(0, 1.04fr);
+  }
+  .route-information {
+    grid-area: info;
+  }
+  .route-geography {
+    grid-area: map;
+    align-self: end;
+  }
+  .route-profile {
+    grid-area: profile;
+  }
+}
 .flight-detail::backdrop {
   background: rgb(0 0 0 / 45%);
 }
