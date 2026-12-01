@@ -19,6 +19,8 @@ pub(crate) struct Product {
     pub channel: String,
     pub pack: Option<String>,
     pub member: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_error: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -109,6 +111,15 @@ fn validate_custom(root: &Path, folder: &Path) -> Result<()> {
     if folder.parent().is_none() || !folder.is_dir() || local_config_path(folder).is_none() {
         bail!("Select an add-on folder containing skunkcrafts_updater.cfg");
     }
+    if [
+        "Resources/plugins/PythonPlugins",
+        "Resources/plugins/FlyWithLua/Scripts",
+    ]
+    .iter()
+    .any(|shared| folder.ends_with(shared))
+    {
+        bail!("A shared script folder cannot be an update target");
+    }
     if let Ok(rel) = folder.strip_prefix(root.canonicalize()?) {
         let normalized = rel.to_string_lossy().replace('\\', "/");
         let lower = normalized.to_ascii_lowercase();
@@ -185,23 +196,24 @@ fn directories(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+pub(super) fn has_aircraft(folder: &Path) -> bool {
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            entry.path().extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("acf") || ext.eq_ignore_ascii_case("xfma")
+            })
+        })
+}
+
 fn aircraft_folders(parent: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     for folder in directories(parent) {
         if local_config_path(&folder).is_some() {
             found.push(folder);
-        } else if depth < 10 {
-            let has_aircraft = fs::read_dir(&folder)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .any(|entry| {
-                    entry.path().extension().is_some_and(|ext| {
-                        ext.eq_ignore_ascii_case("acf") || ext.eq_ignore_ascii_case("xfma")
-                    })
-                });
-            if !has_aircraft {
-                aircraft_folders(&folder, depth + 1, found);
-            }
+        } else if depth < 10 && !has_aircraft(&folder) {
+            aircraft_folders(&folder, depth + 1, found);
         }
     }
 }
@@ -294,11 +306,40 @@ pub(super) fn scan_with_folders(
                     .unwrap_or_else(|| "Main".into()),
                 pack,
                 member,
+                config_error: None,
             })
         })();
         match item {
             Ok(addon) => result.addons.push(addon),
-            Err(e) => result.warnings.push(format!("{folder_name}: {e:#}")),
+            Err(e) => {
+                let fields = local_config_path(&path)
+                    .and_then(|cfg| fs::read_to_string(cfg).ok())
+                    .map(|text| parse_cfg_lines(&text))
+                    .unwrap_or_default();
+                result.addons.push(Product {
+                    item_type,
+                    display_name: fields
+                        .get("name")
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            path.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into()
+                        }),
+                    folder_name,
+                    version: fields.get("version").cloned(),
+                    disabled: fields
+                        .get("disabled")
+                        .and_then(|v| super::parse_bool(v))
+                        .unwrap_or(false),
+                    channel: "Main".into(),
+                    pack: None,
+                    member: None,
+                    config_error: Some(format!("{e:#}")),
+                });
+            }
         }
     }
     result.packs = groups.finish();
@@ -320,7 +361,7 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         fs::write(
             path.join(LOCAL_CFG_FILE),
-            format!("module|https://example.test/depot\n{fields}"),
+            format!("name|Demo\nversion|1\nmodule|https://example.test/depot\n{fields}"),
         )
         .unwrap();
     }
@@ -384,6 +425,31 @@ mod tests {
     }
 
     #[test]
+    fn invalid_config_stays_visible_without_registering_a_pack() {
+        let xp = tempfile::tempdir().unwrap();
+        let path = xp.path().join("Tool");
+        fs::create_dir(&path).unwrap();
+        fs::write(
+            path.join(LOCAL_CFG_FILE),
+            "name|Tool\nmodule|https://example.test/tool\npack|demo\nmember|one\n",
+        )
+        .unwrap();
+        let data = scan(xp.path()).unwrap();
+        assert!(data.packs.is_empty());
+        assert_eq!(data.addons.len(), 1);
+        assert_eq!(data.addons[0].display_name, "Tool");
+        assert!(data.addons[0]
+            .config_error
+            .as_deref()
+            .unwrap()
+            .contains("version|"));
+        seed(xp.path(), "Tool", "version|\n");
+        let data = scan(xp.path()).unwrap();
+        assert!(data.addons[0].config_error.is_none());
+        assert_eq!(data.addons[0].version.as_deref(), Some(""));
+    }
+
+    #[test]
     fn pack_creation_uses_member_identity_confirmation_and_current_declarations() {
         let xp = tempfile::tempdir().unwrap();
         let root = xp.path();
@@ -415,7 +481,7 @@ mod tests {
         packs::create_member(root, "world", member).unwrap();
         let seeded = read_local_config(&dest, None).unwrap();
         assert_eq!(seeded.main_url, member.depot);
-        assert!(seeded.version.is_none());
+        assert_eq!(seeded.version.as_deref(), Some("none"));
         assert!(scan(root).unwrap().packs[0].missing.is_empty());
         assert!(packs::create_member(root, "world", member).is_err());
         assert!(!root.join("Custom Scenery/DefaultLib").exists());

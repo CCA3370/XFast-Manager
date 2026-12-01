@@ -78,7 +78,12 @@ describe('SkunkCrafts catalog', () => {
     ])
     await store.run(products, true)
     expect(mocks.install.mock.calls).toEqual([
-      ['plugin', 'A', { expectedSkunkModule: 'https://example.test/p', runningAction: undefined }],
+      [
+        'plugin',
+        'A',
+        { expectedSkunkModule: 'https://example.test/p', runningAction: undefined },
+        false,
+      ],
     ])
     expect(store.status(products[0])).toBe('updated')
   })

@@ -166,11 +166,12 @@ pub(super) fn edit_fields(path: &Path, updates: &[(&str, Option<&str>)]) -> Resu
     let mut lines: Vec<_> = old
         .lines()
         .filter(|line| {
-            !line.split_once('|').is_some_and(|(key, _)| {
-                updates
-                    .iter()
-                    .any(|(k, _)| key.trim().eq_ignore_ascii_case(k))
-            })
+            !line.trim_start().starts_with('#')
+                && !line.split_once('|').is_some_and(|(key, _)| {
+                    updates
+                        .iter()
+                        .any(|(k, _)| key.trim().eq_ignore_ascii_case(k))
+                })
         })
         .map(str::to_owned)
         .collect();
@@ -408,6 +409,7 @@ fn import_local(target: &Path, use_beta: Option<bool>) -> Result<(PathBuf, Field
         cfg = root;
     }
     let fields = fields_at(&cfg)?;
+    super::validate_config_fields(&fields, "Local")?;
     let main_zone = field(&fields, "zone");
     let main = resolve_module_url(
         main_zone,
@@ -508,7 +510,7 @@ fn snapshot(
     Ok(LocalConfig {
         name: field(fields, "name").map(str::to_owned),
         cfg_path,
-        version: field(fields, "version").map(str::to_owned),
+        version: fields.get("version").cloned(),
         liveries: field(fields, "liveries")
             .and_then(parse_bool)
             .unwrap_or(true),

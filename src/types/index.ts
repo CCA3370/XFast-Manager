@@ -685,6 +685,7 @@ export interface SkunkProduct {
   channel: string
   pack: string | null
   member: string | null
+  configError?: string
 }
 
 export interface SkunkMember {
@@ -770,6 +771,7 @@ export interface AddonUpdatePlan {
   replaceFiles: string[]
   deleteFiles: string[]
   skipFiles: string[]
+  ignoredFiles?: string[]
   warnings: string[]
   hasBetaConfig: boolean
   activeChannel?: string

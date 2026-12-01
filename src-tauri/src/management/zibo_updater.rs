@@ -2195,6 +2195,7 @@ pub async fn build_update_plan(
         add_files: Vec::new(),
         replace_files: Vec::new(),
         delete_files: Vec::new(),
+        ignored_files: Vec::new(),
         skip_files: Vec::new(),
         warnings: context.warnings,
         has_beta_config: false,

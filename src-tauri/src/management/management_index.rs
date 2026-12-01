@@ -1933,7 +1933,15 @@ async fn check_skunk_version(
 ) -> Result<Option<skunk_updater::CheckedVersion>> {
     let result = match resolve_management_path(xplane_path, item_type, folder_name) {
         Ok(target_path) => {
-            skunk_updater::check_local_version(client, &target_path, use_beta, preferences).await
+            skunk_updater::check_local_version(
+                client,
+                xplane_path,
+                &target_path,
+                item_type,
+                use_beta,
+                preferences,
+            )
+            .await
         }
         Err(error) => Err(error),
     };
@@ -2715,7 +2723,7 @@ mod tests {
         let server = format!("http://{}", listener.local_addr().unwrap());
         fs::write(
             folder.join("skunkcrafts_updater.cfg"),
-            format!("module|{server}/main/\nversion|2.0b3\n"),
+            format!("name|Candidate aircraft\nmodule|{server}/main/\nversion|2.0b3\n"),
         )
         .unwrap();
         fs::write(
@@ -2750,7 +2758,7 @@ mod tests {
                     "1.0r2"
                 };
                 let body = if request.contains("/skunkcrafts_updater.cfg?") {
-                    format!("name|Candidate aircraft\nversion|{version}\n")
+                    format!("name|Candidate aircraft\nmodule|{server}/main/\nversion|{version}\n")
                 } else {
                     String::new()
                 };

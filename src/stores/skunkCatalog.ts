@@ -13,6 +13,7 @@ export type SkunkStatus =
   | 'unchecked'
   | 'checking'
   | 'ready'
+  | 'available'
   | 'current'
   | 'updated'
   | 'locked'
@@ -41,6 +42,16 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
   let answer: ((choice: RunningChoice) => void) | undefined
   let scanNumber = 0
   let active: { root: string; product?: SkunkProduct; stopped: boolean } | undefined
+
+  watch(
+    () => manager.lastSkunkOperation,
+    (operation) => {
+      if (operation && (!active?.product || productKey(active.product) !== operation.key)) {
+        results.value[operation.key] = { status: operation.status }
+      }
+    },
+    { flush: 'sync' },
+  )
 
   function choose(choice?: RunningChoice) {
     answer?.(choice)
@@ -107,6 +118,7 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
   }
 
   function status(product: SkunkProduct): SkunkStatus {
+    if (product.configError) return 'failed'
     const type = product.itemType
     if (
       product.disabled ||
@@ -118,13 +130,17 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
   }
 
   function eligible(product: SkunkProduct) {
-    return ['ready', 'unchecked', 'cancelled'].includes(status(product))
+    return ['available', 'ready', 'unchecked', 'cancelled'].includes(status(product))
+  }
+
+  function canCheck(product: SkunkProduct) {
+    return !product.configError && status(product) !== 'disabled'
   }
 
   async function run(products: SkunkProduct[], update: boolean) {
     const root = app.captureXplaneContext()
     if (!root.path || busy.value) return
-    const targets = products.filter((p) => (update ? eligible(p) : status(p) !== 'disabled'))
+    const targets = products.filter(update ? eligible : canCheck)
     if (!targets.length) return
     const job: NonNullable<typeof active> = { root: root.path, stopped: false }
     active = job
@@ -153,14 +169,19 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
             continue
           }
           if (!update) {
-            set('ready')
+            set(plan.remoteVersion !== plan.localVersion ? 'available' : 'ready')
             continue
           }
           const install = () =>
-            manager.executeAddonUpdate(p.itemType, p.folderName, {
-              expectedSkunkModule: plan.remoteModule,
-              runningAction: choice,
-            })
+            manager.executeAddonUpdate(
+              p.itemType,
+              p.folderName,
+              {
+                expectedSkunkModule: plan.remoteModule,
+                runningAction: choice,
+              },
+              false,
+            )
           set(choice === 'wait' ? 'waiting' : 'updating')
           try {
             await install()
@@ -223,6 +244,7 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
     runningCount,
     status,
     eligible,
+    canCheck,
     reload,
     run,
     choose,

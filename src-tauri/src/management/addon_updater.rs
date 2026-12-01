@@ -1103,6 +1103,7 @@ fn build_xupdater_plan(
         add_files,
         replace_files,
         delete_files,
+        ignored_files: Vec::new(),
         skip_files: Vec::new(),
         warnings: context.warnings.clone(),
         has_beta_config: false,

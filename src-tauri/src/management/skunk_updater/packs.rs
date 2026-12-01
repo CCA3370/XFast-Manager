@@ -143,7 +143,8 @@ pub(crate) fn create_member(root: &Path, pack_id: &str, expected: &MissingMember
     let root = root.canonicalize()?;
     let mut parent = root.clone();
     for component in expected.folder.split('/') {
-        if super::local_config_path(&parent).is_some()
+        if (super::local_config_path(&parent).is_some()
+            || (parent.starts_with(root.join("Aircraft")) && inventory::has_aircraft(&parent)))
             && parent != root
             && !is_shared_parent(&root, &parent)
         {
@@ -171,8 +172,8 @@ pub(crate) fn create_member(root: &Path, pack_id: &str, expected: &MissingMember
     let mut seed = tempfile::NamedTempFile::new_in(&parent)?;
     writeln!(
         seed,
-        "name|{}\nzone|custom\nmodule|{}\npack|{}\nmember|{}",
-        expected.id, expected.depot, pack_id, expected.id
+        "name|{}\nzone|custom\nmodule|{}\nversion|none\ndisabled|false\npack|{}\nmember|{}\npack_name|{}",
+        expected.id, expected.depot, pack_id, expected.id, pack.name
     )?;
     seed.persist_noclobber(parent.join(LOCAL_CFG_FILE))?;
     Ok(())

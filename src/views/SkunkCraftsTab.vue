@@ -9,6 +9,7 @@ import { useSkunkCatalogStore, productKey, type SkunkStatus } from '@/stores/sku
 import { useModalStore } from '@/stores/modal'
 import { useToastStore } from '@/stores/toast'
 import { useLockStore } from '@/stores/lock'
+import SkunkLocalDetails from '@/components/SkunkLocalDetails.vue'
 import type { SkunkMember, SkunkPack, SkunkProduct } from '@/types'
 
 const { t } = useI18n()
@@ -30,6 +31,7 @@ const priority: SkunkStatus[] = [
   'updating',
   'waiting',
   'checking',
+  'available',
   'ready',
   'unchecked',
   'cancelled',
@@ -43,6 +45,7 @@ const labels: Record<SkunkStatus, string> = {
   updating: 'management.updating',
   waiting: 'management.skunkWaiting',
   checking: 'management.checkingUpdates',
+  available: 'management.updateAvailablePanel',
   ready: 'management.repairRequired',
   unchecked: 'skunk.unchecked',
   cancelled: 'management.taskStatusCancelled',
@@ -66,30 +69,31 @@ const rows = computed(() => {
   const grouped = new Map<string, Row>()
   for (const p of catalog.inventory.addons) {
     const pack = p.pack ? packs.get(p.pack) : undefined
-    if (kind.value && category(p) !== kind.value) continue
-    if (
-      query &&
-      ![pack?.name, p.displayName, p.folderName, p.member].some((s) =>
-        s?.toLowerCase().includes(query),
-      )
-    )
-      continue
     const key = pack ? 'pack:' + pack.id : productKey(p)
     const row = grouped.get(key) ?? { key, name: pack?.name ?? p.displayName, pack, members: [] }
     row.members.push(p)
     grouped.set(key, row)
   }
-  return [...grouped.values()].sort((a, b) => {
-    if (sort.value === 'status') {
-      const diff = priority.indexOf(rowStatus(a)) - priority.indexOf(rowStatus(b))
-      if (diff) return diff
-    }
-    if (sort.value === 'type') {
-      const diff = rowType(a).localeCompare(rowType(b))
-      if (diff) return diff
-    }
-    return a.name.localeCompare(b.name)
-  })
+  return [...grouped.values()]
+    .filter(
+      (row) =>
+        (!kind.value || row.members.some((p) => category(p) === kind.value)) &&
+        (!query ||
+          [row.name, ...row.members.flatMap((p) => [p.displayName, p.folderName, p.member])].some(
+            (s) => s?.toLowerCase().includes(query),
+          )),
+    )
+    .sort((a, b) => {
+      if (sort.value === 'status') {
+        const diff = priority.indexOf(rowStatus(a)) - priority.indexOf(rowStatus(b))
+        if (diff) return diff
+      }
+      if (sort.value === 'type') {
+        const diff = rowType(a).localeCompare(rowType(b))
+        if (diff) return diff
+      }
+      return a.name.localeCompare(b.name)
+    })
 })
 const visible = computed(() =>
   updatesOnly.value
@@ -97,14 +101,14 @@ const visible = computed(() =>
         (r) =>
           r.pack?.missing.length ||
           r.members.some((p) =>
-            ['ready', 'checking', 'updating', 'waiting', 'updated'].includes(catalog.status(p)),
+            ['ready', 'available', 'checking', 'updating', 'waiting', 'updated'].includes(
+              catalog.status(p),
+            ),
           ),
       )
     : rows.value,
 )
-const checkTargets = computed(() =>
-  rows.value.flatMap((r) => r.members).filter((p) => catalog.status(p) !== 'disabled'),
-)
+const checkTargets = computed(() => rows.value.flatMap((r) => r.members).filter(catalog.canCheck))
 const updateTargets = computed(() => rows.value.flatMap((r) => r.members).filter(catalog.eligible))
 
 function rowStatus(row: Row) {
@@ -114,11 +118,8 @@ function rowType(row: Row) {
   return row.pack ? t('skunk.pack') : categoryLabel(category(row.members[0]))
 }
 function rowVersion(row: Row) {
-  const installed = row.pack
-    ? catalog.inventory.addons.filter((p) => p.pack === row.pack?.id)
-    : row.members
-  const versions = new Set(installed.map((p) => p.version))
-  return versions.size === 1 ? installed[0].version || '—' : t('skunk.mixed')
+  const versions = new Set(row.members.map((p) => p.version))
+  return versions.size === 1 ? row.members[0].version || '—' : t('skunk.mixed')
 }
 function toggle(row: Row) {
   if (expanded.value.has(row.key)) expanded.value.delete(row.key)
@@ -170,12 +171,28 @@ function locallyLocked(p: SkunkProduct) {
   )
 }
 async function online(p: SkunkProduct) {
-  await change('set_skunk_online', {
-    itemType: p.itemType,
-    folderName: p.folderName,
-    enabled: p.disabled,
-  })
-  if (isCurrentRoot()) delete catalog.results[productKey(p)]
+  if (busy.value || !isCurrentRoot()) return
+  mutating.value = true
+  const enabled = p.disabled
+  try {
+    await invoke('set_skunk_online', {
+      xplanePath,
+      itemType: p.itemType,
+      folderName: p.folderName,
+      enabled,
+    })
+    // Aircraft and native plugin locks share the official disabled flag in Management.
+    if (p.itemType === 'aircraft' || p.itemType === 'plugin')
+      await locks.setLocked(p.itemType, p.folderName, !enabled, xplanePath)
+    if (isCurrentRoot()) {
+      delete catalog.results[productKey(p)]
+      await catalog.reload()
+    }
+  } catch (e) {
+    if (isCurrentRoot()) toast.error(String(e))
+  } finally {
+    mutating.value = false
+  }
 }
 watch(
   () => drawer.show,
@@ -297,7 +314,10 @@ onMounted(() => {
             ><strong class="block truncate">{{ row.name }}</strong
             ><small class="text-gray-500 dark:text-gray-400"
               >{{ rowType(row) }} ·
-              {{ row.pack ? row.members.length : row.members[0].channel }}</small
+              {{ row.pack ? row.members.length : row.members[0].channel }}
+              <template v-if="row.pack?.missing.length">
+                · {{ t('skunk.missing') }} ({{ row.pack.missing.length }})</template
+              ></small
             ></span
           >
           <span>{{ rowVersion(row) }}</span
@@ -311,7 +331,7 @@ onMounted(() => {
           <div v-if="row.pack" class="flex flex-wrap gap-2">
             <button
               class="action"
-              :disabled="busy || !row.members.some((p) => catalog.status(p) !== 'disabled')"
+              :disabled="busy || !row.members.some(catalog.canCheck)"
               @click="catalog.run(row.members, false)"
             >
               {{ t('skunk.checkPack') }}
@@ -334,23 +354,33 @@ onMounted(() => {
               <p class="break-all font-mono text-xs">{{ p.folderName }}</p>
               <small v-if="row.pack">{{ p.channel }} · {{ t(labels[catalog.status(p)]) }}</small>
               <p
-                v-if="catalog.results[productKey(p)]?.message"
+                v-if="p.configError || catalog.results[productKey(p)]?.message"
                 class="break-words text-xs text-red-600"
               >
-                {{ catalog.results[productKey(p)].message }}
+                {{ p.configError || catalog.results[productKey(p)]?.message }}
               </p>
             </div>
             <label class="flex items-center gap-1.5 text-xs"
               ><input
                 type="checkbox"
                 :checked="!p.disabled"
-                :disabled="busy || locallyLocked(p)"
+                :disabled="
+                  busy ||
+                  !!p.configError ||
+                  (locallyLocked(p) && (!p.disabled || p.itemType === 'scenery'))
+                "
                 @change="online(p)"
               />{{ t('skunk.online') }}</label
             >
             <button class="action" :disabled="busy || locallyLocked(p)" @click="openMember(p)">
               {{ t('gatewayManager.details') }}
             </button>
+            <SkunkLocalDetails
+              :item-type="p.itemType"
+              :folder-name="p.folderName"
+              :revision="catalog.status(p)"
+              show-installed-notes
+            />
           </div>
           <div
             v-for="m in row.pack?.missing"

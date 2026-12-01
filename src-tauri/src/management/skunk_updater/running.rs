@@ -4,9 +4,11 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -15,37 +17,62 @@ pub enum RunningAction {
     Force,
 }
 
-static ACTIVE: LazyLock<Mutex<HashMap<PathBuf, TaskControl>>> = LazyLock::new(Mutex::default);
+#[derive(Default)]
+struct Queue {
+    gate: Arc<AsyncMutex<()>>,
+    controls: HashMap<Uuid, TaskControl>,
+}
 
-pub(super) struct Operation(PathBuf);
+static ACTIVE: LazyLock<Mutex<HashMap<PathBuf, Queue>>> = LazyLock::new(Mutex::default);
+
+pub(super) struct Operation {
+    target: PathBuf,
+    id: Uuid,
+    permit: Option<OwnedMutexGuard<()>>,
+}
 
 impl Operation {
-    pub(super) fn begin(target: &Path, control: &TaskControl) -> Result<Self> {
-        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-        if active.contains_key(target) {
-            anyhow::bail!("Another check or update is running for this add-on");
+    pub(super) async fn begin(target: &Path, control: &TaskControl) -> Result<Self> {
+        let id = Uuid::new_v4();
+        let gate = {
+            let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+            let queue = active.entry(target.into()).or_default();
+            queue.controls.insert(id, control.clone());
+            queue.gate.clone()
+        };
+        let mut operation = Self {
+            target: target.into(),
+            id,
+            permit: None,
+        };
+        tokio::select! {
+            permit = gate.lock_owned() => operation.permit = Some(permit),
+            _ = cancelled(control) => anyhow::bail!("Addon operation cancelled by user"),
         }
-        active.insert(target.into(), control.clone());
-        Ok(Self(target.into()))
+        ensure_not_cancelled(Some(control), "check")?;
+        Ok(operation)
     }
 }
+
 impl Drop for Operation {
     fn drop(&mut self) {
-        ACTIVE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.0);
+        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(queue) = active.get_mut(&self.target) {
+            queue.controls.remove(&self.id);
+            if queue.controls.is_empty() {
+                active.remove(&self.target);
+            }
+        }
     }
 }
 
 pub(crate) fn cancel_operation(root: &Path, kind: &str, folder: &str) -> Result<()> {
     let target = super::resolve_target_path(root, kind, folder)?;
-    if let Some(control) = ACTIVE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&target)
-    {
-        control.request_cancel_all();
+    let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(queue) = active.get(&target) {
+        for control in queue.controls.values() {
+            control.request_cancel_all();
+        }
     }
     Ok(())
 }

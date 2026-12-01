@@ -175,6 +175,10 @@ export const useManagementStore = defineStore('management', () => {
   const isCheckingUpdates = ref(false)
   const isRestoringBackup = ref(false)
   const isBuildingUpdatePlan = ref(false)
+  const lastSkunkOperation = ref<{
+    key: string
+    status: 'available' | 'ready' | 'locked' | 'current' | 'updated'
+  }>()
   const executingUpdateCount = ref(0)
   const error = ref<string | null>(null)
   const addonUpdateOptions = ref<AddonUpdateOptions>({ ...DEFAULT_ADDON_UPDATE_OPTIONS })
@@ -896,13 +900,26 @@ export const useManagementStore = defineStore('management', () => {
 
     isBuildingUpdatePlan.value = true
     try {
-      return await invoke<AddonUpdatePlan>('build_addon_update_plan', {
+      const plan = await invoke<AddonUpdatePlan>('build_addon_update_plan', {
         xplanePath: operationRoot,
         rootGeneration,
         itemType,
         folderName,
         options,
       })
+      if (isCurrent() && plan.provider === 'manifest' && !options.freshInstall) {
+        lastSkunkOperation.value = {
+          key: addonUpdateItemKey(itemType, folderName),
+          status: plan.remoteLocked
+            ? 'locked'
+            : !plan.hasUpdate
+              ? 'current'
+              : plan.remoteVersion !== plan.localVersion
+                ? 'available'
+                : 'ready',
+        }
+      }
+      return plan
     } catch (e) {
       logError(
         `Failed to build addon update plan for ${itemType}:${folderName}: ${e}`,
@@ -918,6 +935,7 @@ export const useManagementStore = defineStore('management', () => {
     itemType: AddonUpdatableItemType,
     folderName: string,
     optionsOverride?: Partial<AddonUpdateOptions>,
+    refreshInventory = true,
   ): Promise<AddonUpdateResult> {
     const { operationRoot, isCurrent, invoke, assertCurrent } = captureOperation()
     const rootGeneration = appStore.xplaneGeneration
@@ -940,9 +958,15 @@ export const useManagementStore = defineStore('management', () => {
       })
       assertCurrent()
 
-      if (itemType === 'aircraft') {
+      if (result.provider === 'manifest') {
+        lastSkunkOperation.value = {
+          key: addonUpdateItemKey(itemType, folderName),
+          status: 'updated',
+        }
+      }
+      if (refreshInventory && itemType === 'aircraft') {
         await loadAircraft()
-      } else if (itemType === 'plugin') {
+      } else if (refreshInventory && itemType === 'plugin') {
         await loadPlugins()
       }
 
@@ -1472,6 +1496,7 @@ export const useManagementStore = defineStore('management', () => {
     isCheckingUpdates,
     isRestoringBackup,
     isBuildingUpdatePlan,
+    lastSkunkOperation,
     isExecutingUpdate,
     error,
     addonUpdateOptions,

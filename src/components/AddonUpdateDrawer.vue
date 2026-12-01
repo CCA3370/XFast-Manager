@@ -8,6 +8,7 @@ import { useAppStore } from '@/stores/app'
 import { useModalStore } from '@/stores/modal'
 import { useToastStore } from '@/stores/toast'
 import SelectDropdown from './SelectDropdown.vue'
+import SkunkLocalDetails from './SkunkLocalDetails.vue'
 import type {
   AddonUpdateDrawerTask,
   AddonUpdatePlan,
@@ -282,10 +283,10 @@ function formatBytes(bytes: number): string {
   return `${value.toFixed(value >= 10 || idx === 0 ? 0 : 1)} ${units[idx]}`
 }
 
-function prettyVersion(value?: string | null): string {
+function prettyVersion(value?: string | null, skunk = false): string {
   const raw = String(value || '').trim()
   if (!raw) return '-'
-  if (/^\d{6}$/.test(raw)) {
+  if (!skunk && /^\d{6}$/.test(raw)) {
     const major = String(Number(raw.slice(0, 2)))
     const minor = String(Number(raw.slice(2, 4)))
     const patch = String(Number(raw.slice(4, 6)))
@@ -295,11 +296,17 @@ function prettyVersion(value?: string | null): string {
 }
 
 function localVersion(task: AddonUpdateDrawerTask, state: TaskUiState): string {
-  return prettyVersion(state.plan?.localVersion || task.initialLocalVersion)
+  return prettyVersion(
+    state.plan?.localVersion || task.initialLocalVersion,
+    state.plan?.provider === 'manifest',
+  )
 }
 
 function remoteVersion(task: AddonUpdateDrawerTask, state: TaskUiState): string {
-  return prettyVersion(state.plan?.remoteVersion || task.initialTargetVersion)
+  return prettyVersion(
+    state.plan?.remoteVersion || task.initialTargetVersion,
+    state.plan?.provider === 'manifest',
+  )
 }
 
 function planNeedsAction(plan: AddonUpdatePlan | null | undefined): boolean {
@@ -1508,6 +1515,21 @@ watch(
                         </details>
 
                         <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                          <details
+                            v-if="stateFor(task).plan?.ignoredFiles?.length"
+                            class="rounded-lg border border-slate-200 p-2 text-xs dark:border-slate-700"
+                          >
+                            <summary class="cursor-pointer font-semibold">
+                              {{ t('management.filesToSkip') }} ({{
+                                stateFor(task).plan?.ignoredFiles?.length
+                              }})
+                            </summary>
+                            <ul class="mt-1 max-h-32 overflow-auto font-mono">
+                              <li v-for="file in stateFor(task).plan?.ignoredFiles" :key="file">
+                                {{ file }}
+                              </li>
+                            </ul>
+                          </details>
                           <div
                             v-if="(stateFor(task).plan?.addFiles?.length || 0) > 0"
                             class="rounded-lg border border-slate-200 dark:border-slate-700 p-2"
@@ -1582,6 +1604,12 @@ watch(
                           </ul>
                         </div>
 
+                        <SkunkLocalDetails
+                          v-if="stateFor(task).plan?.provider === 'manifest'"
+                          :item-type="task.itemType"
+                          :folder-name="task.folderName"
+                          :revision="stateFor(task).status"
+                        />
                         <p
                           v-if="
                             stateFor(task).plan &&
