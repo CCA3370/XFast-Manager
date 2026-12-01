@@ -108,7 +108,6 @@ async function exportPlan() {
           <input
             v-model.trim="departure"
             name="departure"
-            placeholder="ZBAA"
             required
             maxlength="4"
             pattern="[A-Za-z]{4}"
@@ -125,7 +124,6 @@ async function exportPlan() {
           <input
             v-model.trim="arrival"
             name="arrival"
-            placeholder="ZSPD"
             required
             maxlength="4"
             pattern="[A-Za-z]{4}"
