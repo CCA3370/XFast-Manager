@@ -24,7 +24,7 @@ pub(super) struct LocalConfig {
     pub(super) name: Option<String>,
     pub(super) cfg_path: PathBuf,
     pub(super) version: Option<String>,
-    pub(super) liveries: bool,
+    pub(super) liveries: Option<bool>,
     pub(super) disabled: bool,
     pub(super) main_url: String,
     pub(super) main_zone: Option<String>,
@@ -514,9 +514,7 @@ fn snapshot(
         name: field(fields, "name").map(str::to_owned),
         cfg_path,
         version: fields.get("version").cloned(),
-        liveries: field(fields, "liveries")
-            .and_then(parse_bool)
-            .unwrap_or(true),
+        liveries: field(fields, "liveries").and_then(parse_bool),
         disabled: field(fields, "disabled")
             .and_then(parse_bool)
             .unwrap_or(false),

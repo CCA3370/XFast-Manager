@@ -772,10 +772,9 @@ fn build_plan_internal(
         whitelist_paths.insert(entry.path.clone());
     }
 
+    let aircraft_liveries = prepared.local.liveries.unwrap_or(options.include_liveries);
     let include_liveries = item_type != "aircraft"
-        || (options.include_liveries
-            && prepared.local.liveries
-            && !(options.fresh_install && options.preserve_liveries));
+        || (aircraft_liveries && !(options.fresh_install && options.preserve_liveries));
     let preserve_prefs = |rel: &str| {
         options.fresh_install
             && options.preserve_config_files
@@ -925,7 +924,7 @@ fn build_plan_internal(
         zibo_install_mode: None,
         notes: prepared.notes.clone(),
         product_name: prepared.local.name.clone(),
-        livery_updates: (item_type == "aircraft").then_some(prepared.local.liveries),
+        livery_updates: (item_type == "aircraft").then_some(aircraft_liveries),
         remote_locked: prepared.remote.locked,
         has_update,
         estimated_download_bytes,
@@ -2139,7 +2138,7 @@ fn validate_config_fields(fields: &HashMap<String, String>, source: &str) -> Res
     Ok(())
 }
 
-fn parse_cfg_lines(content: &str) -> HashMap<String, String> {
+pub(crate) fn parse_cfg_lines(content: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for raw_line in content.trim_start_matches('\u{feff}').lines() {
         let line = raw_line.trim();
@@ -2528,6 +2527,13 @@ mod tests {
             ),
         );
         write_fixture(&target, "liveries/old/paint.dat", "old");
+        let mut previous_default = update_options();
+        previous_default.include_liveries = false;
+        let before = build_update_plan(xp.path(), "aircraft", "Demo", previous_default.clone())
+            .await
+            .unwrap();
+        assert_eq!(before.livery_updates, Some(false));
+        assert!(before.add_files.is_empty());
         set_liveries(xp.path(), "Demo", false).unwrap();
         let client = update_client(Duration::from_secs(3)).unwrap();
         let check = || {
@@ -2546,6 +2552,11 @@ mod tests {
         let cfg = fs::read_to_string(target.join(LOCAL_CFG_FILE)).unwrap();
         assert!(cfg.contains("liveries|false") && cfg.contains("future|keep"));
         set_liveries(xp.path(), "Demo", true).unwrap();
+        let explicit = build_update_plan(xp.path(), "aircraft", "Demo", previous_default)
+            .await
+            .unwrap();
+        assert_eq!(explicit.livery_updates, Some(true));
+        assert_eq!(explicit.add_files, ["liveries/new/paint.dat"]);
         assert!(check().await.unwrap().unwrap().has_update);
         let plan = plan().await.unwrap();
         assert_eq!(plan.add_files, ["liveries/new/paint.dat"]);

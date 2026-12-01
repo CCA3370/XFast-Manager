@@ -923,7 +923,6 @@ export default {
     skunkReadme: 'Léame',
     skunkReinstall:
       'Reinstalar los archivos de este canal. Se conservan los archivos ignorados y los de instalación única.',
-    skunkAircraftLiveries: 'Permitir actualizar las libreas de este avión',
     skunkVerifyIntegrity: 'Verificar la integridad',
     removeChannel: 'Eliminar canal',
     removeChannelPrompt: '¿Eliminar {channel} y volver al canal principal?',

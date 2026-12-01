@@ -903,7 +903,6 @@ export default {
     skunkReadme: 'Readme',
     skunkReinstall:
       'Reinstall files published on this channel. Your ignore list and install-once files are preserved.',
-    skunkAircraftLiveries: 'Allow livery updates for this aircraft',
     skunkVerifyIntegrity: 'Verify integrity',
     removeChannel: 'Remove channel',
     removeChannelPrompt: 'Remove {channel} and return to Main?',

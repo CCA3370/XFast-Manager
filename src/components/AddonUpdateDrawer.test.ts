@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   setChannel: vi.fn(),
   getChannels: vi.fn(),
   execute: vi.fn(),
+  setLiveries: vi.fn(),
+  setPreferences: vi.fn(),
 }))
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -30,8 +32,10 @@ vi.mock('@/stores/management', () => ({
     setAddonUpdateItemBetaPreference: mocks.setBeta,
     setSkunkChannel: mocks.setChannel,
     getSkunkChannelChoices: mocks.getChannels,
+    setSkunkLiveries: mocks.setLiveries,
+    setAddonUpdateOptions: mocks.setPreferences,
     executeAddonUpdate: mocks.execute,
-    addonUpdateOptions: { includeLiveries: true },
+    addonUpdateOptions: { includeLiveries: true, applyBlacklist: true },
   }),
 }))
 
@@ -80,6 +84,35 @@ async function chooseChannel(drawer: VueWrapper, label: string) {
 }
 
 describe('SkunkCrafts v4 channel selection', () => {
+  it('shows one aircraft livery switch and a matching blacklist switch on a named channel', async () => {
+    mocks.buildPlan
+      .mockResolvedValueOnce({ ...betaPlan, liveryUpdates: false })
+      .mockResolvedValue({ ...betaPlan, liveryUpdates: true })
+    const drawer = mount(AddonUpdateDrawer, {
+      props: { show: true, tasks: [felis] },
+      global: { stubs: { Teleport: true } },
+    })
+    try {
+      await flushPromises()
+      const switches = drawer.findAll<HTMLInputElement>('input[role="switch"]')
+      expect(switches.map((s) => s.element.closest('label')?.textContent?.trim())).toEqual([
+        'management.includeLiveries',
+        'management.applyBlacklist',
+      ])
+      expect(switches[0].element.checked).toBe(false)
+      expect(switches[1].element.checked).toBe(true)
+      expect(drawer.text()).not.toContain('management.removeChannel')
+      await switches[0].setValue(true)
+      await flushPromises()
+      expect(mocks.setLiveries).toHaveBeenCalledWith(felis.folderName, true)
+      expect(mocks.setPreferences).not.toHaveBeenCalled()
+      await drawer.findAll<HTMLInputElement>('input[role="switch"]')[1].setValue(false)
+      expect(mocks.setPreferences).toHaveBeenCalledWith({ applyBlacklist: false })
+    } finally {
+      drawer.unmount()
+    }
+  })
+
   it('switches an up-to-date aircraft from beta to Main and previews the new depot', async () => {
     mocks.buildPlan.mockResolvedValueOnce(betaPlan).mockResolvedValueOnce({
       ...betaPlan,

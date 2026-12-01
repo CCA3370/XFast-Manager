@@ -17,6 +17,8 @@ pub(crate) struct Product {
     pub version: Option<String>,
     pub disabled: bool,
     pub channel: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_channel: Option<String>,
     pub pack: Option<String>,
     pub member: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -299,6 +301,7 @@ pub(super) fn scan_with_folders(
                 }),
                 version: local.version,
                 disabled: local.disabled,
+                selected_channel: local.selected.as_ref().map(|c| c.name.clone()),
                 channel: local
                     .selected
                     .map(|c| c.name)
@@ -335,6 +338,7 @@ pub(super) fn scan_with_folders(
                         .and_then(|v| super::parse_bool(v))
                         .unwrap_or(false),
                     channel: "Main".into(),
+                    selected_channel: None,
                     pack: None,
                     member: None,
                     config_error: Some(format!("{e:#}")),

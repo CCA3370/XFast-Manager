@@ -891,7 +891,6 @@ export default {
     skunkReadme: '説明書',
     skunkReinstall:
       'このチャンネルのファイルを再インストールします。除外したファイルと初回のみインストールするファイルは保持されます。',
-    skunkAircraftLiveries: 'この機体の塗装更新を許可',
     skunkVerifyIntegrity: '整合性を検証',
     removeChannel: 'チャンネルを削除',
     removeChannelPrompt: '{channel} を削除してメインチャンネルに戻りますか？',

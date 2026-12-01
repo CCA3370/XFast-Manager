@@ -683,6 +683,7 @@ export interface SkunkProduct {
   version: string | null
   disabled: boolean
   channel: string
+  selectedChannel?: string
   pack: string | null
   member: string | null
   configError?: string

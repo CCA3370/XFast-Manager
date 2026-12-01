@@ -887,7 +887,6 @@ export default {
     skunkReadme: 'ملف التعليمات',
     skunkReinstall:
       'أعد تثبيت ملفات هذه القناة. ستُحفظ الملفات المستثناة والملفات المثبتة لمرة واحدة.',
-    skunkAircraftLiveries: 'السماح بتحديث طلاء هذه الطائرة',
     skunkVerifyIntegrity: 'التحقق من سلامة الملفات',
     removeChannel: 'إزالة القناة',
     removeChannelPrompt: 'هل تريد إزالة {channel} والعودة إلى القناة الرئيسية؟',

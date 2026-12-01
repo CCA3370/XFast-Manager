@@ -918,7 +918,6 @@ export default {
     skunkReadme: 'Описание',
     skunkReinstall:
       'Переустановить файлы этого канала. Исключённые файлы и файлы однократной установки будут сохранены.',
-    skunkAircraftLiveries: 'Разрешить обновление ливрей этого самолёта',
     skunkVerifyIntegrity: 'Проверить целостность',
     removeChannel: 'Удалить канал',
     removeChannelPrompt: 'Удалить канал {channel} и вернуться на основной?',

@@ -201,6 +201,24 @@ function confirmMember(pack: SkunkPack, member: SkunkMember) {
     onCancel: () => {},
   })
 }
+function confirmChannelRemoval(p: SkunkProduct) {
+  const channel = p.selectedChannel
+  if (!channel || busy.value || !isCurrentRoot()) return
+  modal.showConfirm({
+    title: t('management.removeChannel'),
+    message: t('management.removeChannelPrompt', { channel }),
+    confirmText: t('common.confirm'),
+    cancelText: t('common.cancel'),
+    type: 'warning',
+    onConfirm: () =>
+      void change('remove_skunk_channel', {
+        itemType: p.itemType,
+        folderName: p.folderName,
+        channel,
+      }),
+    onCancel: () => {},
+  })
+}
 async function addFolder() {
   try {
     const folder = await open({ directory: true, multiple: false })
@@ -442,6 +460,14 @@ onBeforeUnmount(() => stopProgress?.())
               :revision="catalog.status(p)"
               show-installed-notes
             />
+            <button
+              v-if="p.selectedChannel"
+              class="link text-xs"
+              :disabled="busy || locallyLocked(p)"
+              @click="confirmChannelRemoval(p)"
+            >
+              {{ t('management.removeChannel') }} · {{ p.selectedChannel }}
+            </button>
           </div>
           <div
             v-for="m in row.pack?.missing"

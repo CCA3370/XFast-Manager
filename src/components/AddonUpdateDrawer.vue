@@ -446,44 +446,46 @@ async function setTaskChannel(task: AddonUpdateDrawerTask, channel: string | num
   }
 }
 
-function confirmRemoveChannel(task: AddonUpdateDrawerTask) {
-  const state = stateFor(task)
-  const channel = state.skunkChannels?.selected
-  if (!channel || channel === 'stable' || !isCurrent() || taskUpdateOptionsDisabled(task)) return
-  modalStore.showConfirm({
-    title: t('management.removeChannel'),
-    message: t('management.removeChannelPrompt', { channel }),
-    confirmText: t('common.confirm'),
-    cancelText: t('common.cancel'),
-    type: 'warning',
-    onCancel: () => {},
-    onConfirm: async () => {
-      if (!isCurrent() || !props.show || state.skunkChannels?.selected !== channel) return
-      preferenceSaving.value = true
-      try {
-        await managementStore.removeSkunkChannel(task.itemType, task.folderName, channel)
-        if (!isCurrent()) return
-        state.plan = null
-        state.skunkChannels = undefined
-        await loadPlanForTask(task, true)
-      } catch (error) {
-        if (isCurrent()) toast.error(String(error))
-      } finally {
-        preferenceSaving.value = false
-      }
-    },
-  })
+type DownloadPreference = 'includeLiveries' | 'applyBlacklist'
+
+function downloadPreferences(task: AddonUpdateDrawerTask) {
+  const plan = stateFor(task).plan
+  const options: { key: DownloadPreference; checked: boolean }[] = []
+  if (plan && task.itemType === 'aircraft') {
+    options.push({
+      key: 'includeLiveries',
+      checked: plan.liveryUpdates ?? managementStore.addonUpdateOptions.includeLiveries,
+    })
+  }
+  if (plan?.provider === 'manifest') {
+    options.push({
+      key: 'applyBlacklist',
+      checked: managementStore.addonUpdateOptions.applyBlacklist,
+    })
+  }
+  return options
 }
 
-async function setAircraftLiveries(task: AddonUpdateDrawerTask, event: Event) {
+async function setDownloadPreference(
+  task: AddonUpdateDrawerTask,
+  key: DownloadPreference,
+  event: Event,
+) {
+  if (!isCurrent() || taskUpdateOptionsDisabled(task)) return
   const input = event.target as HTMLInputElement
+  const plan = stateFor(task).plan
+  if (key !== 'includeLiveries' || plan?.provider !== 'manifest') {
+    return setPreference(key, input.checked)
+  }
   preferenceSaving.value = true
   try {
     await managementStore.setSkunkLiveries(task.folderName, input.checked)
     if (isCurrent()) await loadPlanForTask(task, true)
   } catch (error) {
-    input.checked = stateFor(task).plan?.liveryUpdates ?? true
-    toast.error(String(error))
+    if (isCurrent()) {
+      input.checked = plan.liveryUpdates ?? managementStore.addonUpdateOptions.includeLiveries
+      toast.error(String(error))
+    }
   } finally {
     preferenceSaving.value = false
   }
@@ -1261,18 +1263,6 @@ watch(
                                 stateFor(task).skunkChannels?.mainLabel
                               }}
                             </p>
-                            <button
-                              v-if="
-                                stateFor(task).skunkChannels?.selected &&
-                                stateFor(task).skunkChannels?.selected !== 'stable'
-                              "
-                              type="button"
-                              class="mt-2 text-xs text-rose-700 hover:underline dark:text-rose-300"
-                              :disabled="taskUpdateOptionsDisabled(task)"
-                              @click.stop="confirmRemoveChannel(task)"
-                            >
-                              {{ t('management.removeChannel') }}
-                            </button>
                           </div>
                           <div
                             v-if="
@@ -1310,7 +1300,8 @@ watch(
                                 <span class="font-semibold">{{ t('management.useBeta') }}</span>
                               </label>
                               <label
-                                v-if="stateFor(task).plan && task.itemType === 'aircraft'"
+                                v-for="option in downloadPreferences(task)"
+                                :key="option.key"
                                 class="group flex items-center gap-2.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white/85 dark:bg-slate-900/45 px-2.5 py-2 text-[12px] text-slate-700 dark:text-slate-300"
                                 :class="
                                   taskUpdateOptionsDisabled(task)
@@ -1321,53 +1312,17 @@ watch(
                                 <input
                                   type="checkbox"
                                   class="peer sr-only"
-                                  :checked="managementStore.addonUpdateOptions.includeLiveries"
+                                  role="switch"
+                                  :checked="option.checked"
                                   :disabled="taskUpdateOptionsDisabled(task)"
-                                  @change="
-                                    setPreference(
-                                      'includeLiveries',
-                                      ($event.target as HTMLInputElement).checked,
-                                    )
-                                  "
+                                  @change="setDownloadPreference(task, option.key, $event)"
                                 />
                                 <span
-                                  class="relative h-5 w-9 shrink-0 rounded-full border border-slate-300 bg-slate-200 transition-colors duration-200 dark:border-slate-600 dark:bg-slate-700 after:absolute after:left-[2px] after:top-[2px] after:h-3.5 after:w-3.5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:duration-200 peer-checked:border-emerald-500 peer-checked:bg-emerald-500 peer-checked:after:translate-x-4 peer-disabled:opacity-60"
+                                  class="relative h-5 w-9 shrink-0 rounded-full border border-slate-300 bg-slate-200 transition-colors duration-200 dark:border-slate-600 dark:bg-slate-700 after:absolute after:left-[2px] after:top-[2px] after:h-3.5 after:w-3.5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:duration-200 peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500 peer-focus-visible:ring-offset-2 peer-checked:border-emerald-500 peer-checked:bg-emerald-500 peer-checked:after:translate-x-4 peer-disabled:opacity-60"
                                 ></span>
                                 <span class="font-semibold">{{
-                                  t('management.includeLiveries')
+                                  t('management.' + option.key)
                                 }}</span>
-                              </label>
-                              <label
-                                v-if="stateFor(task).plan?.liveryUpdates !== undefined"
-                                class="flex items-center gap-2 px-2.5 py-1.5 text-xs"
-                              >
-                                <input
-                                  type="checkbox"
-                                  :checked="stateFor(task).plan?.liveryUpdates"
-                                  :disabled="
-                                    taskUpdateOptionsDisabled(task) ||
-                                    !managementStore.addonUpdateOptions.includeLiveries
-                                  "
-                                  @change="setAircraftLiveries(task, $event)"
-                                />
-                                {{ t('management.skunkAircraftLiveries') }}
-                              </label>
-                              <label
-                                v-if="stateFor(task).plan?.provider === 'manifest'"
-                                class="flex items-center gap-2 px-2.5 py-1.5 text-xs"
-                              >
-                                <input
-                                  type="checkbox"
-                                  :checked="managementStore.addonUpdateOptions.applyBlacklist"
-                                  :disabled="taskUpdateOptionsDisabled(task)"
-                                  @change="
-                                    setPreference(
-                                      'applyBlacklist',
-                                      ($event.target as HTMLInputElement).checked,
-                                    )
-                                  "
-                                />
-                                {{ t('management.applyBlacklist') }}
                               </label>
                             </div>
                           </div>
