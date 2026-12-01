@@ -31,7 +31,7 @@
 | 说明与报告 | 未联网检查前可阅读安装目录里的说明。展开报告可核对新增、替换、删除、忽略和保留的路径；更新结束后可查看完成数量。每个产品的文本报告保存在所选模拟器的 `Output/skunkcrafts/updater/reports`。 |
 | 涂装与版本 | 官方 CLI 和 Rust 用例核对了飞机、地景和插件。关闭飞机的涂装更新会跳过顶层 `Liveries`，仍校验 `Objects/Liveries`。地景和插件中同名的资源照常参与更新。版本字符串保留前导零和发布方的文字。 |
 
-## 适配范围
+## 当时的适配范围
 
 管理页的 **SkunkCrafts** 选项卡负责跨类别的扫描、批量操作、启动偏好和套装管理。成员详情复用 XFast 的更新抽屉。设置页可调整下载并发和 SkunkCrafts 文件校验并发。XFast 使用自己的语言、主题、日志和应用更新机制。官方 CLI、独立更新器的安装包及窗口系统选项归属官方客户端。[用户手册](https://updater.skunkcrafts.com/USER_GUIDE.html) · [开发者入口](https://updater.skunkcrafts.com/developers.html)
 
@@ -48,6 +48,8 @@
 
 ## 可重复验收
 
+独立 SkunkCrafts 选项卡已移除。下列涉及该选项卡、外置目录和启动偏好的步骤仅供复现历史版本时使用。
+
 1. 复制一个支持更新的产品到测试安装，记下版本；在两端分别用干净的副本检查，比较版本、待增删文件和下载大小。修改副本中一个受管理文件，再运行完整性检查。预期该文件列入替换，修复后恢复发布方内容。
 2. 在同时提供 Main 和测试频道的产品上选测试频道，记录说明和版本。关闭 XFast，用官方客户端打开同一目录，核对选择。需要移除测试频道时，在 **管理 → SkunkCrafts** 展开该产品并确认移除。重新检查两端的选择。
 3. 在机模更新抽屉中关闭唯一的“包含涂装”滑块，调整一份涂装后刷新计划。核对该涂装不被覆盖或删除，其他受管理文件仍可修复。重新启用后检查涂装是否回到计划。用旁边同款的黑名单删除滑块核对发布方退役文件是否列入删除。
@@ -57,4 +59,4 @@
 7. 把外置目录中的产品加入一份测试安装，切换到另一份安装核对清单。选中“启动时检查”并重启，核对禁用产品保持离线。移除外置目录登记后确认产品文件仍在。
 8. 在文件夹名与发布方产品名不同的机模上完成一次在线检查。记下显示名称和排序位置，在无法访问仓库时重开管理页、重启应用。两次首次显示都应采用保存的发布方名称；恢复网络后同名产品应保持原位。
 
-开发者可用 `cargo test --locked --lib skunk` 重跑协议用例，用 `npm test -- src/components/AddonUpdateDrawer.test.ts src/stores/skunkCatalog.test.ts --exclude '**/.tmp/**' --exclude '**/target/**'` 重跑抽屉和批量操作测试。仓库生成器和独立命令行的下载入口均由作者提供。[发布工具](https://updater.skunkcrafts.com/xp_depot.py)
+开发者可用 `cargo test --locked --lib skunk` 重跑协议用例，用 `npm test -- src/components/AddonUpdateDrawer.test.ts --exclude '**/.tmp/**' --exclude '**/target/**'` 重跑更新抽屉测试。仓库生成器和独立命令行的下载入口均由作者提供。[发布工具](https://updater.skunkcrafts.com/xp_depot.py)

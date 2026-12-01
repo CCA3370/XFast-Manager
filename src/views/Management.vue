@@ -17,7 +17,6 @@ import AircraftAcfManagerModal from '@/components/AircraftAcfManagerModal.vue'
 import PatchManager from '@/components/PatchManager.vue'
 import ManagementEntryCard from '@/components/ManagementEntryCard.vue'
 import SceneryTab from '@/views/SceneryTab.vue'
-import SkunkCraftsTab from '@/views/SkunkCraftsTab.vue'
 import {
   parseApiError,
   type AircraftInfo,
@@ -43,7 +42,7 @@ const addonUpdateDrawerStore = useAddonUpdateDrawerStore()
 // Tab state
 const activeTab = ref<ManagementTab>('aircraft')
 
-const availableTabs: ManagementTab[] = ['aircraft', 'plugin', 'navdata', 'scenery', 'skunkcrafts']
+const availableTabs: ManagementTab[] = ['aircraft', 'plugin', 'navdata', 'scenery']
 
 // Active tab index for indicator position
 const activeTabIndex = computed(() => {
@@ -811,16 +810,13 @@ const isLoading = computed(() => {
         @click="activeTab = tab"
       >
         <Transition name="text-fade" mode="out-in">
-          <span :key="locale">{{
-            tab === 'skunkcrafts' ? 'SkunkCrafts' : t(`management.${tab}`)
-          }}</span>
+          <span :key="locale">{{ t(`management.${tab}`) }}</span>
         </Transition>
       </button>
     </div>
 
     <!-- SceneryTab (self-contained with own header, stats, content, modals) -->
     <SceneryTab v-if="activeTab === 'scenery'" class="flex-1 min-h-0 flex flex-col" />
-    <SkunkCraftsTab v-else-if="activeTab === 'skunkcrafts'" />
 
     <!-- Non-scenery content -->
     <template v-else>

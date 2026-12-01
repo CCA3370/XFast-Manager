@@ -370,27 +370,6 @@
     <IssueUpdateModal />
     <UpdateChangelogModal />
     <StartupAdModal :ad="startupAd" @dismiss="dismissStartupAd" />
-    <dialog
-      ref="skunkPrompt"
-      aria-labelledby="skunk-running-title"
-      class="m-auto max-w-md rounded-xl border border-gray-300 bg-white p-5 text-gray-900 shadow-xl backdrop:bg-black/50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
-      @cancel.prevent="skunkCatalog.choose()"
-    >
-      <h2 id="skunk-running-title" class="font-semibold">{{ t('management.skunkRunning') }}</h2>
-      <p class="my-3 text-sm">{{ t('management.updateAll') }} ({{ skunkCatalog.runningCount }})</p>
-      <div class="flex flex-wrap gap-3 text-sm">
-        <button
-          class="rounded bg-blue-600 px-3 py-2 text-white"
-          @click="skunkCatalog.choose('wait')"
-        >
-          {{ t('management.skunkWhenClosed') }}
-        </button>
-        <button class="px-2 py-2" @click="skunkCatalog.choose('force')">
-          {{ t('management.skunkUpdateAnyway') }}
-        </button>
-        <button class="px-2 py-2" @click="skunkCatalog.choose()">{{ t('common.cancel') }}</button>
-      </div>
-    </dialog>
     <FeedbackModal
       v-model:show="feedbackStore.showSubmitModal"
       @dirty-change="handleFeedbackDirtyChange"
@@ -420,7 +399,6 @@ import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useFeedbackStore } from '@/stores/feedback'
 import { useManagementStore } from '@/stores/management'
 import { useAddonUpdateDrawerStore } from '@/stores/addonUpdateDrawer'
-import { useSkunkCatalogStore } from '@/stores/skunkCatalog'
 import { usePatchStore } from '@/stores/patch'
 import { useContextMenu } from '@/composables/useContextMenu'
 import { useCslStore } from '@/stores/csl'
@@ -456,15 +434,6 @@ const issueTrackerStore = useIssueTrackerStore()
 const feedbackStore = useFeedbackStore()
 const managementStore = useManagementStore()
 const addonUpdateDrawerStore = useAddonUpdateDrawerStore()
-const skunkCatalog = useSkunkCatalogStore()
-const skunkPrompt = ref<HTMLDialogElement>()
-watch(
-  () => skunkCatalog.runningCount,
-  (count) => {
-    if (count && !skunkPrompt.value?.open) skunkPrompt.value?.showModal()
-    else if (!count) skunkPrompt.value?.close()
-  },
-)
 const patchStore = usePatchStore()
 const contextMenu = useContextMenu()
 const cslStore = useCslStore()
@@ -481,7 +450,6 @@ watch(isOnboardingRoute, checkForStartupUpdates)
 function checkForStartupUpdates() {
   if (!startupUpdateCheckDue || isOnboardingRoute.value) return
   startupUpdateCheckDue = false
-  void skunkCatalog.onStartup().catch((e) => logError(String(e), 'skunkcrafts'))
   if (updateStore.autoCheckEnabled) void updateStore.checkForUpdates(false)
 }
 

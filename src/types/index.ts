@@ -876,7 +876,7 @@ export interface ManagementData<T> {
   enabledCount: number
 }
 
-export type ManagementTab = 'aircraft' | 'plugin' | 'navdata' | 'scenery' | 'skunkcrafts'
+export type ManagementTab = 'aircraft' | 'plugin' | 'navdata' | 'scenery'
 
 export type ManagementItemType = 'aircraft' | 'plugin' | 'navdata'
 
