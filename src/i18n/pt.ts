@@ -959,7 +959,6 @@ export default {
     skunkReadme: 'Leia-me',
     skunkReinstall:
       'Reinstalar os ficheiros deste canal. Os ficheiros ignorados e os de instalação única serão preservados.',
-    skunkVerifyIntegrity: 'Verificar integridade',
     removeChannel: 'Remover canal',
     removeChannelPrompt: 'Remover {channel} e voltar ao canal principal?',
     skunkChannel: 'Canal do SkunkCrafts',

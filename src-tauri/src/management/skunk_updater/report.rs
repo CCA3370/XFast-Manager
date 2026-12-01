@@ -1,24 +1,12 @@
-use super::{
-    local_config_path, parse_cfg_lines, resolve_entry_path, resolve_target_path, DepotNotes,
-    SkunkUpdatePlan,
-};
+use super::{resolve_entry_path, SkunkUpdatePlan};
 use anyhow::{Context, Result};
-use serde::Serialize;
 use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
 };
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct LocalDetails {
-    report: Option<String>,
-    report_path: Option<PathBuf>,
-    notes: DepotNotes,
-}
-
-fn report_path(root: &Path, target: &Path) -> Result<PathBuf> {
+pub(super) fn report_path(root: &Path, target: &Path) -> Result<PathBuf> {
     // A separate filename lets both clients keep their own last operation.
     let key = target.canonicalize()?;
     let hash = crc32fast::hash(key.as_os_str().as_encoded_bytes());
@@ -115,44 +103,4 @@ pub(super) fn checked(root: &Path, target: &Path, result: &Result<Option<SkunkUp
         Ok(None) => record(root, target, "check", None, "Main depot not found"),
         Err(e) => record(root, target, "check", None, &format!("{e:#}")),
     }
-}
-
-pub(crate) fn local_details(root: &Path, kind: &str, folder: &str) -> Result<LocalDetails> {
-    let target = resolve_target_path(root, kind, folder)?;
-    let cfg = local_config_path(&target).context("Missing SkunkCrafts configuration")?;
-    let fields = parse_cfg_lines(&fs::read_to_string(cfg)?);
-    let note = |key: &str, default: &str| -> Result<Option<String>> {
-        let name = fields
-            .get(key)
-            .filter(|v| !v.is_empty())
-            .cloned()
-            .or_else(|| {
-                fs::read_dir(&target)
-                    .ok()?
-                    .flatten()
-                    .map(|e| e.file_name())
-                    .find(|name| name.eq_ignore_ascii_case(default))
-                    .map(|name| name.to_string_lossy().into())
-            });
-        let Some(name) = name else { return Ok(None) };
-        let path = resolve_entry_path(&target, &name)?;
-        if !path.is_file() {
-            return Ok(None);
-        }
-        Ok(Some(String::from_utf8_lossy(&fs::read(path)?).into_owned()))
-    };
-    let path = report_path(root, &target)?;
-    let report = match fs::read_to_string(&path) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
-    Ok(LocalDetails {
-        report_path: report.as_ref().map(|_| path),
-        report,
-        notes: DepotNotes {
-            changelog: note("changelog", "changelog.txt")?,
-            readme: note("readme", "readme.txt")?,
-        },
-    })
 }

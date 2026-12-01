@@ -960,7 +960,6 @@ export default {
     skunkReadme: 'Léame',
     skunkReinstall:
       'Reinstalar los archivos de este canal. Se conservan los archivos ignorados y los de instalación única.',
-    skunkVerifyIntegrity: 'Verificar la integridad',
     removeChannel: 'Eliminar canal',
     removeChannelPrompt: '¿Eliminar {channel} y volver al canal principal?',
     skunkChannel: 'Canal de SkunkCrafts',

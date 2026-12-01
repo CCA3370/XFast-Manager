@@ -537,7 +537,7 @@ describe('per-item download options', () => {
         changes.download = { itemType: 'plugin', folderName: changedFolder }
         await flushPromises()
         expect(mocks.buildPlan).toHaveBeenCalledTimes(expectedChecks)
-        expect(mocks.buildPlan).toHaveBeenLastCalledWith('plugin', 'Vendor/Demo', undefined)
+        expect(mocks.buildPlan).toHaveBeenLastCalledWith('plugin', 'Vendor/Demo')
       } finally {
         drawer.unmount()
       }
@@ -620,7 +620,7 @@ describe('SkunkCrafts update while the simulator is running', () => {
   })
 })
 
-it('shows publisher notes, marks the installed version and requests a full integrity check', async () => {
+it('shows the publisher notes and installed version without report or integrity controls', async () => {
   mocks.buildPlan.mockResolvedValue({
     ...stablePlan,
     localVersion: '1',
@@ -634,12 +634,14 @@ it('shows publisher notes, marks the installed version and requests a full integ
     await flushPromises()
     expect(drawer.text()).toContain('1 (home.installed)')
     expect(drawer.text()).toContain('instructions for Main')
-    const button = drawer
-      .findAll('button')
-      .find((b) => b.text() === 'management.skunkVerifyIntegrity')
-    await button!.trigger('click')
-    await flushPromises()
-    expect(mocks.buildPlan).toHaveBeenLastCalledWith('plugin', 'Demo', { fullCheck: true })
+    expect(drawer.findAll('summary').map((summary) => summary.text())).toEqual([
+      'management.skunkChangelog',
+      'management.skunkReadme',
+    ])
+    expect(drawer.findAll('button').map((button) => button.text())).not.toContain(
+      'management.skunkVerifyIntegrity',
+    )
+    expect(mocks.buildPlan).toHaveBeenCalledExactlyOnceWith('plugin', 'Demo')
   } finally {
     drawer.unmount()
   }

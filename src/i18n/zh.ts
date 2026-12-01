@@ -871,7 +871,6 @@ export default {
     skunkChangelog: '更新日志',
     skunkReadme: '说明文件',
     skunkReinstall: '重新安装当前频道发布的文件。将保留忽略列表中的文件和已安装的一次性文件。',
-    skunkVerifyIntegrity: '验证文件完整性',
     removeChannel: '移除频道',
     removeChannelPrompt: '移除 {channel} 并返回主频道？',
     skunkChannel: 'SkunkCrafts 通道',

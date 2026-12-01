@@ -937,7 +937,6 @@ export default {
     skunkReadme: 'Readme',
     skunkReinstall:
       'Reinstall files published on this channel. Your ignore list and install-once files are preserved.',
-    skunkVerifyIntegrity: 'Verify integrity',
     removeChannel: 'Remove channel',
     removeChannelPrompt: 'Remove {channel} and return to Main?',
     skunkChannel: 'SkunkCrafts Channel',

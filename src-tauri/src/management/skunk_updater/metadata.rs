@@ -1,10 +1,14 @@
-use super::{join_url, RemoteConfig, RemoteManifest};
+use super::{
+    join_url, local_config_path, parse_cfg_lines, resolve_entry_path, resolve_target_path,
+    RemoteConfig, RemoteManifest,
+};
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderValue, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::{fs, path::Path};
 
 #[derive(Clone)]
 struct CachedText {
@@ -113,6 +117,37 @@ pub(super) async fn fetch_text_optional(
 pub struct DepotNotes {
     pub changelog: Option<String>,
     pub readme: Option<String>,
+}
+
+pub(crate) fn installed_notes(root: &Path, kind: &str, folder: &str) -> Result<DepotNotes> {
+    let target = resolve_target_path(root, kind, folder)?;
+    let cfg = local_config_path(&target).context("Missing SkunkCrafts configuration")?;
+    let fields = parse_cfg_lines(&fs::read_to_string(cfg)?);
+    let note = |key: &str, default: &str| -> Result<Option<String>> {
+        let name = fields
+            .get(key)
+            .filter(|v| !v.is_empty())
+            .cloned()
+            .or_else(|| {
+                fs::read_dir(&target)
+                    .ok()?
+                    .flatten()
+                    .map(|e| e.file_name())
+                    .find(|name| name.eq_ignore_ascii_case(default))
+                    .map(|name| name.to_string_lossy().into())
+            });
+        let Some(name) = name else { return Ok(None) };
+        let path = resolve_entry_path(&target, &name)?;
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let text = String::from_utf8_lossy(&fs::read(path)?).into_owned();
+        Ok((!text.trim().is_empty()).then_some(text))
+    };
+    Ok(DepotNotes {
+        changelog: note("changelog", "changelog.txt")?,
+        readme: note("readme", "readme.txt")?,
+    })
 }
 
 pub(super) async fn notes(

@@ -11,7 +11,7 @@ import { useModalStore } from '@/stores/modal'
 import { useToastStore } from '@/stores/toast'
 import { useLockStore } from '@/stores/lock'
 import { useAppStore } from '@/stores/app'
-import SkunkLocalDetails from '@/components/SkunkLocalDetails.vue'
+import SkunkInstalledNotes from '@/components/SkunkInstalledNotes.vue'
 import type { AddonUpdateProgressEvent, SkunkMember, SkunkPack, SkunkProduct } from '@/types'
 
 const { t, locale } = useI18n()
@@ -455,12 +455,6 @@ onBeforeUnmount(() => stopProgress?.())
             <button class="action" :disabled="busy || locallyLocked(p)" @click="openMember(p)">
               {{ t('gatewayManager.details') }}
             </button>
-            <SkunkLocalDetails
-              :item-type="p.itemType"
-              :folder-name="p.folderName"
-              :revision="catalog.status(p)"
-              show-installed-notes
-            />
             <button
               v-if="p.selectedChannel"
               class="link text-xs"
@@ -469,6 +463,12 @@ onBeforeUnmount(() => stopProgress?.())
             >
               {{ t('management.removeChannel') }} · {{ p.selectedChannel }}
             </button>
+            <SkunkInstalledNotes
+              v-if="!p.configError"
+              :item-type="p.itemType"
+              :folder-name="p.folderName"
+              :revision="catalog.status(p)"
+            />
           </div>
           <div
             v-for="m in row.pack?.missing"

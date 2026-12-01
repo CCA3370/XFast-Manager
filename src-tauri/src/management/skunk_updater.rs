@@ -18,7 +18,7 @@ use crate::task_control::TaskControl;
 #[path = "skunk_updater/channels.rs"]
 mod channels;
 #[path = "skunk_updater/report.rs"]
-pub(crate) mod report;
+mod report;
 #[path = "skunk_updater/running.rs"]
 mod running;
 pub(crate) use running::cancel_operation;
@@ -35,6 +35,7 @@ pub(crate) mod packs;
 mod patches;
 pub(crate) use inventory::resolve_target_path;
 use metadata::fetch_text_optional;
+pub(crate) use metadata::installed_notes;
 pub use metadata::DepotNotes;
 
 pub use channels::SkunkChannelChoices;
@@ -3266,10 +3267,28 @@ mod tests {
             .unwrap_err();
         assert!(format!("{error:#}").contains("module|"));
         assert_eq!(requests.load(Ordering::SeqCst), 0);
-        let details =
-            serde_json::to_value(report::local_details(xp.path(), "scenery", "Broken").unwrap())
-                .unwrap();
-        assert!(details["report"].as_str().unwrap().contains("module|"));
+        let report = report::report_path(xp.path(), &target).unwrap();
+        assert!(fs::read_to_string(report).unwrap().contains("module|"));
+    }
+
+    #[test]
+    fn installed_notes_load_available_documents_independently_of_the_last_report() {
+        let xp = tempfile::tempdir().unwrap();
+        let target = xp.path().join("Aircraft/Demo");
+        write_fixture(&target, LOCAL_CFG_FILE, "name|Demo\nreadme|docs/guide.txt");
+        write_fixture(&target, "docs/guide.txt", "Installed instructions");
+        write_fixture(&target, "CHANGELOG.TXT", " \n ");
+        fs::create_dir_all(report::report_path(xp.path(), &target).unwrap()).unwrap();
+
+        let notes = installed_notes(xp.path(), "aircraft", "Demo").unwrap();
+        assert_eq!(notes.readme.as_deref(), Some("Installed instructions"));
+        assert!(notes.changelog.is_none());
+
+        fs::remove_file(target.join("docs/guide.txt")).unwrap();
+        write_fixture(&target, "CHANGELOG.TXT", "Version 2");
+        let notes = installed_notes(xp.path(), "aircraft", "Demo").unwrap();
+        assert!(notes.readme.is_none());
+        assert_eq!(notes.changelog.as_deref(), Some("Version 2"));
     }
 
     #[tokio::test]
@@ -3511,12 +3530,11 @@ mod tests {
         write_fixture(&path, "local.ini", "user exception");
         write_fixture(&path, LOCAL_IGNORE_FILE, "local.ini");
         write_fixture(&path, "README.TXT", "installed guidance");
-        let details = || {
-            serde_json::to_value(report::local_details(xp.path(), "aircraft", "Concorde").unwrap())
-                .unwrap()
-        };
-        assert_eq!(details()["notes"]["readme"], "installed guidance");
-        assert!(details()["report"].is_null());
+        let notes = installed_notes(xp.path(), "aircraft", "Concorde").unwrap();
+        assert_eq!(notes.readme.as_deref(), Some("installed guidance"));
+        assert!(notes.changelog.is_none());
+        let report_path = report::report_path(xp.path(), &path).unwrap();
+        assert!(!report_path.exists());
 
         let options = update_options();
         let plan = build_update_plan(xp.path(), "aircraft", "Concorde", options.clone())
@@ -3528,8 +3546,7 @@ mod tests {
         assert_eq!(plan.replace_files, ["model.bin"]);
         assert_eq!(plan.skip_files, ["existing.ini", "local.ini"]);
         assert_eq!(plan.ignored_files, ["local.ini"]);
-        let check = details();
-        let report = check["report"].as_str().unwrap();
+        let report = fs::read_to_string(&report_path).unwrap();
         for line in [
             "new\tnew.ini",
             "changed\tmodel.bin",
@@ -3544,10 +3561,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(fs::read_to_string(path.join("model.bin")).unwrap(), content);
-        let updated = details();
-        assert_eq!(updated["reportPath"], check["reportPath"]);
-        assert!(updated["report"]
-            .as_str()
+        assert!(fs::read_to_string(&report_path)
             .unwrap()
             .contains("Completed: 2 updated"));
         assert_eq!(fs::read_to_string(path.join("new.ini")).unwrap(), "default");

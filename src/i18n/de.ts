@@ -959,7 +959,6 @@ export default {
     skunkReadme: 'Liesmich',
     skunkReinstall:
       'Dateien dieses Kanals erneut installieren. Ignorierte und einmalig installierte Dateien bleiben erhalten.',
-    skunkVerifyIntegrity: 'Dateiintegrität prüfen',
     removeChannel: 'Kanal entfernen',
     removeChannelPrompt: '{channel} entfernen und zum Hauptkanal wechseln?',
     skunkChannel: 'SkunkCrafts-Kanal',

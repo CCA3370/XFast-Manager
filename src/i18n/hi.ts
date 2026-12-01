@@ -940,7 +940,6 @@ export default {
     skunkReadme: 'परिचय फ़ाइल',
     skunkReinstall:
       'इस चैनल की फ़ाइलें फिर से इंस्टॉल करें। छोड़ी गई और केवल एक बार इंस्टॉल होने वाली मौजूदा फ़ाइलें सुरक्षित रहेंगी।',
-    skunkVerifyIntegrity: 'फ़ाइलों की अखंडता जाँचें',
     removeChannel: 'चैनल हटाएँ',
     removeChannelPrompt: '{channel} को हटाकर मुख्य चैनल पर वापस जाएँ?',
     skunkChannel: 'SkunkCrafts चैनल',

@@ -8,7 +8,6 @@ import { useAppStore } from '@/stores/app'
 import { useModalStore } from '@/stores/modal'
 import { useToastStore } from '@/stores/toast'
 import SelectDropdown from './SelectDropdown.vue'
-import SkunkLocalDetails from './SkunkLocalDetails.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
 import HelpTooltip from './HelpTooltip.vue'
 import {
@@ -560,7 +559,7 @@ function isCancelledError(error: unknown): boolean {
     .includes('cancelled')
 }
 
-async function loadPlanForTask(task: AddonUpdateDrawerTask, force = false, fullCheck = false) {
+async function loadPlanForTask(task: AddonUpdateDrawerTask, force = false) {
   const key = taskKeyOf(task)
   if (!isCurrent() || !taskKeySet.value.has(key)) return
   const state = ensureTaskState(key)
@@ -574,11 +573,7 @@ async function loadPlanForTask(task: AddonUpdateDrawerTask, force = false, fullC
   state.status = state.status === 'installing' ? 'installing' : 'planning'
 
   try {
-    const plan = await managementStore.buildAddonUpdatePlan(
-      task.itemType,
-      task.folderName,
-      fullCheck ? { fullCheck: true } : undefined,
-    )
+    const plan = await managementStore.buildAddonUpdatePlan(task.itemType, task.folderName)
     if (!currentPlan()) return
     state.plan = plan
     state.skunkChannels = plan.skunkChannels
@@ -611,7 +606,7 @@ async function loadPlanForTask(task: AddonUpdateDrawerTask, force = false, fullC
       props.show &&
       !state.installing
     ) {
-      void loadPlanForTask(task, true, fullCheck)
+      void loadPlanForTask(task, true)
     }
   }
 }
@@ -1471,15 +1466,6 @@ watch(
                           </button>
                         </div>
 
-                        <button
-                          v-if="stateFor(task).plan?.provider === 'manifest'"
-                          type="button"
-                          class="text-xs font-medium text-sky-700 hover:underline dark:text-sky-300"
-                          :disabled="taskUpdateOptionsDisabled(task)"
-                          @click.stop="loadPlanForTask(task, true, true)"
-                        >
-                          {{ t('management.skunkVerifyIntegrity') }}
-                        </button>
                         <details
                           v-if="stateFor(task).plan?.notes?.changelog"
                           class="rounded-md border border-slate-200 p-2 dark:border-slate-700"
@@ -1507,7 +1493,15 @@ watch(
                           }}</pre>
                         </details>
 
-                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                        <div
+                          v-if="
+                            stateFor(task).plan?.ignoredFiles?.length ||
+                            stateFor(task).plan?.addFiles?.length ||
+                            stateFor(task).plan?.replaceFiles?.length ||
+                            stateFor(task).plan?.deleteFiles?.length
+                          "
+                          class="grid grid-cols-1 lg:grid-cols-2 gap-2"
+                        >
                           <details
                             v-if="stateFor(task).plan?.ignoredFiles?.length"
                             class="rounded-lg border border-slate-200 p-2 text-xs dark:border-slate-700"
@@ -1597,12 +1591,6 @@ watch(
                           </ul>
                         </div>
 
-                        <SkunkLocalDetails
-                          v-if="stateFor(task).plan?.provider === 'manifest'"
-                          :item-type="task.itemType"
-                          :folder-name="task.folderName"
-                          :revision="stateFor(task).status"
-                        />
                         <p
                           v-if="
                             stateFor(task).plan &&

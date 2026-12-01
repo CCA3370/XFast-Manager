@@ -924,7 +924,6 @@ export default {
     skunkReadme: '説明書',
     skunkReinstall:
       'このチャンネルのファイルを再インストールします。除外したファイルと初回のみインストールするファイルは保持されます。',
-    skunkVerifyIntegrity: '整合性を検証',
     removeChannel: 'チャンネルを削除',
     removeChannelPrompt: '{channel} を削除してメインチャンネルに戻りますか？',
     skunkChannel: 'SkunkCrafts チャンネル',

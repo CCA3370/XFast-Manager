@@ -19,7 +19,6 @@ export const skunkCatalogMessages = {
     missing: 'Missing member',
     createMember: 'Create folder',
     confirmMember: 'Create {folder} for {name}? The next update will download its files.',
-    report: 'Last report',
     startup: 'On startup',
     manual: 'No action',
     autoCheck: 'Check add-ons',
@@ -45,7 +44,6 @@ export const skunkCatalogMessages = {
     missing: '缺失成员',
     createMember: '创建文件夹',
     confirmMember: '为 {name} 创建 {folder}？下次更新时将下载该成员的文件。',
-    report: '最近一次报告',
     startup: '启动时',
     manual: '不执行操作',
     autoCheck: '检查附加组件',
@@ -72,7 +70,6 @@ export const skunkCatalogMessages = {
     createMember: 'Ordner erstellen',
     confirmMember:
       '{folder} für {name} erstellen? Beim nächsten Update werden die Dateien geladen.',
-    report: 'Letzter Bericht',
     startup: 'Beim Start',
     manual: 'Keine Aktion',
     autoCheck: 'Add-ons prüfen',
@@ -99,7 +96,6 @@ export const skunkCatalogMessages = {
     createMember: 'Créer le dossier',
     confirmMember:
       'Créer {folder} pour {name} ? La prochaine mise à jour téléchargera ses fichiers.',
-    report: 'Dernier rapport',
     startup: 'Au démarrage',
     manual: 'Aucune action',
     autoCheck: 'Vérifier les extensions',
@@ -126,7 +122,6 @@ export const skunkCatalogMessages = {
     createMember: 'Crear carpeta',
     confirmMember:
       '¿Crear {folder} para {name}? La siguiente actualización descargará sus archivos.',
-    report: 'Último informe',
     startup: 'Al iniciar',
     manual: 'Sin acción',
     autoCheck: 'Comprobar complementos',
@@ -152,7 +147,6 @@ export const skunkCatalogMessages = {
     missing: 'Membro em falta',
     createMember: 'Criar pasta',
     confirmMember: 'Criar {folder} para {name}? A próxima atualização irá baixar os arquivos.',
-    report: 'Último relatório',
     startup: 'Ao iniciar',
     manual: 'Nenhuma ação',
     autoCheck: 'Verificar complementos',
@@ -179,7 +173,6 @@ export const skunkCatalogMessages = {
     createMember: 'フォルダーを作成',
     confirmMember:
       '{name} 用に {folder} を作成しますか？ 次回の更新でファイルをダウンロードします。',
-    report: '前回のレポート',
     startup: '起動時',
     manual: '何もしない',
     autoCheck: 'アドオンを確認',
@@ -206,7 +199,6 @@ export const skunkCatalogMessages = {
     createMember: '폴더 만들기',
     confirmMember:
       '{name}용 폴더 {folder}을(를) 만드시겠습니까? 다음 업데이트에서 파일을 다운로드합니다.',
-    report: '최근 보고서',
     startup: '시작 시',
     manual: '아무 작업 안 함',
     autoCheck: '애드온 확인',
@@ -233,7 +225,6 @@ export const skunkCatalogMessages = {
     createMember: 'Создать папку',
     confirmMember:
       'Создать папку {folder} для {name}? Файлы будут загружены при следующем обновлении.',
-    report: 'Последний отчёт',
     startup: 'При запуске',
     manual: 'Без действий',
     autoCheck: 'Проверить дополнения',
@@ -259,7 +250,6 @@ export const skunkCatalogMessages = {
     missing: 'مكوّن مفقود',
     createMember: 'إنشاء مجلد',
     confirmMember: 'هل تريد إنشاء {folder} للمكوّن {name}؟ سيحمّل التحديث التالي ملفاته.',
-    report: 'التقرير الأخير',
     startup: 'عند بدء التشغيل',
     manual: 'بلا إجراء',
     autoCheck: 'فحص الإضافات',
@@ -285,7 +275,6 @@ export const skunkCatalogMessages = {
     missing: 'अनुपस्थित सदस्य',
     createMember: 'फ़ोल्डर बनाएँ',
     confirmMember: '{name} के लिए {folder} बनाएँ? अगले अपडेट में इसकी फ़ाइलें डाउनलोड होंगी।',
-    report: 'पिछली रिपोर्ट',
     startup: 'शुरुआत में',
     manual: 'कोई कार्रवाई नहीं',
     autoCheck: 'ऐड-ऑन जाँचें',

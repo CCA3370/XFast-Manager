@@ -963,7 +963,6 @@ export default {
     skunkReadme: 'Lisez-moi',
     skunkReinstall:
       'Réinstaller les fichiers de ce canal. Les fichiers ignorés et ceux installés une seule fois sont conservés.',
-    skunkVerifyIntegrity: 'Vérifier l’intégrité',
     removeChannel: 'Supprimer le canal',
     removeChannelPrompt: 'Supprimer {channel} et revenir au canal principal ?',
     skunkChannel: 'Canal SkunkCrafts',

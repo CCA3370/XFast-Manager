@@ -2921,13 +2921,13 @@ async fn check_scenery_updates(
 }
 
 #[tauri::command]
-async fn get_skunk_local_details(
+async fn get_skunk_installed_notes(
     xplane_path: String,
     item_type: String,
     folder_name: String,
-) -> Result<skunk_updater::report::LocalDetails, String> {
+) -> Result<skunk_updater::DepotNotes, String> {
     tokio::task::spawn_blocking(move || {
-        skunk_updater::report::local_details(Path::new(&xplane_path), &item_type, &folder_name)
+        skunk_updater::installed_notes(Path::new(&xplane_path), &item_type, &folder_name)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -4687,7 +4687,7 @@ pub fn run() {
             build_addon_update_plan,
             scan_skunk_addons,
             cancel_skunk_operation,
-            get_skunk_local_details,
+            get_skunk_installed_notes,
             create_skunk_pack_member,
             set_skunk_custom_folder,
             set_skunk_online,
