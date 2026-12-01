@@ -2,6 +2,7 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
 import { startupAdMessages } from './startupAds.ts'
@@ -15,6 +16,7 @@ export default {
   settingsSetup: directoryMessages.ko,
   healthDetails: healthDetailMessages.ko,
   flightPlanDetails: flightPlanDetailMessages.ko,
+  flightPlanner: flightPlannerMessages.ko,
   flightPlans: {
     conflictTitle: '같은 이름의 비행 계획이 있습니다',
     conflictDescription:

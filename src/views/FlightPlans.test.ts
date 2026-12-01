@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { reactive, watch } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import FlightPlans from './FlightPlans.vue'
@@ -10,12 +10,14 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   stop: vi.fn(),
   listen: vi.fn(),
+  copy: vi.fn(),
   app: { xplanePath: '/sim' },
 }))
 vi.mock('@/components/FlightPlanRouteMap.vue', () => ({
   default: { template: '<div data-map-stub />' },
 }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
+vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText: mocks.copy }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: mocks.open }))
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
   getCurrentWebviewWindow: () => ({ onDragDropEvent: mocks.listen }),
@@ -49,6 +51,77 @@ beforeEach(() => {
 })
 
 describe('flight plan management', () => {
+  it('generates, previews, copies and exports the same route before refreshing the list', async () => {
+    const raw =
+      'I\n1100 Version\nCYCLE 2608\nADEP KAAA\nDEPRWY RW09\nSID DEPAR1\nADES KBBB\nDESRWY RW27\nSTAR ARRIV2\nNUMENR 4\n1 KAAA ADEP 1 0 0\n11 START DRCT 0 0 1\n11 END J1 0 0 5\n1 KBBB ADES 2 0 6\n'
+    const name = 'KAAAKBBB.1.fms'
+    let saved = false
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'generate_flight_plan' || command === 'read_flight_plan') return raw
+      if (command === 'export_generated_flight_plan') {
+        saved = true
+        return name
+      }
+      return saved ? [{ name, size: raw.length, modified: 1 }] : []
+    })
+    const wrapper = mount(FlightPlans, { attachTo: document.body })
+    await wrapper.get('header button').trigger('click')
+    expect(wrapper.get('button[type=submit]').element).toHaveProperty('disabled', true)
+    await wrapper.get('[name=departure]').setValue('kaaa')
+    await wrapper.get('[name=arrival]').setValue('KAAA')
+    expect(wrapper.get('button[type=submit]').element).toHaveProperty('disabled', true)
+    await wrapper.get('[name=arrival]').setValue('kbbb')
+    await wrapper.get('[type=range]').setValue('4')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.invoke).toHaveBeenCalledWith('generate_flight_plan', {
+      xplanePath: '/sim',
+      departure: 'KAAA',
+      arrival: 'KBBB',
+      preference: 4,
+    })
+    expect(mocks.invoke).not.toHaveBeenCalledWith('export_generated_flight_plan', expect.anything())
+    const dialog = new DOMWrapper(document.querySelector('dialog')!)
+    expect(dialog.get('[data-testid=route-text]').text()).toBe(
+      'KAAA DEPAR1 START J1 END ARRIV2 KBBB',
+    )
+    await dialog.get('[aria-label="flightPlanner.copyRoute"]').trigger('click')
+    expect(mocks.copy).toHaveBeenCalledWith('KAAA DEPAR1 START J1 END ARRIV2 KBBB')
+    await dialog.findAll('nav button')[3]!.trigger('click')
+    expect(dialog.get('pre').element.textContent).toBe(raw)
+    await dialog.get('footer button').trigger('click')
+    await flushPromises()
+    expect(mocks.invoke).toHaveBeenCalledWith('export_generated_flight_plan', {
+      xplanePath: '/sim',
+      content: raw,
+    })
+    expect(dialog.get('[role=status]').text()).toBe('flightPlanner.saved')
+    await dialog.get('header button').trigger('click')
+    await wrapper.get('section > button').trigger('click')
+    expect(wrapper.get('li').text()).toContain(name)
+    wrapper.unmount()
+  })
+
+  it('ignores a pending generated preview when the installation has changed', async () => {
+    let resolve!: (raw: string) => void
+    mocks.invoke.mockImplementation((command) =>
+      command === 'generate_flight_plan'
+        ? new Promise<string>((done) => (resolve = done))
+        : Promise.resolve([]),
+    )
+    const wrapper = mount(FlightPlans, { attachTo: document.body })
+    await wrapper.get('header button').trigger('click')
+    await wrapper.get('[name=departure]').setValue('KSEA')
+    await wrapper.get('[name=arrival]').setValue('KSFO')
+    await wrapper.get('form').trigger('submit')
+    reactive(mocks.app).xplanePath = '/other-sim'
+    resolve('I\n1100 Version\nNUMENR 0\n')
+    await flushPromises()
+    expect(document.querySelector('dialog')).toBeNull()
+    expect(wrapper.get('button[type=submit]').element).toHaveProperty('disabled', false)
+    wrapper.unmount()
+  })
+
   it('lists and searches plans without offering or registering imports', async () => {
     mocks.invoke.mockResolvedValue([
       { name: 'route.fms', size: 300, modified: 1 },
@@ -186,7 +259,7 @@ describe('flight plan management', () => {
   it('refreshes the list without importing files', async () => {
     const wrapper = mount(FlightPlans)
     await flushPromises()
-    await wrapper.get('button').trigger('click')
+    await wrapper.get('[data-testid="refresh-plans"]').trigger('click')
     await flushPromises()
     expect(
       mocks.invoke.mock.calls.filter(([command]) => command === 'list_flight_plans'),

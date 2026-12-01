@@ -209,6 +209,33 @@ export async function readPlan(root: string, name: string) {
   return parsePlan(await invoke<string>('read_flight_plan', { xplanePath: root, name }))
 }
 
+/** Flight-plan shorthand lists airway entry/exit fixes and keeps each direct leg explicit. */
+export function flightPlanRouteText(plan: PlanDetails): string {
+  const { ADEP, ADES, SID, STAR, SIDTRANS, STARTRANS } = plan.fields
+  if (plan.version !== 1100 || !ADEP || !ADES) return ''
+  const enroute = plan.points.slice(
+    plan.points[0]?.id === ADEP ? 1 : 0,
+    plan.points.at(-1)?.id === ADES ? -1 : undefined,
+  )
+  const tokens = [ADEP]
+  if (SID) tokens.push(SIDTRANS && SIDTRANS !== enroute[0]?.id ? `${SID}.${SIDTRANS}` : SID)
+  for (let i = 0; i < enroute.length; i++) {
+    const point = enroute[i]!
+    if (['DRCT', 'DCT', ''].includes(point.via)) {
+      if (i !== 0 || !SID) tokens.push('DCT')
+    } else {
+      if (enroute[i - 1]?.via !== point.via) tokens.push(point.via)
+      if (enroute[i + 1]?.via === point.via) continue
+    }
+    tokens.push(point.id)
+  }
+  if (STAR)
+    tokens.push(STARTRANS && STARTRANS !== enroute.at(-1)?.id ? `${STARTRANS}.${STAR}` : STAR)
+  else if (enroute.length || !SID) tokens.push('DCT')
+  tokens.push(ADES)
+  return tokens.join(' ')
+}
+
 /** Unwrap adjacent longitudes so dateline crossings follow the short route. */
 export function mapCoordinates(points: Waypoint[]): ([number, number] | null)[] {
   let previous: number | null = null

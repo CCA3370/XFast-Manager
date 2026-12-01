@@ -2,6 +2,7 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
 import { startupAdMessages } from './startupAds.ts'
@@ -15,6 +16,7 @@ export default {
   settingsSetup: directoryMessages.fr,
   healthDetails: healthDetailMessages.fr,
   flightPlanDetails: flightPlanDetailMessages.fr,
+  flightPlanner: flightPlannerMessages.fr,
   flightPlans: {
     conflictTitle: 'Le plan de vol existe déjà',
     conflictDescription:

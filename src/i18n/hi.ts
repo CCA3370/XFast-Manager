@@ -2,6 +2,7 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
 import { startupAdMessages } from './startupAds.ts'
@@ -15,6 +16,7 @@ export default {
   settingsSetup: directoryMessages.hi,
   healthDetails: healthDetailMessages.hi,
   flightPlanDetails: flightPlanDetailMessages.hi,
+  flightPlanner: flightPlannerMessages.hi,
   flightPlans: {
     conflictTitle: 'उड़ान योजना पहले से मौजूद है',
     conflictDescription:

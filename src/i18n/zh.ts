@@ -2,6 +2,7 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
 import { startupAdMessages } from './startupAds.ts'
@@ -15,6 +16,7 @@ export default {
   settingsSetup: directoryMessages.zh,
   healthDetails: healthDetailMessages.zh,
   flightPlanDetails: flightPlanDetailMessages.zh,
+  flightPlanner: flightPlannerMessages.zh,
   flightPlans: {
     conflictTitle: '飞行计划文件名冲突',
     conflictDescription:

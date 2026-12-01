@@ -1,0 +1,78 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
+import { flightPlanRouteText, type PlanDetails } from '@/services/flightPlanDetails'
+
+const props = defineProps<{ plan: PlanDetails }>()
+const { t } = useI18n()
+const route = computed(() => flightPlanRouteText(props.plan))
+const copyState = ref<'copy' | 'copied' | 'copyFailed'>('copy')
+const procedures = computed(() => [
+  { key: 'SID', airport: props.plan.fields.ADEP, runway: props.plan.fields.DEPRWY },
+  { key: 'STAR', airport: props.plan.fields.ADES, runway: props.plan.fields.DESRWY },
+])
+
+async function copyRoute() {
+  try {
+    await writeText(route.value)
+    copyState.value = 'copied'
+  } catch {
+    copyState.value = 'copyFailed'
+  }
+}
+</script>
+
+<template>
+  <section class="space-y-3">
+    <div class="grid gap-2 sm:grid-cols-2">
+      <div
+        v-for="p in procedures"
+        :key="p.key"
+        class="rounded-lg border-l-4 px-3 py-2"
+        :class="
+          p.key === 'SID'
+            ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/10'
+            : 'border-teal-500 bg-teal-50 dark:bg-teal-500/10'
+        "
+      >
+        <p class="text-xs font-semibold text-slate-600 dark:text-slate-300">
+          {{ p.airport }} · {{ p.key }}
+        </p>
+        <div class="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <strong v-if="plan.fields[p.key]" class="select-text font-mono text-lg">{{
+            plan.fields[p.key]
+          }}</strong>
+          <span v-else class="text-sm text-gray-500">{{ t('flightPlanner.noProcedure') }}</span>
+          <span v-if="p.runway" class="select-text font-mono text-sm">{{ p.runway }}</span>
+          <span
+            v-if="plan.fields[p.key + 'TRANS']"
+            class="select-text font-mono text-xs text-gray-600 dark:text-gray-300"
+          >
+            {{ p.key }}TRANS {{ plan.fields[p.key + 'TRANS'] }}
+          </span>
+        </div>
+      </div>
+    </div>
+    <div class="rounded-lg border border-gray-400/30 px-3 py-2">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="text-sm font-semibold">{{ t('flightPlanner.routeText') }}</h3>
+        <button
+          type="button"
+          class="rounded px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-500/10 dark:text-blue-300"
+          :aria-label="t('flightPlanner.copyRoute')"
+          @click="copyRoute"
+        >
+          <span aria-live="polite">{{ t('copy.' + copyState) }}</span>
+        </button>
+      </div>
+      <p
+        dir="ltr"
+        data-testid="route-text"
+        class="select-text break-words py-1 font-mono text-sm leading-relaxed"
+      >
+        {{ route }}
+      </p>
+    </div>
+  </section>
+</template>

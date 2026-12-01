@@ -3,18 +3,32 @@ import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import FlightPlanCharts from './FlightPlanCharts.vue'
+import FlightPlanRouteSummary from './FlightPlanRouteSummary.vue'
 import { enrichPlan, legs, type PlanDetails, type NavLookup } from '@/services/flightPlanDetails'
-const props = defineProps<{ name: string; root: string; plan: PlanDetails }>()
+const props = defineProps<{
+  name: string
+  root: string
+  plan: PlanDetails
+  closeDisabled?: boolean
+}>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const label = (key: string) => t(`flightPlanDetails.${key}`)
 const dialog = ref<HTMLDialogElement | null>(null)
 const plan = ref(props.plan)
 const tab = ref('route')
+const nativeRoute = computed(
+  () => plan.value.version === 1100 && plan.value.fields.ADEP && plan.value.fields.ADES,
+)
 const procedureFields = computed(() =>
   Object.fromEntries(
     Object.entries(plan.value.fields).filter(
-      ([key]) => !['ADEP', 'ADES', 'DEP', 'DES', 'CYCLE'].includes(key),
+      ([key]) =>
+        !['ADEP', 'ADES', 'DEP', 'DES', 'CYCLE'].includes(key) &&
+        !(
+          nativeRoute.value &&
+          ['DEPRWY', 'SID', 'SIDTRANS', 'DESRWY', 'STAR', 'STARTRANS'].includes(key)
+        ),
     ),
   ),
 )
@@ -69,7 +83,7 @@ onBeforeUnmount(() => {
       ref="dialog"
       aria-labelledby="flight-plan-detail-title"
       class="flight-detail m-auto w-[min(1100px,96vw)] max-w-none max-h-[92vh] rounded-xl border border-gray-300 bg-white p-0 text-gray-900 shadow-xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
-      @cancel.prevent="emit('close')"
+      @cancel.prevent="!closeDisabled && emit('close')"
     >
       <div class="flex max-h-[92vh] flex-col">
         <header
@@ -85,7 +99,8 @@ onBeforeUnmount(() => {
             </p>
           </div>
           <button
-            class="rounded-md border border-gray-400/30 px-3 py-1.5 text-sm"
+            :disabled="closeDisabled"
+            class="rounded-md border border-gray-400/30 px-3 py-1.5 text-sm disabled:opacity-50"
             @click="emit('close')"
           >
             {{ t('common.close') }}
@@ -127,6 +142,10 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="known.length !== routeLegs.length" class="text-sm text-amber-600">
               {{ label('partial') }}
+            </p>
+            <FlightPlanRouteSummary v-if="nativeRoute" :plan="plan" />
+            <p v-if="$slots.footer" class="text-xs text-gray-600 dark:text-gray-400">
+              {{ label('scope') }}
             </p>
             <dl
               v-if="Object.keys(procedureFields).length"
@@ -244,6 +263,12 @@ onBeforeUnmount(() => {
             </p>
           </details>
         </div>
+        <footer
+          v-if="$slots.footer"
+          class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-gray-400/20 px-5 py-3"
+        >
+          <slot name="footer" />
+        </footer>
       </div>
     </dialog>
     <!-- End inspector -->

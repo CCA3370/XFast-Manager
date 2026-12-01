@@ -7,6 +7,7 @@ import { useModalStore } from '@/stores/modal'
 import { getCurrentAiracCycle, getNavdataCycleStatus } from '@/utils/airac'
 import { readPlan, legs, type PlanDetails } from '@/services/flightPlanDetails'
 import FlightPlanDetailsModal from '@/components/FlightPlanDetailsModal.vue'
+import FlightPlanGenerator from '@/components/FlightPlanGenerator.vue'
 
 interface FlightPlan {
   name: string
@@ -16,6 +17,7 @@ interface FlightPlan {
 const { t } = useI18n()
 const { xplanePath: root, isCurrentRoot } = useXplaneViewRoot()
 const modal = useModalStore()
+const planning = ref(false)
 const plans = ref<FlightPlan[]>([])
 const expanded = ref<string | null>(null)
 const selected = ref<string | null>(null)
@@ -159,12 +161,21 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="p-6 space-y-4 text-gray-900 dark:text-gray-100">
+  <FlightPlanGenerator v-if="planning" @close="planning = false" @exported="refresh" />
+  <div v-else class="p-6 space-y-4 text-gray-900 dark:text-gray-100">
     <header class="flex flex-wrap items-center justify-between gap-3">
       <div class="min-w-0">
         <h1 class="text-2xl font-bold">{{ t('flightPlans.title') }}</h1>
         <p class="mt-1 text-sm text-gray-500">{{ t('flightPlans.description') }}</p>
       </div>
+      <button
+        v-if="root"
+        type="button"
+        class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+        @click="planning = true"
+      >
+        {{ t('flightPlanner.title') }}
+      </button>
     </header>
     <p v-if="!root">{{ t('flightPlans.selectPath') }}</p>
     <template v-else>
@@ -212,6 +223,7 @@ onBeforeUnmount(() => {
           </option>
         </select>
         <button
+          data-testid="refresh-plans"
           :disabled="busy"
           class="rounded-lg border border-gray-400/30 px-4 disabled:opacity-50"
           @click="refresh"
