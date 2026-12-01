@@ -1803,12 +1803,40 @@ pub fn open_livery_folder(
     Ok(())
 }
 
+#[derive(Default)]
+pub(crate) struct BatchCheckOptions {
+    default: skunk_updater::CheckOptions,
+    by_folder: HashMap<String, skunk_updater::CheckOptions>,
+}
+
+impl BatchCheckOptions {
+    pub(crate) fn new(
+        default: Option<skunk_updater::CheckOptions>,
+        by_folder: Option<HashMap<String, skunk_updater::CheckOptions>>,
+    ) -> Self {
+        Self {
+            default: default.unwrap_or_default(),
+            by_folder: by_folder.unwrap_or_default(),
+        }
+    }
+
+    fn for_folder(&self, folder: &str) -> skunk_updater::CheckOptions {
+        match self.by_folder.get(folder) {
+            Some(item) => skunk_updater::CheckOptions {
+                crc_workers: item.crc_workers.or(self.default.crc_workers),
+                ..*item
+            },
+            None => self.default,
+        }
+    }
+}
+
 /// Checks the currently selected depot for each aircraft.
 pub async fn check_aircraft_updates(
     xplane_path: &Path,
     aircraft: &mut [AircraftInfo],
     legacy_beta: &HashMap<String, bool>,
-    preferences: skunk_updater::CheckOptions,
+    preferences: &BatchCheckOptions,
 ) {
     if let Ok(client) = skunk_updater::update_client(Duration::from_secs(10)) {
         let client = &client;
@@ -1829,7 +1857,7 @@ pub async fn check_aircraft_updates(
                         "aircraft",
                         &item.folder_name,
                         legacy_beta.get(&item.folder_name).copied(),
-                        preferences,
+                        preferences.for_folder(&item.folder_name),
                     )
                     .await;
                     if let Ok(Some(check)) = &checked {
@@ -1870,7 +1898,7 @@ pub async fn check_plugins_updates(
     xplane_path: &Path,
     plugins: &mut [PluginInfo],
     legacy_beta: &HashMap<String, bool>,
-    preferences: skunk_updater::CheckOptions,
+    preferences: &BatchCheckOptions,
     check_migrations: bool,
 ) {
     let Ok(client) = skunk_updater::update_client(Duration::from_secs(10)) else {
@@ -1892,7 +1920,7 @@ pub async fn check_plugins_updates(
                     "plugin",
                     &item.folder_name,
                     legacy_beta.get(&item.folder_name).copied(),
-                    preferences,
+                    preferences.for_folder(&item.folder_name),
                 )
                 .await;
                 if let Ok(Some(check)) = &checked {
@@ -1921,7 +1949,7 @@ pub async fn check_scenery_updates(
     xplane_path: &Path,
     scenery: &mut [SceneryManagerEntry],
     legacy_beta: &HashMap<String, bool>,
-    preferences: skunk_updater::CheckOptions,
+    preferences: &BatchCheckOptions,
     check_migrations: bool,
 ) {
     let Ok(client) = skunk_updater::update_client(Duration::from_secs(10)) else {
@@ -1943,7 +1971,7 @@ pub async fn check_scenery_updates(
                     "scenery",
                     &item.folder_name,
                     legacy_beta.get(&item.folder_name).copied(),
-                    preferences,
+                    preferences.for_folder(&item.folder_name),
                 )
                 .await;
                 let migration = item
@@ -2716,6 +2744,39 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn batch_check_uses_default_crc_worker_count_for_items_without_an_override() {
+        use super::BatchCheckOptions;
+        use crate::skunk_updater::CheckOptions;
+
+        let default = CheckOptions {
+            crc_workers: Some(8),
+            ..Default::default()
+        };
+        let options = BatchCheckOptions::new(
+            Some(default),
+            Some(HashMap::from([
+                ("inherits".into(), CheckOptions::default()),
+                (
+                    "overrides".into(),
+                    CheckOptions {
+                        crc_workers: Some(1),
+                        ..Default::default()
+                    },
+                ),
+            ])),
+        );
+        assert_eq!(options.for_folder("inherits").crc_workers, Some(8));
+        assert_eq!(options.for_folder("overrides").crc_workers, Some(1));
+        assert_eq!(options.for_folder("missing").crc_workers, Some(8));
+        assert_eq!(
+            BatchCheckOptions::new(None, None)
+                .for_folder("missing")
+                .crc_workers,
+            None
+        );
+    }
+
+    #[test]
     fn detects_early_v4_cfg_in_aircraft_and_plugins() {
         let root = tempdir().unwrap();
         let aircraft = root.path().join("Aircraft/DemoPlane");
@@ -2808,7 +2869,13 @@ mod tests {
         aircraft[0].latest_version = Some("1.0r2".into());
         aircraft[0].has_update = true;
         let legacy_beta = HashMap::from([("DemoPlane".to_string(), false)]);
-        check_aircraft_updates(root.path(), &mut aircraft, &legacy_beta, Default::default()).await;
+        check_aircraft_updates(
+            root.path(),
+            &mut aircraft,
+            &legacy_beta,
+            &Default::default(),
+        )
+        .await;
         assert_eq!(aircraft[0].latest_version.as_deref(), Some("2.0b3"));
         assert!(!aircraft[0].has_update);
         assert!(request
@@ -2833,7 +2900,13 @@ mod tests {
         fs::remove_file(selected_channel).unwrap();
         aircraft[0].latest_version = Some("1.0r2".into());
         aircraft[0].has_update = true;
-        check_aircraft_updates(root.path(), &mut aircraft, &legacy_beta, Default::default()).await;
+        check_aircraft_updates(
+            root.path(),
+            &mut aircraft,
+            &legacy_beta,
+            &Default::default(),
+        )
+        .await;
         assert_eq!(aircraft[0].latest_version, None);
         assert!(!aircraft[0].has_update);
     }

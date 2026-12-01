@@ -70,6 +70,8 @@ pub struct SkunkUpdateOptions {
     #[serde(default)]
     pub expected_skunk_module: Option<String>,
     pub include_liveries: bool,
+    #[serde(default)]
+    pub item_liveries: Option<bool>,
     pub apply_blacklist: bool,
     #[serde(default)]
     pub preserve_installed_patches: Option<bool>,
@@ -829,7 +831,10 @@ fn build_plan_internal(
         }
     }
 
-    let aircraft_liveries = prepared.local.liveries.unwrap_or(options.include_liveries);
+    let aircraft_liveries = options
+        .item_liveries
+        .or(prepared.local.liveries)
+        .unwrap_or(options.include_liveries);
     let include_liveries = item_type != "aircraft"
         || (aircraft_liveries && !(options.fresh_install && options.preserve_liveries));
     let preserve_prefs = |rel: &str| {
@@ -1061,6 +1066,7 @@ pub(crate) fn update_client(timeout: Duration) -> Result<reqwest::Client> {
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct CheckOptions {
     pub include_liveries: bool,
+    pub item_liveries: Option<bool>,
     pub apply_blacklist: bool,
     pub preserve_installed_patches: bool,
     pub crc_workers: Option<usize>,
@@ -1069,6 +1075,7 @@ impl Default for CheckOptions {
     fn default() -> Self {
         Self {
             include_liveries: true,
+            item_liveries: None,
             apply_blacklist: true,
             preserve_installed_patches: true,
             crc_workers: None,
@@ -1095,6 +1102,7 @@ pub(crate) async fn check_local_version(
     let options = SkunkUpdateOptions {
         use_beta,
         include_liveries: preferences.include_liveries,
+        item_liveries: preferences.item_liveries,
         apply_blacklist: preferences.apply_blacklist,
         preserve_installed_patches: Some(preferences.preserve_installed_patches),
         crc_workers: preferences.crc_workers,
@@ -2653,6 +2661,200 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn batch_check_aircraft_options_follow_the_local_folder_and_official_livery_cfg() {
+        let crc = crc32fast::hash(b"official");
+        let server = TestHttpServer::start(Arc::new(move |request| {
+            let url = request.split_whitespace().nth(1)?.split('?').next()?;
+            Some(match url {
+                "/skunkcrafts_updater.cfg" => depot_config(request, "", "version|1\nprotocol|2"),
+                "/skunkcrafts_updater_manifest.txt" => test_response(
+                    200,
+                    format!("objects/model|{crc}|8\nliveries/new/paint|{crc}|8"),
+                ),
+                "/skunkcrafts_updater_blacklist.txt" => test_response(200, "retired.dat"),
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let root = xp.path();
+        let folders = [
+            "One/Demo",
+            "Two/Demo",
+            "Livery",
+            "Blacklist",
+            "Cfg",
+            "Saved",
+        ];
+        for folder in folders {
+            let target = root.join("Aircraft").join(folder);
+            write_fixture(
+                &target,
+                LOCAL_CFG_FILE,
+                &format!("name|Demo\nmodule|{}\nversion|1", server.base_url),
+            );
+            write_fixture(&target, "variant.acf", "aircraft");
+            write_fixture(&target, "objects/model", "official");
+            if !matches!(folder, "Livery" | "Cfg" | "Saved") {
+                write_fixture(&target, "liveries/new/paint", "official");
+            }
+        }
+        for folder in ["One/Demo", "Two/Demo"] {
+            install_test_patch(root, folder, &[("objects/model", "installed patch")]);
+        }
+        write_fixture(&root.join("Aircraft/Blacklist"), "retired.dat", "obsolete");
+
+        let aircraft = crate::management_index::scan_aircraft(root)
+            .unwrap()
+            .entries;
+        assert_eq!(aircraft.len(), folders.len());
+        for enabled in [true, false] {
+            set_liveries(root, "Cfg", !enabled).unwrap();
+            set_liveries(root, "Saved", !enabled).unwrap();
+            let saved_cfg = root.join("Aircraft/Saved").join(LOCAL_CFG_FILE);
+            let original_cfg = fs::read(&saved_cfg).unwrap();
+            let options = CheckOptions {
+                include_liveries: enabled,
+                item_liveries: None,
+                apply_blacklist: enabled,
+                preserve_installed_patches: enabled,
+                crc_workers: None,
+            };
+            let default = CheckOptions {
+                include_liveries: !enabled,
+                item_liveries: None,
+                apply_blacklist: !enabled,
+                preserve_installed_patches: !enabled,
+                crc_workers: Some(1),
+            };
+            // Only One/Demo opts in. The other Demo shares its depot, basename,
+            // and patch, and inherits the opposite preservation preference.
+            let by_folder = aircraft
+                .iter()
+                .filter(|item| item.folder_name.replace('\\', "/") != "Two/Demo")
+                .map(|item| {
+                    (
+                        item.folder_name.clone(),
+                        CheckOptions {
+                            item_liveries: (item.folder_name == "Saved").then_some(enabled),
+                            ..options
+                        },
+                    )
+                })
+                .collect();
+            let checked = crate::check_aircraft_updates(
+                root.to_str().unwrap().into(),
+                aircraft.clone(),
+                None,
+                None,
+                Some(default),
+                Some(by_folder),
+            )
+            .await
+            .unwrap();
+            for item in checked {
+                let folder = item.folder_name.replace('\\', "/");
+                let expected = match folder.as_str() {
+                    "One/Demo" | "Cfg" => !enabled,
+                    "Two/Demo" | "Livery" | "Blacklist" | "Saved" => enabled,
+                    _ => panic!("Unexpected checked folder: {folder}"),
+                };
+                assert_eq!(item.latest_version.as_deref(), Some("1"), "{folder}");
+                assert_eq!(item.has_update, expected, "{folder}, enabled={enabled}");
+            }
+            assert_eq!(fs::read(saved_cfg).unwrap(), original_cfg);
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_check_plugin_and_scenery_blacklists_use_their_own_folder_options() {
+        let server = TestHttpServer::start(Arc::new(|request| {
+            let url = request.split_whitespace().nth(1)?.split('?').next()?;
+            Some(match url {
+                "/skunkcrafts_updater.cfg" => depot_config(request, "", "version|1\nprotocol|2"),
+                "/skunkcrafts_updater_manifest.txt" => test_response(200, ""),
+                "/skunkcrafts_updater_blacklist.txt" => test_response(200, "retired.dat"),
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let folders = ["Custom", "Fallback"];
+        let mut scenery = Vec::new();
+        for folder in folders {
+            for base in ["Resources/plugins", "Custom Scenery"] {
+                let target = xp.path().join(base).join(folder);
+                write_fixture(
+                    &target,
+                    LOCAL_CFG_FILE,
+                    &format!("name|Shared package\nmodule|{}\nversion|1", server.base_url),
+                );
+                write_fixture(&target, "retired.dat", "obsolete");
+                if base == "Resources/plugins" {
+                    write_fixture(&target, "example.xpl", "plugin");
+                }
+            }
+            scenery.push(
+                serde_json::from_value(serde_json::json!({
+                    "folderName": folder, "category": "Library", "subPriority": 0, "enabled": true,
+                    "sortOrder": 0, "missingLibraries": [], "requiredLibraries": [],
+                    "version": "1", "updateUrl": server.base_url
+                }))
+                .unwrap(),
+            );
+        }
+        let root = xp.path().to_str().unwrap();
+        let plugins = crate::management_index::scan_plugins(xp.path())
+            .unwrap()
+            .entries;
+        assert_eq!(plugins.len(), folders.len());
+        let options = |apply_blacklist| CheckOptions {
+            apply_blacklist,
+            ..Default::default()
+        };
+        for enabled in [true, false] {
+            let checked_plugins = crate::check_plugins_updates(
+                root.into(),
+                plugins.clone(),
+                None,
+                None,
+                Some(options(!enabled)),
+                Some(HashMap::from([("Custom".into(), options(enabled))])),
+                None,
+            )
+            .await
+            .unwrap();
+            let checked_scenery = crate::check_scenery_updates(
+                root.into(),
+                scenery.clone(),
+                None,
+                None,
+                Some(options(enabled)),
+                Some(HashMap::from([("Custom".into(), options(!enabled))])),
+                None,
+            )
+            .await
+            .unwrap();
+            for item in checked_plugins {
+                assert_eq!(
+                    item.latest_version.as_deref(),
+                    Some("1"),
+                    "plugin {}",
+                    item.folder_name
+                );
+                assert_eq!(item.has_update, (item.folder_name == "Custom") == enabled);
+            }
+            for item in checked_scenery {
+                assert_eq!(
+                    item.latest_version.as_deref(),
+                    Some("1"),
+                    "scenery {}",
+                    item.folder_name
+                );
+                assert_eq!(item.has_update, (item.folder_name == "Custom") != enabled);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn patch_preservation_applies_to_checks_repairs_fresh_installs_and_blacklist() {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let downloads = requests.clone();
@@ -2900,7 +3102,7 @@ mod tests {
         assert!(plan.warnings.iter().any(|w| w.contains("recorded version")));
     }
     #[tokio::test]
-    async fn individual_aircraft_livery_choice_is_shared_with_the_list_and_the_official_cfg() {
+    async fn aircraft_livery_choice_uses_the_official_cfg_until_an_item_override_is_supplied() {
         let server = TestHttpServer::start(Arc::new(|request| {
             let path = request
                 .split_whitespace()
@@ -2911,12 +3113,14 @@ mod tests {
                 .unwrap();
             Some(match path {
                 "/skunkcrafts_updater.cfg" => depot_config(request, "", "version|1"),
-                "/skunkcrafts_updater_whitelist.txt" => {
-                    test_response(200, "liveries/new/paint.dat|0")
-                }
+                "/skunkcrafts_updater_whitelist.txt" => test_response(
+                    200,
+                    format!("liveries/new/paint.dat|{}", crc32fast::hash(b"paint")),
+                ),
                 "/skunkcrafts_updater_blacklist.txt" => {
                     test_response(200, "liveries/old/paint.dat")
                 }
+                "/liveries/new/paint.dat" => test_response(200, "paint"),
                 _ => test_response(404, ""),
             })
         }));
@@ -2965,6 +3169,26 @@ mod tests {
         let plan = plan().await.unwrap();
         assert_eq!(plan.add_files, ["liveries/new/paint.dat"]);
         assert_eq!(plan.delete_files, ["liveries/old/paint.dat"]);
+
+        for saved in [false, true] {
+            set_liveries(xp.path(), "Demo", !saved).unwrap();
+            let cfg_file = target.join(LOCAL_CFG_FILE);
+            let original_cfg = fs::read(&cfg_file).unwrap();
+            let mut options = update_options();
+            options.include_liveries = !saved;
+            options.item_liveries = Some(saved);
+            let plan = build_update_plan(xp.path(), "aircraft", "Demo", options.clone())
+                .await
+                .unwrap();
+            assert_eq!(plan.livery_updates, Some(saved));
+            assert_eq!(plan.has_update, saved);
+            execute_update(xp.path(), "aircraft", "Demo", options, None, None)
+                .await
+                .unwrap();
+            assert_eq!(target.join("liveries/new/paint.dat").is_file(), saved);
+            assert_eq!(target.join("liveries/old/paint.dat").is_file(), !saved);
+            assert_eq!(fs::read(cfg_file).unwrap(), original_cfg);
+        }
     }
 
     #[test]

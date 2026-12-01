@@ -2860,6 +2860,7 @@ async fn check_aircraft_updates(
     beta_folders: Option<Vec<String>>,
     stable_folders: Option<Vec<String>>,
     check_options: Option<skunk_updater::CheckOptions>,
+    item_check_options: Option<HashMap<String, skunk_updater::CheckOptions>>,
 ) -> Result<Vec<AircraftInfo>, String> {
     let legacy_beta = legacy_beta_preferences(beta_folders, stable_folders);
     let xplane_path = PathBuf::from(xplane_path);
@@ -2867,7 +2868,7 @@ async fn check_aircraft_updates(
         xplane_path.as_path(),
         &mut aircraft,
         &legacy_beta,
-        check_options.unwrap_or_default(),
+        &management_index::BatchCheckOptions::new(check_options, item_check_options),
     )
     .await;
     Ok(aircraft)
@@ -2880,6 +2881,7 @@ async fn check_plugins_updates(
     beta_folders: Option<Vec<String>>,
     stable_folders: Option<Vec<String>>,
     check_options: Option<skunk_updater::CheckOptions>,
+    item_check_options: Option<HashMap<String, skunk_updater::CheckOptions>>,
     check_migrations: Option<bool>,
 ) -> Result<Vec<PluginInfo>, String> {
     let legacy_beta = legacy_beta_preferences(beta_folders, stable_folders);
@@ -2888,7 +2890,7 @@ async fn check_plugins_updates(
         xplane_path.as_path(),
         &mut plugins,
         &legacy_beta,
-        check_options.unwrap_or_default(),
+        &management_index::BatchCheckOptions::new(check_options, item_check_options),
         check_migrations.unwrap_or(false),
     )
     .await;
@@ -2902,6 +2904,7 @@ async fn check_scenery_updates(
     beta_folders: Option<Vec<String>>,
     stable_folders: Option<Vec<String>>,
     check_options: Option<skunk_updater::CheckOptions>,
+    item_check_options: Option<HashMap<String, skunk_updater::CheckOptions>>,
     check_migrations: Option<bool>,
 ) -> Result<Vec<SceneryManagerEntry>, String> {
     let legacy_beta = legacy_beta_preferences(beta_folders, stable_folders);
@@ -2910,7 +2913,7 @@ async fn check_scenery_updates(
         xplane_path.as_path(),
         &mut scenery,
         &legacy_beta,
-        check_options.unwrap_or_default(),
+        &management_index::BatchCheckOptions::new(check_options, item_check_options),
         check_migrations.unwrap_or(false),
     )
     .await;
