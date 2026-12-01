@@ -9,6 +9,29 @@ vi.mock('@/components/FlightPlanRouteMap.vue', () => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 describe('flight plan diagrams', () => {
+  it('shows the geometric peak of a short direct flight even between sparse file waypoints', () => {
+    const plan = parsePlan('I\n1100 Version\nNUMENR 2\n1 AAAA ADEP 10 0 0\n1 BBBB ADES 10 0 1')
+    const chart = mount(FlightPlanCharts, {
+      props: {
+        points: plan.points,
+        vertical: {
+          cruiseAltitude: 35000,
+          peakAltitude: 9010,
+          climbEndNm: 30,
+          descentStartNm: 30,
+          totalNm: 60,
+        },
+      },
+    })
+    expect(chart.text()).toContain('flightPlanner.shortPeak')
+    expect(chart.findAll('circle title').map((e) => e.text())).toEqual([
+      'AAAA · 10 ft',
+      'TOC / TOD · 9010 ft',
+      'BBBB · 10 ft',
+    ])
+    expect(chart.findAll('line')).toHaveLength(2)
+    chart.unmount()
+  })
   it('shows the dateline route without drawing through unknown altitude', () => {
     const plan = parsePlan(
       'I\n1100 Version\nNUMENR 3\n11 A DRCT 10000 0 179\n11 B DRCT 0 0 -179\n11 C DRCT 12000 0 -178\n',

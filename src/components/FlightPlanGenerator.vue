@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { useXplaneViewRoot } from '@/composables/useXplaneViewRoot'
-import { parsePlan, type PlanDetails } from '@/services/flightPlanDetails'
+import { parsePlan, type GeneratedFlightPlan, type PlanDetails } from '@/services/flightPlanDetails'
 import FlightPlanDetailsModal from './FlightPlanDetailsModal.vue'
+import FlightPlanPreference from './FlightPlanPreference.vue'
 
 const emit = defineEmits<{ close: []; exported: [] }>()
 const { t } = useI18n()
@@ -12,53 +13,74 @@ const { xplanePath, isCurrentRoot } = useXplaneViewRoot()
 const departure = ref('')
 const arrival = ref('')
 const preference = ref(2)
-const levels = ['shortest', 'preferDistance', 'balanced', 'preferAirways', 'airways'] as const
+const cruiseAltitude = ref<number | ''>(35000)
+const altitudeValid = computed(
+  () =>
+    typeof cruiseAltitude.value === 'number' &&
+    Number.isInteger(cruiseAltitude.value) &&
+    cruiseAltitude.value >= 100 &&
+    cruiseAltitude.value <= 60000,
+)
 const valid = computed(
   () =>
     /^[a-z]{4}$/i.test(departure.value) &&
     /^[a-z]{4}$/i.test(arrival.value) &&
-    departure.value.toUpperCase() !== arrival.value.toUpperCase(),
+    departure.value.toUpperCase() !== arrival.value.toUpperCase() &&
+    altitudeValid.value,
 )
 const generating = ref(false)
 const exporting = ref(false)
 const error = ref('')
 const exportError = ref('')
 const savedName = ref('')
-const preview = shallowRef<PlanDetails | null>(null)
+const alternatives = shallowRef<PlanDetails[]>([])
+const preview = computed(() => alternatives.value[preference.value])
 const previewName = computed(() =>
   preview.value ? `${preview.value.fields.ADEP}${preview.value.fields.ADES}.fms` : '',
 )
+
+function generationError(e: unknown) {
+  const message = String(e)
+  if (message.startsWith('airportNotFound:')) {
+    return t('flightPlanner.airportNotFound', {
+      icao: message.slice('airportNotFound:'.length),
+    })
+  }
+  if (message.startsWith('belowAirport:'))
+    return t('flightPlanner.belowAirport', { altitude: message.slice('belowAirport:'.length) })
+  if (message === 'arincOverride') return t('flightPlanDetails.arincOverride')
+  if (['invalidRequest', 'invalidAltitude', 'noNavdata', 'invalidCycle'].includes(message))
+    return t('flightPlanner.' + message)
+  return message
+}
 
 async function generate() {
   if (!isCurrentRoot() || !valid.value || generating.value) return
   error.value = exportError.value = savedName.value = ''
   generating.value = true
   try {
-    const content = await invoke<string>('generate_flight_plan', {
+    const variants = await invoke<GeneratedFlightPlan[]>('generate_flight_plan', {
       xplanePath,
       departure: departure.value.toUpperCase(),
       arrival: arrival.value.toUpperCase(),
-      preference: preference.value,
+      cruiseAltitude: cruiseAltitude.value,
     })
-    if (isCurrentRoot()) preview.value = parsePlan(content)
+    if (isCurrentRoot())
+      alternatives.value = variants.map((v) => ({
+        ...parsePlan(v.content),
+        track: v.track,
+        profile: v.profile,
+      }))
   } catch (e) {
-    if (!isCurrentRoot()) return
-    const message = String(e)
-    if (message.startsWith('airportNotFound:')) {
-      error.value = t('flightPlanner.airportNotFound', {
-        icao: message.slice('airportNotFound:'.length),
-      })
-    } else if (message === 'arincOverride') {
-      error.value = t('flightPlanDetails.arincOverride')
-    } else if (['invalidRequest', 'noNavdata', 'invalidCycle'].includes(message)) {
-      error.value = t('flightPlanner.' + message)
-    } else {
-      error.value = message
-    }
+    if (isCurrentRoot()) error.value = generationError(e)
   } finally {
     generating.value = false
   }
 }
+
+watch(preference, () => {
+  savedName.value = exportError.value = ''
+})
 
 async function exportPlan() {
   if (!isCurrentRoot() || !preview.value || exporting.value) return
@@ -100,7 +122,7 @@ async function exportPlan() {
       class="space-y-6 rounded-xl border border-gray-400/30 bg-white p-5 dark:bg-gray-900"
       @submit.prevent="generate"
     >
-      <fieldset :disabled="generating" class="grid gap-4 sm:grid-cols-2">
+      <fieldset :disabled="generating" class="grid gap-4 sm:grid-cols-3">
         <label class="space-y-1.5">
           <span class="block text-sm font-semibold"
             >{{ t('flightPlanDetails.departure') }} ICAO</span
@@ -133,42 +155,27 @@ async function exportPlan() {
             class="w-full rounded-lg border border-gray-400/40 bg-transparent px-3 py-2 font-mono text-lg uppercase tracking-wide"
           />
         </label>
-      </fieldset>
-      <div class="space-y-3">
-        <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <label for="route-preference" class="text-sm font-semibold">{{
-            t('flightPlanner.preference')
-          }}</label>
-          <output
-            for="route-preference"
-            class="text-sm font-medium text-blue-700 dark:text-blue-300"
-            >{{ t('flightPlanner.' + levels[preference]) }} · {{ preference + 1 }}/5</output
+        <label class="space-y-1.5">
+          <span class="block text-sm font-semibold"
+            >{{ t('flightPlanner.cruiseAltitude') }} (ft)</span
           >
-        </div>
-        <input
-          id="route-preference"
-          v-model.number="preference"
-          :disabled="generating"
-          type="range"
-          min="0"
-          max="4"
-          step="1"
-          list="route-levels"
-          :aria-valuetext="t('flightPlanner.' + levels[preference])"
-          aria-describedby="route-preference-help"
-          class="block w-full cursor-pointer accent-blue-600"
-        />
-        <datalist id="route-levels">
-          <option v-for="(_, i) in levels" :key="i" :value="i" />
-        </datalist>
-        <div class="flex justify-between gap-3 text-xs text-gray-600 dark:text-gray-400">
-          <span>{{ t('flightPlanner.shortest') }}</span
-          ><span>{{ t('flightPlanner.airways') }}</span>
-        </div>
-        <p id="route-preference-help" class="text-sm text-gray-600 dark:text-gray-400">
-          {{ t('flightPlanner.preferenceHint') }}
-        </p>
-      </div>
+          <input
+            v-model.number="cruiseAltitude"
+            name="cruiseAltitude"
+            type="number"
+            min="100"
+            max="60000"
+            step="1"
+            required
+            :aria-invalid="!altitudeValid"
+            class="w-full rounded-lg border border-gray-400/40 bg-transparent px-3 py-2 font-mono text-lg"
+          />
+        </label>
+      </fieldset>
+      <p v-if="!altitudeValid" role="alert" class="text-sm text-red-600 dark:text-red-400">
+        {{ t('flightPlanner.invalidAltitude') }}
+      </p>
+      <FlightPlanPreference v-model="preference" :disabled="generating" />
       <p
         v-if="departure.length === 4 && departure.toUpperCase() === arrival.toUpperCase()"
         role="alert"
@@ -199,8 +206,11 @@ async function exportPlan() {
       :root="xplanePath"
       :plan="preview"
       :close-disabled="exporting"
-      @close="preview = null"
+      @close="alternatives = []"
     >
+      <template #controls>
+        <FlightPlanPreference v-model="preference" compact :disabled="exporting" />
+      </template>
       <template #footer>
         <div class="min-w-0 flex-1 text-sm">
           <p

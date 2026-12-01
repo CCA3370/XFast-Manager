@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import FlightPlanCharts from './FlightPlanCharts.vue'
 import FlightPlanRouteSummary from './FlightPlanRouteSummary.vue'
-import { enrichPlan, legs, type PlanDetails, type NavLookup } from '@/services/flightPlanDetails'
+import {
+  enrichPlan,
+  legs,
+  type PlanDetails,
+  type NavLookup,
+  type Waypoint,
+} from '@/services/flightPlanDetails'
 const props = defineProps<{
   name: string
   root: string
@@ -15,7 +21,9 @@ const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const label = (key: string) => t(`flightPlanDetails.${key}`)
 const dialog = ref<HTMLDialogElement | null>(null)
-const plan = ref(props.plan)
+const enriched = shallowRef<PlanDetails | null>(null)
+const plan = computed(() => enriched.value ?? props.plan)
+const track = computed(() => plan.value.track ?? plan.value.points)
 const tab = ref('route')
 const nativeRoute = computed(
   () => plan.value.version === 1100 && plan.value.fields.ADEP && plan.value.fields.ADES,
@@ -35,8 +43,7 @@ const procedureFields = computed(() =>
 const busy = ref(false)
 const lookup = ref<NavLookup | null>(null)
 const error = ref('')
-let disposed = false
-const routeLegs = computed(() => legs(plan.value.points))
+const routeLegs = computed(() => legs(track.value))
 const known = computed(() => routeLegs.value.flatMap((l) => (l.nm === null ? [] : [l.nm])))
 const total = computed(() => known.value.reduce((a, b) => a + b, 0))
 const stats = computed(() =>
@@ -48,32 +55,63 @@ const stats = computed(() =>
       }
     : null,
 )
-async function navigation() {
-  busy.value = true
-  error.value = ''
-  try {
-    const result = await invoke<NavLookup>('lookup_flight_plan_navigation', {
-      xplanePath: props.root,
-      identifiers: [...new Set(plan.value.points.map((p) => p.id))],
+watch(
+  [() => props.plan, () => props.root],
+  async ([source, root], _, onCleanup) => {
+    let current = true
+    onCleanup(() => {
+      current = false
     })
-    if (disposed) return
-    lookup.value = result
-    plan.value = enrichPlan(props.plan, result)
-  } catch {
-    if (!disposed) error.value = label('navFailed')
-  } finally {
+    enriched.value = null
+    lookup.value = null
+    error.value = ''
     busy.value = false
-  }
-}
+    if (source.track) return
+    let resolved = source
+    try {
+      if (
+        source.points.some((p) => [2, 3, 11].includes(p.kind) && (p.lat === null || p.lon === null))
+      ) {
+        busy.value = true
+        const result = await invoke<NavLookup>('lookup_flight_plan_navigation', {
+          xplanePath: root,
+          identifiers: [...new Set(source.points.map((p) => p.id))],
+        })
+        if (!current) return
+        lookup.value = result
+        resolved = enrichPlan(source, result)
+        enriched.value = resolved
+      }
+      const { fields, points } = resolved
+      if (
+        resolved.version === 1100 &&
+        (fields.SID || fields.STAR) &&
+        fields.CYCLE &&
+        fields.ADEP === points[0]?.id &&
+        fields.ADES === points.at(-1)?.id &&
+        points.length >= 2 &&
+        points.every((p) => p.lat !== null && p.lon !== null)
+      ) {
+        busy.value = true
+        const geometry = await invoke<Waypoint[]>('expand_flight_plan_procedures', {
+          xplanePath: root,
+          fields,
+          points,
+        })
+        if (current && geometry.length) enriched.value = { ...resolved, track: geometry }
+      }
+    } catch {
+      if (current) error.value = label('navFailed')
+    } finally {
+      if (current) busy.value = false
+    }
+  },
+  { immediate: true },
+)
 onMounted(() => {
   dialog.value?.showModal()
-  if (
-    plan.value.points.some((p) => [2, 3, 11].includes(p.kind) && (p.lat === null || p.lon === null))
-  )
-    void navigation()
 })
 onBeforeUnmount(() => {
-  disposed = true
   dialog.value?.close()
 })
 </script>
@@ -95,7 +133,7 @@ onBeforeUnmount(() => {
             </h2>
             <p class="mt-1 text-sm text-gray-500">
               <template v-if="plan.fields.CYCLE">AIRAC {{ plan.fields.CYCLE }} · </template>
-              {{ plan.points.length }} {{ label('waypoints') }}
+              {{ track.length }} {{ label('waypoints') }}
             </p>
           </div>
           <button
@@ -106,6 +144,12 @@ onBeforeUnmount(() => {
             {{ t('common.close') }}
           </button>
         </header>
+        <div
+          v-if="$slots.controls"
+          class="shrink-0 border-b border-gray-400/20 bg-slate-50 px-5 py-2 dark:bg-slate-800/50"
+        >
+          <slot name="controls" />
+        </div>
         <nav
           class="flex shrink-0 gap-1 overflow-x-auto border-b border-gray-400/20 px-5"
           :aria-label="label('details')"
@@ -115,7 +159,9 @@ onBeforeUnmount(() => {
             :key="item"
             class="whitespace-nowrap border-b-2 px-3 py-3 text-sm"
             :class="
-              tab === item ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500'
+              tab === item
+                ? 'border-blue-600 text-blue-700 dark:border-blue-400 dark:text-blue-300'
+                : 'border-transparent text-gray-500 dark:text-gray-400'
             "
             :aria-pressed="tab === item"
             @click="tab = item"
@@ -131,7 +177,7 @@ onBeforeUnmount(() => {
                   departure: plan.fields.ADEP || plan.fields.DEP || plan.points[0]?.id || '—',
                   destination: plan.fields.ADES || plan.fields.DES || plan.points.at(-1)?.id || '—',
                   distance: total.toFixed(1) + ' NM',
-                  waypoints: plan.points.length,
+                  waypoints: track.length,
                 }"
                 :key="key"
                 class="rounded-lg bg-gray-500/5 px-3 py-2"
@@ -144,7 +190,12 @@ onBeforeUnmount(() => {
               {{ label('partial') }}
             </p>
             <FlightPlanRouteSummary v-if="nativeRoute" :plan="plan" />
-            <p v-if="$slots.footer" class="text-xs text-gray-600 dark:text-gray-400">
+            <p
+              v-if="
+                !plan.track && !busy && (plan.fields.SID || plan.fields.STAR || plan.fields.APP)
+              "
+              class="text-xs text-gray-600 dark:text-gray-400"
+            >
               {{ label('scope') }}
             </p>
             <dl
@@ -156,7 +207,7 @@ onBeforeUnmount(() => {
                 <dd class="font-mono">{{ value }}</dd>
               </div>
             </dl>
-            <FlightPlanCharts :points="plan.points" />
+            <FlightPlanCharts :points="track" :vertical="plan.profile" />
             <div v-if="busy || lookup || error" class="border-t border-gray-400/20 pt-4 space-y-2">
               <p v-if="busy" class="text-sm text-gray-500">{{ t('common.loading') }}</p>
               <p v-if="error" role="alert" class="select-text text-sm text-red-600">{{ error }}</p>
@@ -221,18 +272,24 @@ onBeforeUnmount(() => {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr
-                    v-for="(point, i) in plan.points"
-                    :key="i"
-                    class="border-t border-gray-400/20"
-                  >
+                  <tr v-for="(point, i) in track" :key="i" class="border-t border-gray-400/20">
                     <td>{{ i + 1 }}</td>
                     <td>
                       <span class="font-mono">{{ point.id }}</span>
                       <p v-if="point.name" class="text-xs text-gray-500">{{ point.name }}</p>
                       <p v-if="point.source" class="text-xs text-gray-500">{{ point.source }}</p>
                     </td>
-                    <td>{{ point.via }}</td>
+                    <td
+                      :class="
+                        point.section === 'sid'
+                          ? 'text-teal-700 dark:text-teal-300'
+                          : point.section === 'star'
+                            ? 'text-amber-700 dark:text-amber-300'
+                            : ''
+                      "
+                    >
+                      {{ point.via }}
+                    </td>
                     <td>
                       {{ point.altitude === null ? '—' : point.altitude.toLocaleString() + ' ft' }}
                     </td>

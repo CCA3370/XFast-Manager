@@ -1,5 +1,14 @@
 export const flightPlannerMessages = {
   en: {
+    cruiseAltitude: 'Cruise altitude',
+    invalidAltitude: 'Enter a whole altitude from 100 to 60,000 ft.',
+    belowAirport: 'Cruise altitude must be at least {altitude} ft for these airports.',
+    shortPeak: 'Short route · peak {altitude} ft',
+    verticalHint:
+      'Climb and descent use 300 ft/NM. TOC and TOD give the distances from departure to the top of climb and start of descent.',
+    enroute: 'En route',
+    estimated: 'Estimated connection',
+    junction: 'Junction',
     preferenceHint:
       'Favor distance to shorten detours with direct legs (DCT). Favor airways to stay on published routes.',
     title: 'Generate flight plan',
@@ -23,6 +32,15 @@ export const flightPlannerMessages = {
     invalidCycle: 'The local navigation files must have the same readable AIRAC cycle.',
   },
   zh: {
+    cruiseAltitude: '巡航高度',
+    invalidAltitude: '请输入 100 至 60,000 英尺之间的整数高度。',
+    belowAirport: '巡航高度至少需要 {altitude} 英尺，才能覆盖两端机场标高。',
+    shortPeak: '航程较短，最高可达 {altitude} ft',
+    verticalHint:
+      '爬升和下降按每海里 300 英尺估算。TOC 和 TOD 分别表示从起点到爬升结束和开始下降的距离。',
+    enroute: '主航路',
+    estimated: '估算连接',
+    junction: '交接点',
     preferenceHint: '偏向距离会使用直飞航段（DCT）缩短绕行，偏向航路会优先沿已发布的航路飞行。',
     title: '生成飞行计划',
     description: '使用本地导航数据规划航线，按飞行方向选择跑道和进离场程序。',
@@ -44,6 +62,15 @@ export const flightPlannerMessages = {
     invalidCycle: '本地导航文件必须标明同一个 AIRAC 周期。',
   },
   de: {
+    cruiseAltitude: 'Reiseflughöhe',
+    invalidAltitude: 'Eine ganze Höhe von 100 bis 60.000 ft eingeben.',
+    belowAirport: 'Für diese Flugplätze sind mindestens {altitude} ft erforderlich.',
+    shortPeak: 'Kurze Strecke · maximal {altitude} ft',
+    verticalHint:
+      'Steig- und Sinkflug werden mit 300 ft/NM berechnet. TOC und TOD geben die Entfernungen ab Start bis zum Ende des Steigflugs und Beginn des Sinkflugs an.',
+    enroute: 'Streckenflug',
+    estimated: 'Geschätzte Verbindung',
+    junction: 'Übergang',
     preferenceHint:
       'Bei Streckenpriorität verkürzen Direktsegmente (DCT) Umwege. Mit Luftstraßenpriorität folgt der Plan veröffentlichten Routen.',
     title: 'Flugplan erstellen',
@@ -69,6 +96,15 @@ export const flightPlannerMessages = {
       'Die lokalen Navigationsdateien müssen denselben lesbaren AIRAC-Zyklus enthalten.',
   },
   fr: {
+    cruiseAltitude: 'Altitude de croisière',
+    invalidAltitude: 'Saisissez une altitude entière entre 100 et 60 000 ft.',
+    belowAirport: 'Ces aéroports nécessitent une altitude de croisière d’au moins {altitude} ft.',
+    shortPeak: 'Trajet court · maximum {altitude} ft',
+    verticalHint:
+      'La montée et la descente sont estimées à 300 ft/NM. TOC et TOD indiquent les distances depuis le départ jusqu’à la fin de la montée et au début de la descente.',
+    enroute: 'Tronçon en route',
+    estimated: 'Liaison estimée',
+    junction: 'Jonction',
     preferenceHint:
       'La priorité à la distance utilise des tronçons directs (DCT) pour réduire les détours. La priorité aux voies aériennes suit les routes publiées.',
     title: 'Générer un plan de vol',
@@ -93,6 +129,15 @@ export const flightPlannerMessages = {
     invalidCycle: 'Les fichiers de navigation locaux doivent indiquer le même cycle AIRAC.',
   },
   es: {
+    cruiseAltitude: 'Altitud de crucero',
+    invalidAltitude: 'Introduce una altitud entera entre 100 y 60 000 ft.',
+    belowAirport: 'Estos aeropuertos requieren una altitud de crucero de al menos {altitude} ft.',
+    shortPeak: 'Ruta corta · máximo {altitude} ft',
+    verticalHint:
+      'El ascenso y el descenso se estiman a 300 ft/NM. TOC y TOD indican la distancia desde la salida hasta el fin del ascenso y el inicio del descenso.',
+    enroute: 'En ruta',
+    estimated: 'Conexión estimada',
+    junction: 'Punto de enlace',
     preferenceHint:
       'La prioridad de distancia permite tramos directos (DCT) para acortar desvíos. La prioridad de aerovías sigue las rutas publicadas.',
     title: 'Generar plan de vuelo',
@@ -116,6 +161,15 @@ export const flightPlannerMessages = {
     invalidCycle: 'Los archivos de navegación locales deben indicar el mismo ciclo AIRAC.',
   },
   pt: {
+    cruiseAltitude: 'Altitude de cruzeiro',
+    invalidAltitude: 'Insira uma altitude inteira entre 100 e 60.000 ft.',
+    belowAirport: 'Estes aeroportos exigem uma altitude de cruzeiro de pelo menos {altitude} ft.',
+    shortPeak: 'Rota curta · máximo de {altitude} ft',
+    verticalHint:
+      'A subida e a descida são estimadas a 300 ft/NM. TOC e TOD indicam as distâncias desde a partida até o fim da subida e o início da descida.',
+    enroute: 'Em rota',
+    estimated: 'Ligação estimada',
+    junction: 'Junção',
     preferenceHint:
       'A prioridade de distância permite trechos diretos (DCT) para encurtar desvios. A prioridade de aerovias segue as rotas publicadas.',
     title: 'Gerar plano de voo',
@@ -139,6 +193,15 @@ export const flightPlannerMessages = {
     invalidCycle: 'Os arquivos de navegação locais devem indicar o mesmo ciclo AIRAC.',
   },
   ja: {
+    cruiseAltitude: '巡航高度',
+    invalidAltitude: '100～60,000 ft の整数を入力してください。',
+    belowAirport: 'この空港間では巡航高度を {altitude} ft 以上に設定してください。',
+    shortPeak: '短距離のため最高高度は {altitude} ft',
+    verticalHint:
+      '上昇・降下は 300 ft/NM で概算します。TOC と TOD は出発地点から上昇終了点と降下開始点までの距離です。',
+    enroute: '巡航経路',
+    estimated: '推定区間',
+    junction: '接続点',
     preferenceHint:
       '距離を優先すると直行区間（DCT）で迂回を減らし、航空路を優先すると公示された経路に沿って飛行します。',
     title: 'フライトプランを作成',
@@ -162,6 +225,15 @@ export const flightPlannerMessages = {
     invalidCycle: 'ローカル航法ファイルには同じ AIRAC サイクルが明記されている必要があります。',
   },
   ko: {
+    cruiseAltitude: '순항 고도',
+    invalidAltitude: '100~60,000 ft 사이의 정수 고도를 입력하세요.',
+    belowAirport: '이 공항의 순항 고도는 {altitude} ft 이상이어야 합니다.',
+    shortPeak: '단거리 노선 · 최고 {altitude} ft',
+    verticalHint:
+      '상승과 하강은 300 ft/NM 기준으로 계산합니다. TOC와 TOD는 출발점에서 상승 종료점과 하강 시작점까지의 거리입니다.',
+    enroute: '순항 항로',
+    estimated: '추정 연결 구간',
+    junction: '연결점',
     preferenceHint:
       '거리 우선은 직항 구간(DCT)으로 우회를 줄이고, 항로 우선은 공시된 항로를 따릅니다.',
     title: '비행 계획 생성',
@@ -185,6 +257,15 @@ export const flightPlannerMessages = {
     invalidCycle: '로컬 항법 파일에 동일한 AIRAC 주기가 명시되어야 합니다.',
   },
   ru: {
+    cruiseAltitude: 'Высота крейсерского полёта',
+    invalidAltitude: 'Введите целую высоту от 100 до 60 000 футов.',
+    belowAirport: 'Для этих аэродромов нужна высота не менее {altitude} футов.',
+    shortPeak: 'Короткий маршрут · максимум {altitude} футов',
+    verticalHint:
+      'Набор и снижение рассчитываются по 300 футов на морскую милю. TOC и TOD показывают расстояние от вылета до конца набора и начала снижения.',
+    enroute: 'Маршрут',
+    estimated: 'Расчётный участок',
+    junction: 'Точка перехода',
     preferenceHint:
       'Приоритет расстояния сокращает обходы за счёт прямых участков (DCT). Приоритет трасс ведёт по опубликованным маршрутам.',
     title: 'Создать план полёта',
@@ -208,6 +289,15 @@ export const flightPlannerMessages = {
     invalidCycle: 'Все локальные файлы навигации должны указывать один и тот же цикл AIRAC.',
   },
   ar: {
+    cruiseAltitude: 'ارتفاع التحليق',
+    invalidAltitude: 'أدخل ارتفاعًا صحيحًا بين 100 و60,000 قدم.',
+    belowAirport: 'يجب ألا يقل ارتفاع التحليق لهذين المطارين عن {altitude} قدم.',
+    shortPeak: 'مسار قصير · أقصى ارتفاع {altitude} قدم',
+    verticalHint:
+      'يُقدّر الصعود والهبوط بمعدل 300 قدم لكل ميل بحري. يبيّن TOC وTOD المسافة من نقطة المغادرة إلى نهاية الصعود وبداية الهبوط.',
+    enroute: 'المسار الرئيسي',
+    estimated: 'وصلة تقديرية',
+    junction: 'نقطة التقاء',
     preferenceHint:
       'تُقلل المقاطع المباشرة (DCT) الالتفاف عند تفضيل المسافة، بينما يعطي تفضيل الممرات الأولوية للمسارات المنشورة.',
     title: 'إنشاء خطة طيران',
@@ -231,6 +321,15 @@ export const flightPlannerMessages = {
     invalidCycle: 'يجب أن تحدد ملفات الملاحة المحلية دورة AIRAC واحدة يمكن قراءتها.',
   },
   hi: {
+    cruiseAltitude: 'क्रूज़ ऊँचाई',
+    invalidAltitude: '100 से 60,000 फ़ीट के बीच पूर्णांक ऊँचाई दर्ज करें।',
+    belowAirport: 'इन हवाई अड्डों के लिए क्रूज़ ऊँचाई कम से कम {altitude} फ़ीट होनी चाहिए।',
+    shortPeak: 'छोटा मार्ग · अधिकतम {altitude} फ़ीट',
+    verticalHint:
+      'चढ़ाई और उतराई का अनुमान 300 फ़ीट प्रति समुद्री मील से लगाया जाता है। TOC और TOD प्रस्थान से चढ़ाई के अंत और उतराई की शुरुआत तक की दूरियाँ हैं।',
+    enroute: 'मुख्य मार्ग',
+    estimated: 'अनुमानित खंड',
+    junction: 'जंक्शन',
     preferenceHint:
       'दूरी को प्राथमिकता देने पर सीधे खंड (DCT) चक्कर घटाते हैं। वायुमार्ग को प्राथमिकता देने पर प्रकाशित मार्गों का अधिक उपयोग होता है।',
     title: 'उड़ान योजना बनाएँ',

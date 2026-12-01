@@ -6,7 +6,8 @@ import * as L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { loadMapTile, type TileResult } from '@/services/mapTiles'
 import { smoothMapZoom } from '@/utils/smoothMapZoom'
-import { mapCoordinates, type Waypoint } from '@/services/flightPlanDetails'
+import type { Waypoint } from '@/services/flightPlanDetails'
+import { flightPlanDiagram, sectionColors, type MarkerRole } from '@/services/flightPlanDiagram'
 // Leaflet 1.9's gesture lifecycle keeps existing tile levels during a continuous
 // transform; public setView() would invalidate all tiles on every animation frame.
 type AnimatedMap = L.Map & {
@@ -83,12 +84,12 @@ let observer: ResizeObserver | undefined
 let sized = false
 let smooth: ReturnType<typeof smoothMapZoom> | undefined
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-const coordinates = computed(() =>
-  mapCoordinates(props.points).map((point) => (point ? L.latLng(point) : null)),
-)
+const diagram = computed(() => flightPlanDiagram(props.points))
+const sections = computed(() => [...new Set(diagram.value.lines.map((line) => line.section))])
+const hasEstimated = computed(() => diagram.value.lines.some((line) => line.estimated))
 function fit(animate = true) {
   smooth?.cancel()
-  const points = coordinates.value.filter((p) => p !== null)
+  const points = diagram.value.coords.filter((p) => p !== null)
   if (map && points.length)
     map.fitBounds(L.latLngBounds(points), {
       padding: [35, 35],
@@ -97,52 +98,147 @@ function fit(animate = true) {
       duration: 0.18,
     })
 }
+type LabelDirection = 'top' | 'bottom' | 'right' | 'left'
+const priority: Record<MarkerRole, number> = {
+  departure: 0,
+  destination: 0,
+  junction: 1,
+  transfer: 2,
+  turn: 3,
+  fix: 4,
+}
+const labels: {
+  layer: L.Marker | L.CircleMarker
+  at: L.LatLng
+  title: HTMLElement
+  rank: number
+  direction?: LabelDirection | 'hover'
+}[] = []
+function placeLabels() {
+  if (!map || !labels.length || map.getZoom() === undefined) return
+  const { x: width, y: height } = map.getSize()
+  const zoom = map.getZoom()
+  const occupied: L.Bounds[] = []
+  for (const label of labels) {
+    const pixel = map.latLngToContainerPoint(label.at)
+    const w = label.title.textContent!.length * 7 + 16,
+      h = 21
+    const offsets: [LabelDirection, number, number][] = [
+      ['top', -w / 2, -h - 12],
+      ['bottom', -w / 2, 12],
+      ['right', 12, -h / 2],
+      ['left', -w - 12, -h / 2],
+    ]
+    let direction: LabelDirection | 'hover' = 'hover'
+    if (label.rank <= 1 || zoom >= [0, 0, 7, 8, 11][label.rank]!) {
+      for (const [side, dx, dy] of offsets) {
+        const min = pixel.add([dx, dy]),
+          max = min.add([w, h])
+        const box = L.bounds(min, max)
+        if (
+          min.x < 1 ||
+          min.y < 1 ||
+          max.x >= width ||
+          max.y >= height ||
+          occupied.some((b) => b.intersects(box))
+        )
+          continue
+        occupied.push(box)
+        direction = side
+        break
+      }
+    }
+    if (direction === label.direction) continue
+    label.direction = direction
+    const offset: Record<LabelDirection | 'hover', [number, number]> = {
+      top: [0, -7],
+      bottom: [0, 7],
+      left: [-7, 0],
+      right: [7, 0],
+      hover: [0, -6],
+    }
+    label.layer.unbindTooltip().bindTooltip(label.title, {
+      permanent: direction !== 'hover',
+      direction: direction === 'hover' ? 'top' : direction,
+      offset: offset[direction],
+      className: 'flight-route-label',
+    })
+  }
+}
+let fittedAirports = ''
 function draw() {
   if (!map || !route) return
   route.clearLayers()
-  const valid = coordinates.value.filter((p) => p !== null)
-  if (!valid.length) map.setView([0, 0], 2)
-  let segment: L.LatLng[] = []
-  const finish = () => {
-    if (segment.length > 1) {
-      L.polyline(segment, { color: '#ffffff', weight: 6, opacity: 0.9, interactive: false }).addTo(
-        route!,
-      )
-      L.polyline(segment, { color: '#2563eb', weight: 3, opacity: 0.95, interactive: false }).addTo(
-        route!,
-      )
-    }
-    segment = []
+  labels.length = 0
+  const { lines, markers } = diagram.value
+  if (!markers.length) {
+    fittedAirports = ''
+    map.setView([0, 0], 2)
+    return
   }
-  coordinates.value.forEach((point, index) => {
-    if (!point) {
-      finish()
-      return
-    }
-    segment.push(point)
+  const stroke: L.PolylineOptions = {
+    smoothFactor: 0,
+    lineJoin: 'miter',
+    lineCap: 'butt',
+    interactive: false,
+  }
+  for (const line of lines) {
+    L.polyline(line.coords, { ...stroke, color: '#fff', weight: 6.5, opacity: 0.92 }).addTo(route)
+  }
+  for (const line of lines) {
+    L.polyline(line.coords, {
+      ...stroke,
+      color: sectionColors[line.section],
+      weight: 3.5,
+      opacity: 1,
+      className: 'flight-leg-' + line.section,
+      dashArray: line.estimated ? '6 5' : undefined,
+    }).addTo(route)
+  }
+  // Draw significant symbols last so ordinary fixes cannot cover a junction or airport.
+  for (const marker of [...markers].sort((a, b) => priority[b.role] - priority[a.role])) {
+    const at = L.latLng(marker.at)
     const title = document.createElement('span')
-    title.textContent = `${index + 1} · ${props.points[index]!.id}`
-    L.circleMarker(point, {
-      radius: index === 0 || index === props.points.length - 1 ? 5.5 : 4,
-      color: '#fff',
-      weight: 2,
-      fillColor:
-        index === 0 ? '#059669' : index === props.points.length - 1 ? '#d97706' : '#2563eb',
-      fillOpacity: 1,
-    })
-      .bindTooltip(title, {
-        permanent: props.points.length < 35,
-        direction: 'top',
-        offset: [0, -5],
-        className: 'flight-route-label',
+    title.textContent = marker.label
+    let layer: L.Marker | L.CircleMarker
+    const color = sectionColors[marker.section]
+    if (marker.role === 'fix' || marker.role === 'turn') {
+      const turn = marker.role === 'turn'
+      layer = L.circleMarker(at, {
+        radius: turn ? 4 : 2.3,
+        color: turn ? color : '#fff',
+        weight: turn ? 2.4 : 1,
+        fillColor: turn ? '#fff' : color,
+        fillOpacity: 1,
+        className: 'flight-point-' + marker.role,
       })
-      .addTo(route!)
-  })
-  finish()
-  route.eachLayer((layer) => {
-    if (layer instanceof L.CircleMarker) layer.bringToFront()
-  })
-  fit(false)
+    } else {
+      const symbol = document.createElement('span')
+      symbol.className = 'route-symbol ' + marker.role
+      symbol.style.setProperty('--route-color', color)
+      const size = priority[marker.role] === 0 ? 17 : 12
+      layer = L.marker(at, {
+        icon: L.divIcon({
+          html: symbol,
+          className: 'flight-map-marker',
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2],
+        }),
+        keyboard: false,
+        zIndexOffset: (3 - priority[marker.role]) * 1000,
+        alt: marker.label,
+      })
+    }
+    layer.addTo(route)
+    labels.push({ layer, at, title, rank: priority[marker.role] })
+  }
+  labels.sort((a, b) => a.rank - b.rank)
+  const airports = JSON.stringify([markers[0]!.at, markers.at(-1)!.at])
+  if (airports !== fittedAirports) {
+    fittedAirports = airports
+    fit(false)
+  }
+  placeLabels()
 }
 function networkOnline() {
   offline.value = false
@@ -169,6 +265,7 @@ onMounted(() => {
   tiles.addTo(map)
   route = L.layerGroup().addTo(map)
   L.control.scale({ imperial: false }).addTo(map)
+  map.on('zoomend moveend resize', placeLabels)
   draw()
   smooth = smoothMapZoom(
     {
@@ -245,6 +342,24 @@ function attribution(event: MouseEvent) {
       </div>
     </div>
     <div
+      v-if="sections.length"
+      class="route-legend flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300"
+    >
+      <span v-for="section in sections" :key="section"
+        ><i class="legend-line" :style="{ borderColor: sectionColors[section] }" />{{
+          section === 'enroute' ? t('flightPlanner.enroute') : section.toUpperCase()
+        }}</span
+      >
+      <span v-if="hasEstimated"
+        ><i class="legend-line border-dashed" />{{ t('flightPlanner.estimated') }}</span
+      >
+      <span><b aria-hidden="true">▲</b>{{ t('flightPlanDetails.departure') }}</span>
+      <span><b aria-hidden="true">■</b>{{ t('flightPlanDetails.destination') }}</span>
+      <span v-if="diagram.markers.some((m) => m.role === 'junction' || m.role === 'transfer')"
+        ><b aria-hidden="true">◇</b>{{ t('flightPlanner.junction') }}</span
+      >
+    </div>
+    <div
       ref="host"
       class="route-map rounded-lg border border-gray-400/20"
       role="region"
@@ -270,6 +385,48 @@ function attribution(event: MouseEvent) {
   height: clamp(280px, 42vh, 420px);
   z-index: 0;
   background: #e5edf3;
+}
+.route-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.legend-line {
+  width: 1.1rem;
+  border-top-width: 3px;
+}
+.route-map :deep(.route-symbol) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  background: var(--route-color);
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px var(--route-color);
+}
+.route-map :deep(.departure) {
+  border: 0;
+  background: white;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.route-map :deep(.departure::after) {
+  content: '';
+  position: absolute;
+  inset: 3px 3px 2px;
+  background: var(--route-color);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.route-map :deep(.destination) {
+  border-radius: 2px;
+}
+.route-map :deep(.junction),
+.route-map :deep(.transfer) {
+  transform: rotate(45deg) scale(0.85);
+}
+.route-map :deep(.transfer) {
+  background: white;
+  border-color: var(--route-color);
+  box-shadow: 0 0 0 1.5px white;
 }
 .route-map,
 .route-map :deep(*) {

@@ -3,6 +3,7 @@ import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { reactive, watch } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import FlightPlans from './FlightPlans.vue'
+import { parsePlan } from '@/services/flightPlanDetails'
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -50,6 +51,20 @@ beforeEach(() => {
   mocks.invoke.mockResolvedValue([])
 })
 
+function generated(raw: string) {
+  return {
+    content: raw,
+    track: parsePlan(raw).points,
+    profile: {
+      cruiseAltitude: 31000,
+      peakAltitude: 31000,
+      climbEndNm: 100,
+      descentStartNm: 260,
+      totalNm: 360,
+    },
+  }
+}
+
 describe('flight plan management', () => {
   it('generates, previews, copies and exports the same route before refreshing the list', async () => {
     const raw =
@@ -57,7 +72,8 @@ describe('flight plan management', () => {
     const name = 'KAAAKBBB.1.fms'
     let saved = false
     mocks.invoke.mockImplementation(async (command: string) => {
-      if (command === 'generate_flight_plan' || command === 'read_flight_plan') return raw
+      if (command === 'generate_flight_plan') return Array.from({ length: 5 }, () => generated(raw))
+      if (command === 'read_flight_plan') return raw
       if (command === 'export_generated_flight_plan') {
         saved = true
         return name
@@ -75,6 +91,9 @@ describe('flight plan management', () => {
     await arrival.setValue('KAAA')
     expect(wrapper.get('button[type=submit]').element).toHaveProperty('disabled', true)
     await arrival.setValue('kbbb')
+    await wrapper.get('[name=cruiseAltitude]').setValue('70000')
+    expect(wrapper.get('button[type=submit]').element).toHaveProperty('disabled', true)
+    await wrapper.get('[name=cruiseAltitude]').setValue('31000')
     await wrapper.get('[type=range]').setValue('4')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -82,7 +101,7 @@ describe('flight plan management', () => {
       xplanePath: '/sim',
       departure: 'KAAA',
       arrival: 'KBBB',
-      preference: 4,
+      cruiseAltitude: 31000,
     })
     expect(mocks.invoke).not.toHaveBeenCalledWith('export_generated_flight_plan', expect.anything())
     const dialog = new DOMWrapper(document.querySelector('dialog')!)
@@ -103,6 +122,47 @@ describe('flight plan management', () => {
     await dialog.get('header button').trigger('click')
     await wrapper.get('section > button').trigger('click')
     expect(wrapper.get('li').text()).toContain(name)
+    wrapper.unmount()
+  })
+
+  it('switches all five previews instantly, keeps the selected tab and exports the displayed route', async () => {
+    const raw = (id: string) =>
+      `I\n1100 Version\nCYCLE 2612\nADEP KSEA\nADES KSFO\nNUMENR 3\n1 KSEA ADEP 400 47 -122\n11 ${id} DRCT 31000 42 -122\n1 KSFO ADES 13 37 -122\n`
+    mocks.invoke.mockImplementation(async (cmd) => {
+      if (cmd === 'generate_flight_plan')
+        return ['FIRST', 'SECOND', 'THIRD', 'FOURTH', 'LATEST'].map((id) => generated(raw(id)))
+      return cmd === 'export_generated_flight_plan' ? 'KSEAKSFO.fms' : []
+    })
+    const wrapper = mount(FlightPlans, { attachTo: document.body })
+    await wrapper.get('header button').trigger('click')
+    await wrapper.get('[name=departure]').setValue('KSEA')
+    await wrapper.get('[name=arrival]').setValue('KSFO')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const dialog = new DOMWrapper(document.querySelector('dialog')!)
+    const slider = dialog.get('input[type=range]')
+    const save = dialog.get('footer button')
+    await dialog.findAll('nav button')[3]!.trigger('click')
+    await slider.setValue('0')
+    expect(dialog.get('pre').text()).toContain('FIRST')
+    await slider.setValue('1')
+    expect(dialog.get('pre').text()).toContain('SECOND')
+    await slider.setValue('2')
+    expect(dialog.get('pre').text()).toContain('THIRD')
+    await slider.setValue('3')
+    expect(dialog.get('pre').text()).toContain('FOURTH')
+    await slider.setValue('4')
+    expect(mocks.invoke.mock.calls.filter(([c]) => c === 'generate_flight_plan')).toHaveLength(1)
+    expect(save.element).toHaveProperty('disabled', false)
+    expect(dialog.get('pre').text()).toContain('LATEST')
+    await dialog.findAll('nav button')[0]!.trigger('click')
+    await dialog.get('[aria-label="flightPlanner.copyRoute"]').trigger('click')
+    expect(mocks.copy).toHaveBeenCalledWith('KSEA DCT LATEST DCT KSFO')
+    await save.trigger('click')
+    expect(mocks.invoke).toHaveBeenCalledWith('export_generated_flight_plan', {
+      xplanePath: '/sim',
+      content: raw('LATEST'),
+    })
     wrapper.unmount()
   })
 

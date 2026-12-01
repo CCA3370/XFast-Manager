@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { flightPlanRouteText, type PlanDetails } from '@/services/flightPlanDetails'
@@ -7,18 +7,23 @@ import { flightPlanRouteText, type PlanDetails } from '@/services/flightPlanDeta
 const props = defineProps<{ plan: PlanDetails }>()
 const { t } = useI18n()
 const route = computed(() => flightPlanRouteText(props.plan))
+const tokens = computed(() => route.value.split(' '))
 const copyState = ref<'copy' | 'copied' | 'copyFailed'>('copy')
+watch(route, () => {
+  copyState.value = 'copy'
+})
 const procedures = computed(() => [
   { key: 'SID', airport: props.plan.fields.ADEP, runway: props.plan.fields.DEPRWY },
   { key: 'STAR', airport: props.plan.fields.ADES, runway: props.plan.fields.DESRWY },
 ])
 
 async function copyRoute() {
+  const text = route.value
   try {
-    await writeText(route.value)
-    copyState.value = 'copied'
+    await writeText(text)
+    if (route.value === text) copyState.value = 'copied'
   } catch {
-    copyState.value = 'copyFailed'
+    if (route.value === text) copyState.value = 'copyFailed'
   }
 }
 </script>
@@ -32,8 +37,8 @@ async function copyRoute() {
         class="rounded-lg border-l-4 px-3 py-2"
         :class="
           p.key === 'SID'
-            ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/10'
-            : 'border-teal-500 bg-teal-50 dark:bg-teal-500/10'
+            ? 'border-teal-600 bg-teal-50 dark:bg-teal-500/10'
+            : 'border-amber-600 bg-amber-50 dark:bg-amber-500/10'
         "
       >
         <p class="text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -59,7 +64,7 @@ async function copyRoute() {
         <h3 class="text-sm font-semibold">{{ t('flightPlanner.routeText') }}</h3>
         <button
           type="button"
-          class="rounded px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-500/10 dark:text-blue-300"
+          class="rounded px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-500/10 disabled:opacity-50 dark:text-blue-300"
           :aria-label="t('flightPlanner.copyRoute')"
           @click="copyRoute"
         >
@@ -69,9 +74,20 @@ async function copyRoute() {
       <p
         dir="ltr"
         data-testid="route-text"
-        class="select-text break-words py-1 font-mono text-sm leading-relaxed"
+        class="select-text break-words py-1 font-mono text-sm leading-relaxed text-blue-800 dark:text-blue-200"
       >
-        {{ route }}
+        <span
+          v-for="(token, i) in tokens"
+          :key="i"
+          :class="
+            i === 1 && plan.fields.SID
+              ? 'font-semibold text-teal-700 dark:text-teal-300'
+              : i === tokens.length - 2 && plan.fields.STAR
+                ? 'font-semibold text-amber-700 dark:text-amber-300'
+                : ''
+          "
+          >{{ token + (i + 1 < tokens.length ? ' ' : '') }}</span
+        >
       </p>
     </div>
   </section>

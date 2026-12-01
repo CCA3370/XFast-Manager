@@ -9,6 +9,20 @@ export interface Waypoint {
   lon: number | null
   source?: string
   name?: string
+  section?: 'sid' | 'enroute' | 'star'
+  estimated?: boolean
+}
+export interface VerticalProfile {
+  cruiseAltitude: number
+  peakAltitude: number
+  climbEndNm: number
+  descentStartNm: number
+  totalNm: number
+}
+export interface GeneratedFlightPlan {
+  content: string
+  track: Waypoint[]
+  profile: VerticalProfile
 }
 export interface PlanDetails {
   raw: string
@@ -16,6 +30,8 @@ export interface PlanDetails {
   fields: Record<string, string>
   points: Waypoint[]
   issues: string[]
+  track?: Waypoint[]
+  profile?: VerticalProfile
 }
 export interface NavPoint {
   kind: number
@@ -213,10 +229,9 @@ export async function readPlan(root: string, name: string) {
 export function flightPlanRouteText(plan: PlanDetails): string {
   const { ADEP, ADES, SID, STAR, SIDTRANS, STARTRANS } = plan.fields
   if (plan.version !== 1100 || !ADEP || !ADES) return ''
-  const enroute = plan.points.slice(
-    plan.points[0]?.id === ADEP ? 1 : 0,
-    plan.points.at(-1)?.id === ADES ? -1 : undefined,
-  )
+  const enroute = plan.points
+    .slice(plan.points[0]?.id === ADEP ? 1 : 0, plan.points.at(-1)?.id === ADES ? -1 : undefined)
+    .filter((p) => !(p.kind === 28 && ['TOC', 'TOD', 'TOCTD'].includes(p.id)))
   const tokens = [ADEP]
   if (SID) tokens.push(SIDTRANS && SIDTRANS !== enroute[0]?.id ? `${SID}.${SIDTRANS}` : SID)
   for (let i = 0; i < enroute.length; i++) {

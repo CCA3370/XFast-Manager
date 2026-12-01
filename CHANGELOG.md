@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Flight Plan Generator** - Plan a flight between two airports using your installed navigation data. Choose how closely to follow airways, preview the selected departure and arrival procedures, copy the route, and export it to X-Plane. Existing flight plans are kept when you export again.
+- **Flight Plan Generator** - Plan flights using your installed navigation data and a cruise altitude of your choice. Adjust the balance between direct legs and airways in the preview, see departure and arrival procedures in distinct colors, and review the climb, cruise and descent profile. Copy the route or export it with waypoint altitudes to X-Plane. Exporting again keeps your existing plans.
 - **Aircraft Patch Management** - Right-click an aircraft to see its installed patches and affected files, restore saved originals, or remove a patch record. You can choose which patches to protect. Each SkunkCrafts update item remembers whether to keep installed patches, include liveries, and delete files retired by the publisher.
 - **Aircraft and Plugin Names** - SkunkCrafts products show their saved publisher names as soon as the management list opens, including offline.
 - **SkunkCrafts Update Channels** - Choose Main or a named channel, read its release notes and preview its file changes.
