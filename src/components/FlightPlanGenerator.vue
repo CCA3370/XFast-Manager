@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { useElementSize, useLocalStorage } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { useXplaneViewRoot } from '@/composables/useXplaneViewRoot'
@@ -12,7 +13,21 @@ const { t } = useI18n()
 const { xplanePath, isCurrentRoot } = useXplaneViewRoot()
 const departure = ref('')
 const arrival = ref('')
-const preference = ref(2)
+const preference = useLocalStorage<number>('xfast.flightPlan.routePreference', 2, {
+  flush: 'sync',
+  writeDefaults: false,
+  serializer: { read: (value) => (/^[0-4]$/.test(value) ? Number(value) : 2), write: String },
+})
+const viewport = useElementSize(useTemplateRef('plannerViewport'))
+const formPage = useElementSize(useTemplateRef('plannerPage'), undefined, { box: 'border-box' })
+const formScale = computed(() =>
+  viewport.width.value && viewport.height.value && formPage.width.value && formPage.height.value
+    ? Math.min(
+        viewport.width.value / formPage.width.value,
+        viewport.height.value / formPage.height.value,
+      )
+    : 1,
+)
 const altitudeInput = ref('35000')
 const cruiseAltitudeFeet = computed(() => {
   const text = altitudeInput.value.trim()
@@ -104,108 +119,114 @@ async function exportPlan() {
 </script>
 
 <template>
-  <section class="mx-auto max-w-3xl space-y-5 p-6 text-gray-900 dark:text-gray-100">
-    <button
-      type="button"
-      class="text-sm font-medium text-blue-700 hover:underline dark:text-blue-300"
-      @click="emit('close')"
+  <div ref="plannerViewport" class="relative h-full w-full overflow-clip">
+    <section
+      ref="plannerPage"
+      class="absolute top-0 left-1/2 w-[46rem] origin-top space-y-5 p-6 text-gray-900 dark:text-gray-100"
+      :style="{ transform: `translateX(-50%) scale(${formScale})` }"
     >
-      <span aria-hidden="true">‹</span> {{ t('flightPlans.title') }}
-    </button>
-    <header>
-      <h1 class="text-2xl font-bold">{{ t('flightPlanner.title') }}</h1>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-        {{ t('flightPlanner.description') }}
-      </p>
-    </header>
-    <form
-      class="space-y-6 rounded-xl border border-gray-400/30 bg-white p-5 dark:bg-gray-900"
-      @submit.prevent="generate"
-    >
-      <fieldset :disabled="generating" class="grid gap-4 sm:grid-cols-3">
-        <label class="space-y-1.5">
-          <span class="block text-sm font-semibold"
-            >{{ t('flightPlanDetails.departure') }} ICAO</span
-          >
-          <input
-            v-model.trim="departure"
-            name="departure"
-            required
-            maxlength="4"
-            pattern="[A-Za-z]{4}"
-            autocomplete="off"
-            autocapitalize="characters"
-            spellcheck="false"
-            class="w-full rounded-lg border border-gray-400/40 bg-transparent px-3 py-2 font-mono text-lg uppercase tracking-wide"
-          />
-        </label>
-        <label class="space-y-1.5">
-          <span class="block text-sm font-semibold"
-            >{{ t('flightPlanDetails.destination') }} ICAO</span
-          >
-          <input
-            v-model.trim="arrival"
-            name="arrival"
-            required
-            maxlength="4"
-            pattern="[A-Za-z]{4}"
-            autocomplete="off"
-            autocapitalize="characters"
-            spellcheck="false"
-            class="w-full rounded-lg border border-gray-400/40 bg-transparent px-3 py-2 font-mono text-lg uppercase tracking-wide"
-          />
-        </label>
-        <label class="space-y-1.5">
-          <span class="block text-sm font-semibold"
-            >{{ t('flightPlanner.cruiseAltitude') }} (ft / FL)</span
-          >
-          <input
-            v-model="altitudeInput"
-            name="cruiseAltitude"
-            type="text"
-            placeholder="35000 / FL350"
-            autocomplete="off"
-            spellcheck="false"
-            required
-            :aria-invalid="cruiseAltitudeFeet === null"
-            :aria-describedby="cruiseAltitudeFeet === null ? 'flight-altitude-error' : undefined"
-            class="w-full rounded-lg border border-gray-400/40 bg-transparent px-3 py-2 font-mono text-lg"
-          />
-        </label>
-      </fieldset>
-      <p
-        v-if="cruiseAltitudeFeet === null"
-        id="flight-altitude-error"
-        role="alert"
-        class="text-sm text-red-600 dark:text-red-400"
+      <button
+        type="button"
+        class="text-sm font-medium text-blue-700 hover:underline dark:text-blue-300"
+        @click="emit('close')"
       >
-        {{ t('flightPlanner.invalidAltitude') }}
-      </p>
-      <FlightPlanPreference v-model="preference" :disabled="generating" />
-      <p
-        v-if="departure.length === 4 && departure.toUpperCase() === arrival.toUpperCase()"
-        role="alert"
-        class="text-sm text-red-600 dark:text-red-400"
+        <span aria-hidden="true">‹</span> {{ t('flightPlans.title') }}
+      </button>
+      <header>
+        <h1 class="text-2xl font-bold">{{ t('flightPlanner.title') }}</h1>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          {{ t('flightPlanner.description') }}
+        </p>
+      </header>
+      <form
+        class="space-y-6 rounded-xl border border-gray-400/30 bg-white p-5 dark:bg-gray-900"
+        @submit.prevent="generate"
       >
-        {{ t('flightPlanner.invalidRequest') }}
-      </p>
-      <p
-        v-if="error"
-        role="alert"
-        class="select-text break-words text-sm text-red-600 dark:text-red-400"
-      >
-        {{ error }}
-      </p>
-      <div class="flex justify-end border-t border-gray-400/20 pt-4">
-        <button
-          type="submit"
-          :disabled="!valid || generating"
-          class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+        <fieldset :disabled="generating" class="grid grid-cols-3 gap-4">
+          <label class="space-y-1.5">
+            <span class="block text-sm font-semibold"
+              >{{ t('flightPlanDetails.departure') }} ICAO</span
+            >
+            <input
+              v-model.trim="departure"
+              name="departure"
+              required
+              maxlength="4"
+              pattern="[A-Za-z]{4}"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              class="w-full rounded-lg border border-gray-400/40 bg-transparent px-3 py-2 font-mono text-lg uppercase tracking-wide"
+            />
+          </label>
+          <label class="space-y-1.5">
+            <span class="block text-sm font-semibold"
+              >{{ t('flightPlanDetails.destination') }} ICAO</span
+            >
+            <input
+              v-model.trim="arrival"
+              name="arrival"
+              required
+              maxlength="4"
+              pattern="[A-Za-z]{4}"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              class="w-full rounded-lg border border-gray-400/40 bg-transparent px-3 py-2 font-mono text-lg uppercase tracking-wide"
+            />
+          </label>
+          <label class="space-y-1.5">
+            <span class="block text-sm font-semibold"
+              >{{ t('flightPlanner.cruiseAltitude') }} (ft / FL)</span
+            >
+            <input
+              v-model="altitudeInput"
+              name="cruiseAltitude"
+              type="text"
+              placeholder="35000 / FL350"
+              autocomplete="off"
+              spellcheck="false"
+              required
+              :aria-invalid="cruiseAltitudeFeet === null"
+              :aria-describedby="cruiseAltitudeFeet === null ? 'flight-altitude-error' : undefined"
+              class="w-full rounded-lg border border-gray-400/40 bg-transparent px-3 py-2 font-mono text-lg"
+            />
+          </label>
+        </fieldset>
+        <p
+          v-if="cruiseAltitudeFeet === null"
+          id="flight-altitude-error"
+          role="alert"
+          class="text-sm text-red-600 dark:text-red-400"
         >
-          {{ generating ? t('common.loading') : t('flightPlanner.generate') }}
-        </button>
-      </div>
-    </form>
+          {{ t('flightPlanner.invalidAltitude') }}
+        </p>
+        <FlightPlanPreference v-model="preference" :disabled="generating" />
+        <p
+          v-if="departure.length === 4 && departure.toUpperCase() === arrival.toUpperCase()"
+          role="alert"
+          class="text-sm text-red-600 dark:text-red-400"
+        >
+          {{ t('flightPlanner.invalidRequest') }}
+        </p>
+        <p
+          v-if="error"
+          role="alert"
+          class="select-text break-words text-sm text-red-600 dark:text-red-400"
+        >
+          {{ error }}
+        </p>
+        <div class="flex justify-end border-t border-gray-400/20 pt-4">
+          <button
+            type="submit"
+            :disabled="!valid || generating"
+            class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {{ generating ? t('common.loading') : t('flightPlanner.generate') }}
+          </button>
+        </div>
+      </form>
+    </section>
     <FlightPlanDetailsModal
       v-if="preview"
       :name="previewName"
@@ -245,5 +266,5 @@ async function exportPlan() {
         </button>
       </template>
     </FlightPlanDetailsModal>
-  </section>
+  </div>
 </template>

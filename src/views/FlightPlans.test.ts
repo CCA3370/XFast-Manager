@@ -46,6 +46,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 beforeEach(() => {
   vi.resetAllMocks()
+  localStorage.clear()
   reactive(mocks.app).xplanePath = '/sim'
   mocks.listen.mockResolvedValue(mocks.stop)
   mocks.invoke.mockResolvedValue([])
@@ -66,6 +67,37 @@ function generated(raw: string) {
 }
 
 describe('flight plan management', () => {
+  it('remembers the last slider position from both the form and the preview when reopened', async () => {
+    const raw =
+      'I\n1100 Version\nADEP KSEA\nADES KSFO\nNUMENR 2\n1 KSEA ADEP 400 47 -122\n1 KSFO ADES 13 37 -122'
+    mocks.invoke.mockImplementation(async (cmd) =>
+      cmd === 'generate_flight_plan' ? Array.from({ length: 5 }, () => generated(raw)) : [],
+    )
+    async function openPlanner() {
+      const wrapper = mount(FlightPlans, { attachTo: document.body })
+      await wrapper.get('header button').trigger('click')
+      return wrapper
+    }
+    const first = await openPlanner()
+    expect(first.get<HTMLInputElement>('input[type=range]').element.value).toBe('2')
+    await first.get('input[type=range]').setValue('4')
+    first.unmount()
+    const second = await openPlanner()
+    expect(second.get<HTMLInputElement>('input[type=range]').element.value).toBe('4')
+    await second.get('[name=departure]').setValue('KSEA')
+    await second.get('[name=arrival]').setValue('KSFO')
+    await second.get('form').trigger('submit')
+    await flushPromises()
+    const dialog = new DOMWrapper(document.querySelector('dialog')!)
+    await dialog.get('input[type=range]').setValue('0')
+    second.unmount()
+    const third = await openPlanner()
+    expect(third.get<HTMLInputElement>('input[type=range]').element.value).toBe('0')
+    expect(third.get<HTMLInputElement>('[name=departure]').element.value).toBe('')
+    expect(third.get<HTMLInputElement>('[name=arrival]').element.value).toBe('')
+    third.unmount()
+  })
+
   it('submits flight levels and feet as the same altitude and rejects invalid levels', async () => {
     const wrapper = mount(FlightPlans)
     await wrapper.get('header button').trigger('click')
