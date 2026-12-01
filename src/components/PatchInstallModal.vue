@@ -123,7 +123,7 @@
                       stroke-linecap="round"
                       stroke-linejoin="round"
                       stroke-width="2"
-                      d="M12 4v16m8-8H4"
+                      d="M6 3h8l4 4v13H6z M14 3v5h4 M9 12h6m-6 4h6"
                     />
                   </svg>
                   <span v-if="inferring || summarizing" class="text-gray-500 dark:text-gray-400">
@@ -134,26 +134,21 @@
                   </span>
                   <span v-else aria-hidden="true">—</span>
                 </div>
-                <div
-                  class="flex min-h-4 items-center gap-2 text-xs text-amber-700 dark:text-amber-300"
-                >
-                  <svg
-                    v-if="overwriteCount > 0"
-                    class="w-4 h-4 flex-shrink-0"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M12 9v2m0 4h.01M5 19h14a2 2 0 001.84-2.75L13.74 4a2 2 0 00-3.48 0L3.16 16.25A2 2 0 005 19z"
-                    />
-                  </svg>
-                  <span v-if="overwriteCount > 0" class="truncate">
-                    {{ $t('patch.filesOverwritten', { count: overwriteCount }) }}
-                  </span>
+                <div class="flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1 ps-6 text-xs">
+                  <template v-if="!inferring && !summarizing && totalFiles > 0">
+                    <span class="text-slate-600 dark:text-slate-300">
+                      {{ $t('patch.addedFiles', totalFiles - overwriteCount) }}
+                    </span>
+                    <span
+                      :class="
+                        overwriteCount > 0
+                          ? 'text-amber-700 dark:text-amber-300'
+                          : 'text-slate-600 dark:text-slate-300'
+                      "
+                    >
+                      {{ $t('patch.filesOverwritten', { count: overwriteCount }) }}
+                    </span>
+                  </template>
                 </div>
                 <label class="flex items-center gap-2 cursor-pointer pt-1">
                   <input
