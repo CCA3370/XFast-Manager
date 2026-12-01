@@ -36,6 +36,7 @@ const CHANNEL_CHANGED: &str =
     "SkunkCrafts update channel changed. Review the new plan before updating.";
 const LOCAL_CRC_CACHE_TTL: Duration = Duration::from_secs(300);
 const LOCAL_CRC_CACHE_MAX_SIZE: usize = 20_000;
+const CRC_READ_BUFFER_SIZE: usize = 64 * 1024;
 const CHUNKED_DOWNLOAD_MIN_SIZE: u64 = 512 * 1024;
 const CONTENT_DOWNLOAD_MAX_ATTEMPTS: usize = 5;
 const CONTENT_DOWNLOAD_RETRY_BASE_DELAY_MS: u64 = 350;
@@ -837,12 +838,16 @@ fn build_plan_internal(
         crc_candidates.push((rel_path.clone(), local_path, entry.crc32));
     }
 
+    // Rayon can nest jobs on one worker stack. Keep each job's reusable read buffer on the heap.
     let crc_results: Result<Vec<(String, bool)>> = crc_candidates
         .par_iter()
-        .map(|(rel_path, local_path, expected_crc)| {
-            let local_crc = compute_file_crc32_cached(local_path)? as i64;
-            Ok::<(String, bool), anyhow::Error>((rel_path.clone(), local_crc != *expected_crc))
-        })
+        .map_init(
+            || vec![0; CRC_READ_BUFFER_SIZE],
+            |buffer, (rel_path, local_path, expected_crc)| {
+                let local_crc = compute_file_crc32_cached(local_path, buffer)? as i64;
+                Ok::<_, anyhow::Error>((rel_path.clone(), local_crc != *expected_crc))
+            },
+        )
         .collect();
 
     for (rel_path, needs_replace) in crc_results? {
@@ -2124,14 +2129,12 @@ fn resolve_module_url(zone: Option<&str>, module: &str) -> Result<String> {
     )
 }
 
-fn compute_file_crc32(path: &Path) -> Result<u32> {
+fn compute_file_crc32(path: &Path, buffer: &mut [u8]) -> Result<u32> {
     let mut file = fs::File::open(path)
         .with_context(|| format!("Failed to open file '{}' for CRC32", path.display()))?;
     let mut hasher = Hasher::new();
-    let mut buffer = [0u8; 64 * 1024];
-
     loop {
-        let n = file.read(&mut buffer)?;
+        let n = file.read(buffer)?;
         if n == 0 {
             break;
         }
@@ -2203,7 +2206,7 @@ fn cache_file_crc32(path: &Path, len: u64, modified: Option<SystemTime>, crc32: 
     );
 }
 
-fn compute_file_crc32_cached(path: &Path) -> Result<u32> {
+fn compute_file_crc32_cached(path: &Path, buffer: &mut [u8]) -> Result<u32> {
     let metadata = fs::metadata(path)
         .with_context(|| format!("Failed to read file metadata '{}'", path.display()))?;
     let len = metadata.len();
@@ -2211,7 +2214,7 @@ fn compute_file_crc32_cached(path: &Path) -> Result<u32> {
     if let Some(cached) = get_cached_file_crc32(path, len, modified) {
         return Ok(cached);
     }
-    let crc32 = compute_file_crc32(path)?;
+    let crc32 = compute_file_crc32(path, buffer)?;
     cache_file_crc32(path, len, modified, crc32);
     Ok(crc32)
 }
@@ -2642,6 +2645,48 @@ mod tests {
 
     fn remote_version(check: CheckedVersion) -> (String, bool) {
         (check.remote, check.locked)
+    }
+
+    #[tokio::test]
+    async fn aircraft_plan_checks_multichunk_files_on_small_worker_stacks() {
+        let mut contents = vec![42; 100_000];
+        let crc = crc32fast::hash(&contents);
+        let server = TestHttpServer::start(Arc::new(move |request| {
+            let url = request.split_whitespace().nth(1).unwrap();
+            Some(match url.split('?').next().unwrap() {
+                "/skunkcrafts_updater.cfg" => test_response(200, "version|1.0\nprotocol|2"),
+                "/skunkcrafts_updater_manifest.txt" => test_response(
+                    200,
+                    format!("good.bin|{crc}|100000\nchanged.bin|{crc}|100000"),
+                ),
+                _ => test_response(404, ""),
+            })
+        }));
+        let aircraft = tempfile::tempdir().unwrap();
+        write_fixture(
+            aircraft.path(),
+            LOCAL_CFG_FILE,
+            &format!("module|{}", server.base_url),
+        );
+        fs::write(aircraft.path().join("good.bin"), &contents).unwrap();
+        *contents.last_mut().unwrap() ^= 1;
+        fs::write(aircraft.path().join("changed.bin"), &contents).unwrap();
+        let prepared = prepare_update_context(aircraft.path(), None, None)
+            .await
+            .unwrap();
+        let options = update_options();
+
+        // Leave only the stack headroom that can remain inside a nested Rayon job.
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .stack_size(64 * 1024)
+            .build()
+            .unwrap();
+        let plan = pool
+            .install(|| build_plan_internal(&prepared, "aircraft", "Demo", &options))
+            .unwrap();
+        assert_eq!(plan.skip_files, ["good.bin"]);
+        assert_eq!(plan.replace_files, ["changed.bin"]);
     }
 
     #[tokio::test]
