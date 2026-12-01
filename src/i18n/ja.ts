@@ -880,6 +880,8 @@ export default {
     ziboMajorCleanInstallHint:
       'この Zibo のメジャーアップデートでは、まず対応するフルパッケージをインストールし、その後この版向けの最新パッチを自動適用します。先に保持する内容を選択してください。',
     useBeta: 'ベータチャネルを使用する',
+    removeChannel: 'チャンネルを削除',
+    removeChannelPrompt: '{channel} を削除してメインチャンネルに戻りますか？',
     skunkChannel: 'SkunkCrafts チャンネル',
     skunkChannelChanged:
       'SkunkCrafts チャンネルが変更されました。更新前に新しいプランを確認してください。',

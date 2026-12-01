@@ -1,16 +1,23 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use super::{parse_bool, parse_cfg_lines, resolve_module_url, RemoteConfig, LOCAL_CFG_FILE};
+use super::{
+    parse_bool, parse_cfg_lines, resolve_module_url, RemoteConfig, CHANNEL_CHANGED, LOCAL_CFG_FILE,
+};
 
-const V4_STATE_DIR: &str = "skunkcrafts";
-const BETA_CFG_FILE: &str = "skunkcrafts_updater_beta.cfg";
-const LEGACY_BETA_CFG_FILE: &str = "skunkcraft_updater_beta.cfg";
+const STATE_DIR: &str = "skunkcrafts";
+const BETA_CFG: &str = "skunkcrafts_updater_beta.cfg";
+const LEGACY_BETA_CFG: &str = "skunkcraft_updater_beta.cfg";
+const MAIN: &str = "stable";
+// Network requests run outside this lock. An update rechecks the selection before writing files.
+static STATE_LOCK: Mutex<()> = Mutex::new(());
+type Fields = HashMap<String, String>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct LocalConfig {
@@ -19,11 +26,10 @@ pub(super) struct LocalConfig {
     pub(super) liveries: bool,
     pub(super) disabled: bool,
     pub(super) main_url: String,
+    pub(super) main_zone: Option<String>,
     pub(super) main_name: Option<String>,
     pub(super) channels: BTreeMap<String, Channel>,
-    inactive: HashSet<String>,
     pub(super) selected: Option<Channel>,
-    pub(super) has_legacy_beta: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,190 +48,91 @@ pub struct SkunkChannelChoices {
 }
 
 impl LocalConfig {
-    fn remote_offers<'a>(
-        &'a self,
-        remote: &'a RemoteConfig,
-    ) -> impl Iterator<Item = (&'a String, &'a String)> {
-        remote.public_channels.iter().filter(|(name, url)| {
-            !self.inactive.contains(*name)
-                && !self.channels.contains_key(*name)
-                && !same_depot(url, &self.main_url)
-                && !self
-                    .channels
-                    .values()
-                    .any(|known| same_depot(url, &known.url))
-        })
-    }
-
-    pub(super) fn choices(&self, remote: Option<&RemoteConfig>) -> Option<SkunkChannelChoices> {
-        if self.has_legacy_beta {
+    pub(super) fn choices(&self) -> Option<SkunkChannelChoices> {
+        if self.main_name.is_none() && self.channels.is_empty() {
             return None;
         }
-        let mut channels: Vec<_> = self.channels.keys().cloned().collect();
-        if let Some(remote) = remote {
-            channels.extend(self.remote_offers(remote).map(|(name, _)| name.clone()));
-            channels.sort();
-        }
-        let main_label = remote
-            .and_then(|cfg| cfg.main_name.as_ref())
-            .or(self.main_name.as_ref());
-        if main_label.is_none() && channels.is_empty() {
-            return None;
-        }
-        let main_label = main_label
-            .filter(|name| !is_main(name) && !channels.contains(name))
-            .map_or("Main", String::as_str);
+        let label = self
+            .main_name
+            .as_deref()
+            .filter(|name| !is_main(name) && !self.channels.contains_key(*name))
+            .unwrap_or("Main");
         Some(SkunkChannelChoices {
             selected: Some(
                 self.selected
                     .as_ref()
-                    .map_or("stable", |ch| &ch.name)
+                    .map_or(MAIN, |channel| &channel.name)
                     .to_owned(),
             ),
-            main_label: main_label.to_owned(),
-            channels,
+            main_label: label.to_string(),
+            channels: self.channels.keys().cloned().collect(),
         })
     }
 }
 
 pub(crate) fn local_config_path(target: &Path) -> Option<PathBuf> {
-    let main = target.join(LOCAL_CFG_FILE);
-    if main.is_file() {
-        return Some(main);
+    let root = target.join(LOCAL_CFG_FILE);
+    if root.is_file() {
+        return Some(root);
     }
-    if let Some(path) = fs::read_dir(target).ok().and_then(|entries| {
-        entries.flatten().find_map(|entry| {
-            let path = entry.path();
-            (entry.file_name().eq_ignore_ascii_case(LOCAL_CFG_FILE) && path.is_file())
-                .then_some(path)
-        })
+    if let Some(path) = fs::read_dir(target).ok()?.flatten().find_map(|entry| {
+        (entry.file_name().eq_ignore_ascii_case(LOCAL_CFG_FILE) && entry.path().is_file())
+            .then(|| entry.path())
     }) {
         return Some(path);
     }
-    let early_v4 = target.join(V4_STATE_DIR).join("updater.cfg");
-    early_v4.is_file().then_some(early_v4)
+    let early = target.join(STATE_DIR).join("updater.cfg");
+    early.is_file().then_some(early)
 }
 
-fn read_cfg_if_present(path: &Path) -> Result<Option<HashMap<String, String>>> {
-    match fs::read_to_string(path) {
-        Ok(content) => Ok(Some(parse_cfg_lines(&content))),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("Failed to read '{}'", path.display())),
-    }
+fn fields_at(path: &Path) -> Result<Fields> {
+    Ok(parse_cfg_lines(&fs::read_to_string(path).with_context(
+        || format!("Cannot read '{}'", path.display()),
+    )?))
 }
 
-fn field<'a>(fields: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
+fn field<'a>(fields: &'a Fields, key: &str) -> Option<&'a str> {
     fields
         .get(key)
         .map(String::as_str)
-        .filter(|v| !v.is_empty())
+        .filter(|value| !value.is_empty())
 }
 
 fn is_main(name: &str) -> bool {
-    name.eq_ignore_ascii_case("stable") || name.eq_ignore_ascii_case("Main")
+    name.eq_ignore_ascii_case(MAIN) || name.eq_ignore_ascii_case("Main")
 }
 
-pub(super) fn public_channels(fields: &HashMap<String, String>) -> BTreeMap<String, String> {
+fn channel_name(name: &str) -> bool {
+    !name.is_empty() && !is_main(name) && name == name.trim() && !name.contains(['|', '\r', '\n'])
+}
+
+pub(super) fn tester_filename(name: &str) -> Option<&str> {
+    if name.eq_ignore_ascii_case(BETA_CFG) || name.eq_ignore_ascii_case(LEGACY_BETA_CFG) {
+        return Some("beta");
+    }
+    name.strip_prefix("skunkcrafts_updater_beta_")?
+        .strip_suffix(".cfg")
+        .filter(|v| !v.is_empty())
+}
+
+pub(super) fn public_channels(fields: &Fields) -> BTreeMap<String, String> {
     fields
         .iter()
         .filter_map(|(key, value)| {
             let name = key.strip_prefix("channel.")?.trim();
             let lower = name.to_ascii_lowercase();
-            if name.is_empty()
-                || is_main(name)
-                || lower.ends_with(".module")
-                || lower.ends_with(".zone")
-                || super::ensure_http_or_https(value).is_err()
-            {
-                return None;
-            }
-            Some((name.to_string(), value.clone()))
+            (channel_name(name)
+                && !lower.ends_with(".module")
+                && !lower.ends_with(".zone")
+                && super::ensure_http_or_https(value).is_ok())
+            .then(|| (name.to_owned(), value.clone()))
         })
         .collect()
 }
 
-fn stored_channels(
-    state_dir: &Path,
-) -> Result<(HashMap<String, HashMap<String, String>>, HashSet<String>)> {
-    let mut active = HashMap::new();
-    let mut inactive = HashSet::new();
-    let entries = match fs::read_dir(state_dir.join("channels")) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok((active, inactive)),
-        Err(error) => return Err(error).context("Failed to read SkunkCrafts channels"),
-    };
-
-    for entry in entries {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        let enabled = name.ends_with(".cfg");
-        if !enabled && !name.ends_with(".cfg.removed") && !name.ends_with(".cfg.withdrawn") {
-            continue;
-        }
-        let Some(fields) = read_cfg_if_present(&entry.path())? else {
-            continue;
-        };
-        let Some(channel) = field(&fields, "channel").map(str::to_owned) else {
-            continue;
-        };
-        // The official updater sanitizes filenames independently from the channel name.
-        if enabled {
-            if active.insert(channel.clone(), fields).is_some() {
-                bail!("SkunkCrafts channel '{channel}' has multiple definitions");
-            }
-        } else {
-            inactive.insert(channel);
-        }
-    }
-
-    inactive.retain(|name| !active.contains_key(name));
-    Ok((active, inactive))
-}
-
-fn tester_channel(
-    fields: &HashMap<String, String>,
-    default_name: &str,
-    main_zone: Option<&str>,
-) -> Result<Channel> {
-    let module = field(fields, "module").context("SkunkCrafts beta config is missing 'module|'")?;
-    Ok(Channel {
-        name: field(fields, "channel").unwrap_or(default_name).to_owned(),
-        url: resolve_module_url(field(fields, "zone").or(main_zone), module)?,
-        public: false,
-    })
-}
-
-fn tester_enabled(fields: &HashMap<String, String>) -> bool {
-    field(fields, "enabled")
-        .and_then(parse_bool)
-        .unwrap_or(true)
-}
-
-fn named_tester_files(target: &Path) -> Result<Vec<(String, PathBuf)>> {
-    let mut files = Vec::new();
-    for entry in fs::read_dir(target)? {
-        let entry = entry?;
-        let filename = entry.file_name();
-        let Some(name) = filename
-            .to_str()
-            .and_then(|filename| filename.strip_prefix("skunkcrafts_updater_beta_"))
-            .and_then(|name| name.strip_suffix(".cfg"))
-            .filter(|name| !name.is_empty())
-        else {
-            continue;
-        };
-        files.push((name.to_owned(), entry.path()));
-    }
-    files.sort();
-    Ok(files)
-}
-
 pub(super) fn same_depot(first: &str, second: &str) -> bool {
-    let Ok(mut first) = reqwest::Url::parse(first) else {
-        return false;
-    };
-    let Ok(mut second) = reqwest::Url::parse(second) else {
+    let (Ok(mut first), Ok(mut second)) = (reqwest::Url::parse(first), reqwest::Url::parse(second))
+    else {
         return false;
     };
     first.set_fragment(None);
@@ -238,28 +145,408 @@ pub(super) fn same_depot(first: &str, second: &str) -> bool {
             && first.path().trim_end_matches('/') == second.path().trim_end_matches('/'))
 }
 
+// Rewrite only the owned keys, including in files created by newer clients.
+pub(super) fn edit_fields(path: &Path, updates: &[(&str, Option<&str>)]) -> Result<()> {
+    let old = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let current = parse_cfg_lines(&old);
+    if updates
+        .iter()
+        .all(|(k, v)| current.get(*k).map(String::as_str) == *v)
+    {
+        return Ok(());
+    }
+    let mut lines: Vec<_> = old
+        .lines()
+        .filter(|line| {
+            !line.split_once('|').is_some_and(|(key, _)| {
+                updates
+                    .iter()
+                    .any(|(k, _)| key.trim().eq_ignore_ascii_case(k))
+            })
+        })
+        .map(str::to_owned)
+        .collect();
+    lines.extend(
+        updates
+            .iter()
+            .filter_map(|(key, v)| v.map(|value| format!("{key}|{value}"))),
+    );
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("Missing cfg parent")?)?;
+    writeln!(tmp, "{}", lines.join("\n"))?;
+    tmp.persist(path)
+        .with_context(|| format!("Cannot save '{}'", path.display()))?;
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Active,
+    Removed,
+    Withdrawn,
+}
+
+impl Status {
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Active => "",
+            Self::Removed => ".removed",
+            Self::Withdrawn => ".withdrawn",
+        }
+    }
+}
+
+struct Record {
+    path: PathBuf,
+    name: String,
+    url: Option<String>,
+    public: bool,
+    status: Status,
+}
+
+struct ChannelFiles {
+    dir: PathBuf,
+    records: Vec<Record>,
+    selected: String,
+}
+
+impl ChannelFiles {
+    fn open(target: &Path, inline: Option<&str>) -> Result<Self> {
+        let dir = target.join(STATE_DIR);
+        if dir.exists() {
+            crate::path_utils::validate_child_path(target, &dir)?;
+        }
+        let selection = dir.join("channel.cfg");
+        let selected = if selection.is_file() {
+            field(&fields_at(&selection)?, "channel")
+                .context("Invalid SkunkCrafts channel selection")?
+                .to_owned()
+        } else {
+            inline.unwrap_or(MAIN).to_owned()
+        };
+        let mut records = Vec::new();
+        let channels = dir.join("channels");
+        if channels.is_dir() {
+            crate::path_utils::validate_child_path(target, &channels)?;
+            for entry in fs::read_dir(&channels)? {
+                let path = entry?.path();
+                let status = match path.file_name().and_then(|v| v.to_str()) {
+                    Some(file) if file.ends_with(".cfg") => Status::Active,
+                    Some(file) if file.ends_with(".cfg.removed") => Status::Removed,
+                    Some(file) if file.ends_with(".cfg.withdrawn") => Status::Withdrawn,
+                    _ => continue,
+                };
+                crate::path_utils::validate_child_path(&channels, &path)?;
+                let data = fields_at(&path)?;
+                let Some(name) = field(&data, "channel").filter(|v| channel_name(v)) else {
+                    continue;
+                };
+                let url = field(&data, "module")
+                    .map(|v| resolve_module_url(field(&data, "zone"), v))
+                    .transpose()?;
+                records.push(Record {
+                    path,
+                    name: name.into(),
+                    url,
+                    public: field(&data, "public").and_then(parse_bool) == Some(true),
+                    status,
+                });
+            }
+        }
+        Ok(Self {
+            dir,
+            records,
+            selected,
+        })
+    }
+
+    fn save_selection(&mut self, name: &str) -> Result<()> {
+        fs::create_dir_all(&self.dir)?;
+        edit_fields(&self.dir.join("channel.cfg"), &[("channel", Some(name))])?;
+        self.selected = name.to_owned();
+        Ok(())
+    }
+
+    fn find(&self, name: &str, url: &str) -> Option<usize> {
+        self.records
+            .iter()
+            .position(|r| r.url.as_deref().is_some_and(|v| same_depot(v, url)))
+            .or_else(|| self.records.iter().position(|r| r.name == name))
+    }
+
+    fn set_status(&mut self, index: usize, status: Status) -> Result<()> {
+        let r = &mut self.records[index];
+        if r.status == status {
+            return Ok(());
+        }
+        let base = r
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .context("Invalid channel file")?
+            .strip_suffix(r.status.suffix())
+            .context("Invalid channel suffix")?;
+        let new_path = r.path.with_file_name(format!("{base}{}", status.suffix()));
+        if new_path.exists() {
+            bail!("Conflicting SkunkCrafts channel files for '{}'", r.name);
+        }
+        fs::rename(&r.path, &new_path)?;
+        r.path = new_path;
+        r.status = status;
+        Ok(())
+    }
+
+    fn put(&mut self, index: Option<usize>, name: &str, url: &str, public: bool) -> Result<()> {
+        let channels = self.dir.join("channels");
+        fs::create_dir_all(&channels)?;
+        let path = if let Some(i) = index {
+            self.set_status(i, Status::Active)?;
+            self.records[i].path.clone()
+        } else {
+            let stem = format!("xfm-{:x}", Sha256::digest(name.as_bytes()));
+            let mut path = channels.join(format!("{stem}.cfg"));
+            // A previously renamed channel can still own its original filename.
+            let mut n = 0;
+            while self.records.iter().any(|r| {
+                r.path
+                    .file_name()
+                    .and_then(|v| v.to_str())
+                    .and_then(|v| v.strip_suffix(r.status.suffix()))
+                    == path.file_name().and_then(|v| v.to_str())
+            }) {
+                n += 1;
+                path = channels.join(format!("{stem}-{n}.cfg"));
+            }
+            path
+        };
+        edit_fields(
+            &path,
+            &[
+                ("channel", Some(name)),
+                ("zone", Some("custom")),
+                ("module", Some(url)),
+                ("public", public.then_some("true")),
+            ],
+        )?;
+        let record = Record {
+            path,
+            name: name.into(),
+            url: Some(url.into()),
+            public,
+            status: Status::Active,
+        };
+        if let Some(i) = index {
+            let following = self.selected == self.records[i].name;
+            self.records[i] = record;
+            if following && self.selected != name {
+                self.save_selection(name)?;
+            }
+        } else {
+            self.records.push(record);
+        }
+        Ok(())
+    }
+
+    fn tester(
+        &mut self,
+        data: &Fields,
+        alias: &str,
+        main: &str,
+        zone: Option<&str>,
+        local: bool,
+        preference: Option<bool>,
+    ) -> Result<()> {
+        let module =
+            field(data, "module").context("SkunkCrafts beta config is missing 'module|'")?;
+        let url = resolve_module_url(field(data, "zone").or(zone), module)?;
+        let supplied = field(data, "channel");
+        let name = supplied.unwrap_or(alias);
+        if !channel_name(name) || same_depot(main, &url) {
+            return Ok(());
+        }
+        let index = self
+            .find(name, &url)
+            .or_else(|| self.records.iter().position(|r| r.name == alias));
+        let mut active = false;
+        let mut label = name.to_owned();
+        if let Some(i) = index {
+            let known = &self.records[i];
+            if !local && known.status == Status::Removed {
+                return Ok(());
+            }
+            active = known.status == Status::Active;
+            if supplied.is_none() && known.url.as_deref().is_some_and(|u| same_depot(u, &url)) {
+                label = known.name.clone();
+            }
+        }
+        self.put(index, &label, &url, false)?;
+        if local
+            && !active
+            && preference
+                .unwrap_or_else(|| field(data, "enabled").and_then(parse_bool).unwrap_or(true))
+        {
+            self.save_selection(&label)?;
+        } else if !self.dir.join("channel.cfg").exists() {
+            self.save_selection(MAIN)?;
+        }
+        Ok(())
+    }
+}
+
+fn import_local(target: &Path, use_beta: Option<bool>) -> Result<(PathBuf, Fields, ChannelFiles)> {
+    let mut cfg = local_config_path(target).context("Missing skunkcrafts_updater.cfg")?;
+    if cfg.parent() != Some(target) {
+        let root = target.join(LOCAL_CFG_FILE);
+        fs::rename(&cfg, &root)?;
+        cfg = root;
+    }
+    let fields = fields_at(&cfg)?;
+    let main_zone = field(&fields, "zone");
+    let main = resolve_module_url(
+        main_zone,
+        field(&fields, "module").context("SkunkCrafts config is missing 'module|'")?,
+    )?;
+    let mut files = ChannelFiles::open(target, field(&fields, "channel"))?;
+    let mut migrated = Vec::new();
+    for (key, module) in &fields {
+        let Some(name) = key
+            .strip_prefix("channel.")
+            .and_then(|k| k.strip_suffix(".module"))
+        else {
+            continue;
+        };
+        let zone = format!("channel.{name}.zone");
+        let url = resolve_module_url(field(&fields, &zone).or(main_zone), module)?;
+        if channel_name(name) && !same_depot(&main, &url) && files.find(name, &url).is_none() {
+            files.put(None, name, &url, false)?;
+        }
+        migrated.extend([key.clone(), zone]);
+    }
+    for (name, url) in public_channels(&fields) {
+        if !same_depot(&main, &url) && files.find(&name, &url).is_none() {
+            files.put(None, &name, &url, true)?;
+        }
+    }
+    if field(&fields, "channel").is_some() {
+        migrated.push("channel".into());
+    }
+    if !migrated.is_empty()
+        || (!files.records.is_empty() && !files.dir.join("channel.cfg").exists())
+    {
+        files.save_selection(&files.selected.clone())?;
+        edit_fields(
+            &cfg,
+            &migrated
+                .iter()
+                .map(|key| (key.as_str(), None))
+                .collect::<Vec<_>>(),
+        )?;
+    }
+    let mut testers = Vec::new();
+    for entry in fs::read_dir(target)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if let Some(alias) = name.to_str().and_then(tester_filename) {
+            testers.push((entry.path(), alias.to_owned()));
+        }
+    }
+    testers.sort();
+    for (path, alias) in testers {
+        let data = fields_at(&path)?;
+        files.tester(&data, &alias, &main, main_zone, true, use_beta)?;
+        fs::remove_file(&path)?;
+    }
+    Ok((cfg, fields, files))
+}
+
+fn snapshot(
+    cfg_path: PathBuf,
+    fields: &Fields,
+    files: &ChannelFiles,
+    selection: Option<&str>,
+) -> Result<LocalConfig> {
+    let main_url = resolve_module_url(
+        field(fields, "zone"),
+        field(fields, "module").context("Missing SkunkCrafts module")?,
+    )?;
+    let mut channels = BTreeMap::new();
+    for r in files.records.iter().filter(|r| r.status == Status::Active) {
+        if let Some(url) = &r.url {
+            if same_depot(url, &main_url) {
+                continue;
+            }
+            if channels
+                .insert(
+                    r.name.clone(),
+                    Channel {
+                        name: r.name.clone(),
+                        url: url.clone(),
+                        public: r.public,
+                    },
+                )
+                .is_some()
+            {
+                bail!("SkunkCrafts channel '{}' has multiple definitions", r.name);
+            }
+        }
+    }
+    let name = selection.unwrap_or(&files.selected);
+    let selected = if is_main(name) {
+        None
+    } else {
+        Some(channels.get(name).cloned().with_context(|| {
+            format!("Selected SkunkCrafts channel '{name}' is no longer available")
+        })?)
+    };
+    Ok(LocalConfig {
+        cfg_path,
+        version: field(fields, "version").map(str::to_owned),
+        liveries: field(fields, "liveries")
+            .and_then(parse_bool)
+            .unwrap_or(true),
+        disabled: field(fields, "disabled")
+            .and_then(parse_bool)
+            .unwrap_or(false),
+        main_name: field(fields, "main_name").map(str::to_owned),
+        main_url,
+        main_zone: field(fields, "zone").map(str::to_owned),
+        channels,
+        selected,
+    })
+}
+
 pub(super) fn read_local_config(target: &Path, use_beta: Option<bool>) -> Result<LocalConfig> {
-    read_config(target, use_beta, None)
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (cfg, fields, files) = import_local(target, use_beta)?;
+    snapshot(cfg, &fields, &files, None)
 }
 
 pub(crate) fn local_channel_choices(
     root: &Path,
     item_type: &str,
-    folder_name: &str,
+    folder: &str,
 ) -> Result<Option<SkunkChannelChoices>> {
-    let target = super::resolve_target_path(root, item_type, folder_name)?;
+    let target = super::resolve_target_path(root, item_type, folder)?;
     if local_config_path(&target).is_none() {
         return Ok(None);
     }
-    match read_local_config(&target, None) {
-        Ok(local) => Ok(local.choices(None)),
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (cfg, fields, files) = import_local(&target, None)?;
+    match snapshot(cfg.clone(), &fields, &files, None) {
+        Ok(local) => Ok(local.choices()),
         Err(_) => {
-            // A missing or ambiguous selection must still allow choosing a valid depot.
-            let mut choices = read_config(&target, None, Some("stable"))?.choices(None);
-            if let Some(choices) = &mut choices {
-                choices.selected = None;
-            }
-            Ok(choices)
+            let mut choices = snapshot(cfg, &fields, &files, Some(MAIN))?
+                .choices()
+                .unwrap_or(SkunkChannelChoices {
+                    selected: None,
+                    main_label: "Main".into(),
+                    channels: vec![],
+                });
+            choices.selected = None;
+            Ok(Some(choices))
         }
     }
 }
@@ -267,273 +554,142 @@ pub(crate) fn local_channel_choices(
 pub(crate) async fn select_channel(
     root: &Path,
     item_type: &str,
-    folder_name: &str,
+    folder: &str,
     name: &str,
 ) -> Result<()> {
-    if name.is_empty() || name.trim() != name || name.contains(['|', '\r', '\n']) {
-        bail!("Invalid SkunkCrafts channel name");
-    }
-    let target = super::resolve_target_path(root, item_type, folder_name)?;
-    let local = read_config(&target, None, Some("stable"))?;
-    if local.has_legacy_beta || local.inactive.contains(name) {
-        bail!("SkunkCrafts channel '{name}' is unavailable");
-    }
+    let target = super::resolve_target_path(root, item_type, folder)?;
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (cfg, fields, mut files) = import_local(&target, None)?;
+    snapshot(cfg, &fields, &files, Some(name))?;
+    files.save_selection(if is_main(name) { MAIN } else { name })
+}
 
-    // Locally known choices, especially Main, remain usable if the current depot is offline.
-    let remote_offer = if name != "stable" && !local.channels.contains_key(name) {
-        let current = read_local_config(&target, None)?;
-        let client = super::update_client(std::time::Duration::from_secs(20))?;
-        let depot = super::resolve_remote_depot(&client, &current)
-            .await?
-            .context("SkunkCrafts depot configuration was not found")?;
-        let (_, url) = current
-            .remote_offers(&depot.config)
-            .find(|(key, _)| key.as_str() == name)
-            .with_context(|| format!("SkunkCrafts channel '{name}' is unavailable"))?;
-        if read_local_config(&target, None)? != current {
-            bail!(super::CHANNEL_CHANGED);
+pub(crate) fn remove_channel(root: &Path, item_type: &str, folder: &str, name: &str) -> Result<()> {
+    let target = super::resolve_target_path(root, item_type, folder)?;
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (_, _, mut files) = import_local(&target, None)?;
+    let index = files
+        .records
+        .iter()
+        .position(|r| r.name == name && r.status == Status::Active)
+        .context("Channel no longer available")?;
+    if files.selected == name {
+        files.save_selection(MAIN)?;
+    }
+    files.set_status(index, Status::Removed)
+}
+
+pub(super) fn reconcile(
+    target: &Path,
+    before: &LocalConfig,
+    depot: &str,
+    remote: &RemoteConfig,
+) -> Result<LocalConfig> {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (cfg, fields, mut files) = import_local(target, None)?;
+    if snapshot(cfg.clone(), &fields, &files, None)? != *before {
+        return Err(anyhow!(CHANNEL_CHANGED));
+    }
+    if remote.locked {
+        return snapshot(cfg, &fields, &files, None);
+    }
+    let production = same_depot(&before.main_url, depot);
+    if let Some(selected) = &before.selected {
+        if let Some(i) = files.find(&selected.name, &selected.url) {
+            let name = remote
+                .channel_name
+                .as_deref()
+                .filter(|n| channel_name(n))
+                .unwrap_or(&selected.name);
+            if name != selected.name || (selected.public && !same_depot(&selected.url, depot)) {
+                files.put(Some(i), name, depot, selected.public)?;
+            }
         }
-        Some(url.clone())
-    } else {
-        None
-    };
+    }
+    let valid_offers: Vec<_> = remote
+        .public_channels
+        .iter()
+        .filter(|(_, url)| !same_depot(&before.main_url, url))
+        .collect();
+    if production {
+        for i in 0..files.records.len() {
+            let r = &files.records[i];
+            if r.public
+                && r.status == Status::Active
+                && files.selected != r.name
+                && !valid_offers.iter().any(|(name, url)| {
+                    **name == r.name || r.url.as_deref().is_some_and(|u| same_depot(u, url))
+                })
+            {
+                files.set_status(i, Status::Withdrawn)?;
+            }
+        }
+    }
+    for (name, url) in valid_offers {
+        let index = files.find(name, url);
+        if let Some(i) = index {
+            let r = &files.records[i];
+            if r.status == Status::Removed || (!r.public && r.status == Status::Active) {
+                continue;
+            }
+        }
+        files.put(index, name, url, true)?;
+    }
+    if !files.records.is_empty() && !files.dir.join("channel.cfg").exists() {
+        files.save_selection(MAIN)?;
+    }
+    let mut updates = Vec::new();
+    for (key, value) in [
+        ("name", &remote.name),
+        ("module", &remote.module),
+        ("zone", &remote.zone),
+    ] {
+        if let Some(v) = value {
+            updates.push((key, Some(v.as_str())));
+        }
+    }
+    if production || remote.main_name.is_some() {
+        updates.push(("main_name", remote.main_name.as_deref()));
+    }
+    updates.extend(
+        remote
+            .member_fields
+            .iter()
+            .map(|(k, v)| (k.as_str(), Some(v.as_str()))),
+    );
+    edit_fields(&cfg, &updates)?;
+    snapshot(cfg.clone(), &fields_at(&cfg)?, &files, None)
+}
 
-    let dir = channel_state_dir(&target, V4_STATE_DIR)?;
-    if let Some(url) = remote_offer {
-        // The official updater reads the name inside the cfg, independently of the filename.
-        let channels_dir = channel_state_dir(&dir, "channels")?;
-        let path = channels_dir.join(format!("public-{:x}.cfg", Sha256::digest(name.as_bytes())));
-        write_channel_cfg(
-            &path,
-            &format!("channel|{name}\nzone|custom\nmodule|{url}\npublic|true\n"),
+pub(super) fn accept_offers(
+    target: &Path,
+    before: &LocalConfig,
+    offers: &[(String, Fields)],
+) -> Result<LocalConfig> {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (cfg, fields, mut files) = import_local(target, None)?;
+    if snapshot(cfg.clone(), &fields, &files, None)? != *before {
+        return Err(anyhow!(CHANNEL_CHANGED));
+    }
+    for (alias, data) in offers {
+        files.tester(
+            data,
+            alias,
+            &before.main_url,
+            field(&fields, "zone"),
+            false,
+            None,
         )?;
     }
-    let path = dir.join("channel.cfg");
-    let content = match fs::read_to_string(&path) {
-        Ok(content) => content,
-        Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error.into()),
-    };
-    let mut lines: Vec<_> = content
-        .lines()
-        .filter(|line| {
-            !line
-                .split_once('|')
-                .is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case("channel"))
-        })
-        .collect();
-    let selection = format!("channel|{name}");
-    lines.push(&selection);
-    write_channel_cfg(&path, &(lines.join("\n") + "\n"))
+    snapshot(cfg, &fields, &files, None)
 }
 
-fn channel_state_dir(parent: &Path, name: &str) -> Result<PathBuf> {
-    let path = parent.join(name);
-    fs::create_dir_all(&path)?;
-    Ok(crate::path_utils::validate_child_path(parent, &path)?)
-}
-
-fn write_channel_cfg(path: &Path, content: &str) -> Result<()> {
-    let mut temp =
-        tempfile::NamedTempFile::new_in(path.parent().context("Missing cfg directory")?)?;
-    temp.write_all(content.as_bytes())?;
-    temp.persist(path)
-        .with_context(|| format!("Failed to save '{}'", path.display()))?;
-    Ok(())
-}
-
-fn configured_channels(
-    fields: &HashMap<String, String>,
-    stored: &HashMap<String, HashMap<String, String>>,
-    inactive: &HashSet<String>,
-    main_url: &str,
-) -> BTreeMap<String, Channel> {
-    let mut channels = BTreeMap::new();
-    let mut add = |name: &str, url: String, public: bool| {
-        if !is_main(name)
-            && !name.is_empty()
-            && !name.contains('|')
-            && !inactive.contains(name)
-            && !same_depot(&url, main_url)
-        {
-            channels.insert(
-                name.to_owned(),
-                Channel {
-                    name: name.to_owned(),
-                    url,
-                    public,
-                },
-            );
-        }
-    };
-    for (name, url) in public_channels(fields) {
-        if !stored.contains_key(&name) {
-            add(&name, url, true);
-        }
-    }
-    for (key, module) in fields {
-        if let Some(name) = key
-            .strip_prefix("channel.")
-            .and_then(|k| k.strip_suffix(".module"))
-        {
-            if stored.contains_key(name) {
-                continue;
-            }
-            if let Ok(url) =
-                resolve_module_url(field(fields, &format!("channel.{name}.zone")), module)
-            {
-                add(name, url, false);
-            }
-        }
-    }
-    for (name, fields) in stored {
-        if let Some(url) = field(fields, "module")
-            .and_then(|module| resolve_module_url(field(fields, "zone"), module).ok())
-        {
-            add(
-                name,
-                url,
-                field(fields, "public").and_then(parse_bool) == Some(true),
-            );
-        }
-    }
-    channels
-}
-
-fn read_config(
-    target: &Path,
-    use_beta: Option<bool>,
-    requested: Option<&str>,
-) -> Result<LocalConfig> {
-    let cfg_path = local_config_path(target)
-        .ok_or_else(|| anyhow!("Missing '{}' in '{}'", LOCAL_CFG_FILE, target.display()))?;
-    let fields = read_cfg_if_present(&cfg_path)?
-        .with_context(|| format!("Missing '{}'", cfg_path.display()))?;
-    let main_zone = field(&fields, "zone");
-    let main_url = resolve_module_url(
-        main_zone,
-        field(&fields, "module").context("SkunkCrafts config is missing 'module|'")?,
-    )?;
-    let state_dir = target.join(V4_STATE_DIR);
-    // v4.1+ persists selection separately. See Part 3 of the publishing guide:
-    // https://updater.skunkcrafts.com/PUBLISHING.html
-    let selection = read_cfg_if_present(&state_dir.join("channel.cfg"))?;
-    let inline = field(&fields, "channel");
-    let (stored, inactive) = stored_channels(&state_dir)?;
-    let mut channels = configured_channels(&fields, &stored, &inactive, &main_url);
-
-    let named_testers = named_tester_files(target)?;
-    let legacy_beta = match read_cfg_if_present(&target.join(BETA_CFG_FILE))? {
-        Some(fields) => Some(fields),
-        None => read_cfg_if_present(&target.join(LEGACY_BETA_CFG_FILE))?,
-    };
-    let v4 = selection.is_some()
-        || inline.is_some()
-        || state_dir.is_dir()
-        || !named_testers.is_empty()
-        || (!channels.is_empty() && legacy_beta.is_none())
-        || fields
-            .keys()
-            .any(|key| key.starts_with("channel.") && key.ends_with(".module"));
-    let (selected, has_legacy_beta) = if v4 {
-        let selected_name = match (requested, &selection) {
-            (Some(name), _) => Some(name),
-            (None, Some(fields)) => {
-                Some(field(fields, "channel").context("Invalid SkunkCrafts channel selection")?)
-            }
-            (None, None) => inline,
-        };
-        let mut testers = Vec::new();
-        if let Some(fields) = legacy_beta {
-            testers.push(("beta".to_owned(), fields));
-        }
-        for (name, path) in named_testers {
-            if let Some(fields) = read_cfg_if_present(&path)? {
-                testers.push((name, fields));
-            }
-        }
-        let stored_depots: Vec<_> = stored
-            .keys()
-            .filter_map(|name| channels.get(name).map(|ch| ch.url.clone()))
-            .collect();
-        let mut pending: Vec<Channel> = Vec::new();
-        for (name, fields) in testers {
-            let channel = match tester_channel(&fields, &name, main_zone) {
-                Ok(channel) => channel,
-                Err(error) if selected_name.is_none() && tester_enabled(&fields) => {
-                    return Err(error)
-                }
-                Err(_) => continue,
-            };
-            if is_main(&channel.name)
-                || channel.name.contains('|')
-                || inactive.contains(&channel.name)
-                || same_depot(&main_url, &channel.url)
-                || stored.contains_key(&channel.name)
-                || stored_depots
-                    .iter()
-                    .any(|url| same_depot(url, &channel.url))
-            {
-                continue;
-            }
-            if tester_enabled(&fields)
-                && !pending.iter().any(|ch| same_depot(&ch.url, &channel.url))
-            {
-                pending.push(channel.clone());
-            }
-            channels.entry(channel.name.clone()).or_insert(channel);
-        }
-        let channel = match selected_name {
-            Some(name) if is_main(name) => None,
-            Some(name) if inactive.contains(name) => {
-                bail!("Selected SkunkCrafts channel '{name}' is no longer available");
-            }
-            Some(name) => Some(channels.get(name).cloned().with_context(|| {
-                format!("Selected SkunkCrafts channel '{name}' has no depot configuration")
-            })?),
-            None if pending.len() <= 1 => pending.pop(),
-            None => bail!("Select a SkunkCrafts channel before updating"),
-        };
-        (channel, false)
-    } else if let Some(beta) = legacy_beta {
-        let selected = if use_beta.unwrap_or_else(|| tester_enabled(&beta)) {
-            Some(tester_channel(&beta, "beta", main_zone)?)
-        } else {
-            None
-        };
-        (selected, true)
-    } else {
-        (None, false)
-    };
-
-    Ok(LocalConfig {
-        cfg_path,
-        version: field(&fields, "version").map(str::to_owned),
-        disabled: field(&fields, "disabled")
-            .and_then(parse_bool)
-            .unwrap_or(false),
-        liveries: field(&fields, "liveries")
-            .and_then(parse_bool)
-            .unwrap_or(true),
-        main_url,
-        main_name: v4.then(|| field(&fields, "main_name").unwrap_or("Main").to_owned()),
-        channels,
-        inactive,
-        selected,
-        has_legacy_beta,
-    })
-}
-
-pub(super) fn is_protected_path(rel_path: &str) -> bool {
-    let mut parts = rel_path.split('/');
+pub(super) fn is_protected_path(path: &str) -> bool {
+    let mut parts = path.split('/');
     let root = parts.next().unwrap_or_default().to_ascii_lowercase();
-    root == V4_STATE_DIR
+    root == STATE_DIR
         || (parts.next().is_none()
-            && (matches!(
-                root.as_str(),
-                LOCAL_CFG_FILE
-                    | BETA_CFG_FILE
-                    | LEGACY_BETA_CFG_FILE
-                    | "skunkcrafts_updater_ignore.txt"
-            ) || (root.starts_with("skunkcrafts_updater_beta_") && root.ends_with(".cfg"))))
+            && (root == LOCAL_CFG_FILE
+                || root == "skunkcrafts_updater_ignore.txt"
+                || tester_filename(&root).is_some()))
 }

@@ -1942,8 +1942,7 @@ async fn checked_version_status(
 ) -> (Option<String>, bool, Option<String>) {
     match checked {
         Ok(Some(check)) => {
-            let installed = check.installed.as_deref().or(installed);
-            let has_update = !check.locked && Some(check.remote.as_str()) != installed;
+            let has_update = check.has_update;
             (Some(check.remote), has_update, None)
         }
         // Only a confirmed missing Main depot can trigger the existing manual migration.

@@ -846,6 +846,20 @@ export const useManagementStore = defineStore('management', () => {
     })
   }
 
+  function removeSkunkChannel(
+    itemType: AddonUpdatableItemType,
+    folderName: string,
+    channel: string,
+  ) {
+    const { operationRoot, invoke } = captureOperation()
+    return invoke<void>('remove_skunk_channel', {
+      xplanePath: operationRoot,
+      itemType,
+      folderName,
+      channel,
+    })
+  }
+
   async function buildAddonUpdatePlan(
     itemType: AddonUpdatableItemType,
     folderName: string,
@@ -1471,6 +1485,7 @@ export const useManagementStore = defineStore('management', () => {
     setAddonUpdateItemBetaPreference,
     getSkunkChannelChoices,
     setSkunkChannel,
+    removeSkunkChannel,
     fetchAddonUpdatePreview,
     buildAddonUpdatePlan,
     executeAddonUpdate,

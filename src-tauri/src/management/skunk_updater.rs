@@ -22,7 +22,9 @@ mod channels;
 
 pub use channels::SkunkChannelChoices;
 use channels::{is_protected_path, public_channels, read_local_config, same_depot, LocalConfig};
-pub(crate) use channels::{local_channel_choices, local_config_path, select_channel};
+pub(crate) use channels::{
+    local_channel_choices, local_config_path, remove_channel, select_channel,
+};
 
 const LOCAL_CFG_FILE: &str = "skunkcrafts_updater.cfg";
 const LOCAL_IGNORE_FILE: &str = "skunkcrafts_updater_ignore.txt";
@@ -54,7 +56,7 @@ struct LocalCrcCacheEntry {
 
 static LOCAL_CRC_CACHE: LazyLock<DashMap<String, LocalCrcCacheEntry>> = LazyLock::new(DashMap::new);
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkunkUpdateOptions {
     #[serde(default)]
@@ -182,6 +184,8 @@ struct RemoteConfig {
     name: Option<String>,
     main_name: Option<String>,
     public_channels: BTreeMap<String, String>,
+    member_fields: BTreeMap<String, String>,
+    channel_name: Option<String>,
     protocol: u32,
 }
 
@@ -912,10 +916,10 @@ fn build_plan_internal(
         delete_files,
         skip_files,
         warnings,
-        has_beta_config: prepared.local.has_legacy_beta,
+        has_beta_config: false,
         active_channel: prepared.active_channel.clone(),
-        skunk_channels: prepared.local.choices(Some(&prepared.remote)),
-        legacy_beta_enabled: prepared.local.has_legacy_beta && prepared.local.selected.is_some(),
+        skunk_channels: prepared.local.choices(),
+        legacy_beta_enabled: false,
     })
 }
 
@@ -964,9 +968,9 @@ pub(crate) fn update_client(timeout: Duration) -> Result<reqwest::Client> {
 
 #[derive(Debug)]
 pub(crate) struct CheckedVersion {
-    pub(crate) installed: Option<String>,
     pub(crate) remote: String,
     pub(crate) locked: bool,
+    pub(crate) has_update: bool,
 }
 
 pub(crate) async fn check_local_version(
@@ -974,14 +978,23 @@ pub(crate) async fn check_local_version(
     target_path: &Path,
     use_beta: Option<bool>,
 ) -> Result<Option<CheckedVersion>> {
-    let local = read_local_config(target_path, use_beta)?;
-    Ok(resolve_remote_depot(client, &local)
-        .await?
-        .map(|depot| CheckedVersion {
-            installed: local.version,
-            remote: depot.config.version,
-            locked: depot.config.locked,
-        }))
+    let Some(prepared) = inspect_depot(client, target_path, use_beta, None).await? else {
+        return Ok(None);
+    };
+    let locked = prepared.remote.locked;
+    let options = SkunkUpdateOptions {
+        include_liveries: true,
+        apply_blacklist: true,
+        ..Default::default()
+    };
+    let plan =
+        tokio::task::spawn_blocking(move || build_plan_internal(&prepared, "addon", "", &options))
+            .await??;
+    Ok(Some(CheckedVersion {
+        remote: plan.remote_version.unwrap_or_default(),
+        locked,
+        has_update: plan.has_update,
+    }))
 }
 
 pub(crate) async fn check_depot_version(
@@ -998,28 +1011,76 @@ async fn prepare_update_context(
     use_beta: Option<bool>,
     expected_module: Option<&str>,
 ) -> Result<PreparedUpdate> {
-    let local = read_local_config(target_path, use_beta)?;
     let client = update_client(Duration::from_secs(20))?;
-    let depot = resolve_remote_depot(&client, &local)
+    inspect_depot(&client, target_path, use_beta, expected_module)
         .await?
-        .context("SkunkCrafts Main depot configuration was not found")?;
-    if expected_module.is_some_and(|expected| !same_depot(expected, &depot.url)) {
+        .context("SkunkCrafts Main depot configuration was not found")
+}
+
+async fn inspect_depot(
+    client: &reqwest::Client,
+    target_path: &Path,
+    use_beta: Option<bool>,
+    expected_module: Option<&str>,
+) -> Result<Option<PreparedUpdate>> {
+    let local = read_local_config(target_path, use_beta)?;
+    let Some(depot) = resolve_remote_depot(client, &local).await? else {
+        return Ok(None);
+    };
+    let was_main = same_depot(&depot.url, &local.main_url);
+    let content_url = if was_main && !depot.config.locked {
+        match depot.config.module.as_deref() {
+            Some(module) => resolve_module_url(
+                depot.config.zone.as_deref().or(local.main_zone.as_deref()),
+                module,
+            )?,
+            None => depot.url.clone(),
+        }
+    } else {
+        depot.url.clone()
+    };
+    if expected_module.is_some_and(|expected| !same_depot(expected, &content_url)) {
         return Err(anyhow!(CHANNEL_CHANGED));
     }
+    let mut local = channels::reconcile(target_path, &local, &depot.url, &depot.config)?;
     let manifest = if depot.config.locked {
         RemoteManifest::default()
     } else {
-        fetch_remote_manifest(&client, &depot.url, &depot.config).await?
+        fetch_remote_manifest(client, &content_url, &depot.config).await?
     };
-
-    Ok(PreparedUpdate {
+    let mut offers = Vec::new();
+    for entry in &manifest.whitelist {
+        let Some(alias) = channels::tester_filename(&entry.path) else {
+            continue;
+        };
+        let url = join_url(&content_url, &entry.path)?;
+        if let Some(text) = fetch_text_optional(client, &url, ("v", &depot.config.version)).await? {
+            if entry.crc32 >= 0 && i64::from(crc32fast::hash(text.as_bytes())) != entry.crc32 {
+                anyhow::bail!("CRC mismatch for channel file '{}'", entry.path);
+            }
+            offers.push((alias.to_owned(), parse_cfg_lines(&text)));
+        }
+    }
+    if !offers.is_empty() {
+        local = channels::accept_offers(target_path, &local, &offers)?;
+    }
+    let active_channel = if was_main {
+        local.choices().map(|c| c.main_label)
+    } else {
+        local
+            .selected
+            .as_ref()
+            .map(|c| c.name.clone())
+            .or(depot.channel)
+    };
+    Ok(Some(PreparedUpdate {
         local,
         remote: depot.config,
         manifest,
-        module_url: depot.url,
-        active_channel: depot.channel,
+        module_url: content_url,
+        active_channel,
         target_path: target_path.to_path_buf(),
-    })
+    }))
 }
 
 fn ensure_local_config_current(prepared: &PreparedUpdate, use_beta: Option<bool>) -> Result<()> {
@@ -1057,7 +1118,7 @@ async fn resolve_remote_depot(
                 }
             }
         }
-        let label = local.main_name.is_some().then(|| channel.name.clone());
+        let label = Some(channel.name.clone());
         return Ok(Some(RemoteDepot {
             url,
             channel: label,
@@ -1081,7 +1142,7 @@ async fn resolve_remote_depot(
 
     // The publishing guide permits fallback to the first public channel only
     // when Main returns 404. Private selections and other errors stay on their depot.
-    if !local.has_legacy_beta {
+    {
         if let Some(channel) = local.channels.values().find(|channel| channel.public) {
             let url = &channel.url;
             let config = fetch_remote_config(client, url).await?.with_context(|| {
@@ -1154,6 +1215,11 @@ async fn fetch_remote_config(
         name,
         main_name,
         public_channels,
+        channel_name: map.remove("channel"),
+        member_fields: ["pack", "member", "pack_name", "pack_members"]
+            .into_iter()
+            .filter_map(|key| map.remove(key).map(|v| (key.to_owned(), v)))
+            .collect(),
         protocol,
     }))
 }
@@ -1876,35 +1942,8 @@ fn remove_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn update_local_cfg_fields(cfg_path: &Path, remote: &RemoteConfig) -> Result<()> {
-    let content = fs::read_to_string(cfg_path)
-        .with_context(|| format!("Failed to read cfg '{}'", cfg_path.display()))?;
-
-    let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
-    upsert_cfg_field(&mut lines, "version", remote.version.trim());
-    if let Some(zone) = remote.zone.as_deref() {
-        upsert_cfg_field(&mut lines, "zone", zone.trim());
-    }
-    if let Some(module) = remote.module.as_deref() {
-        upsert_cfg_field(&mut lines, "module", module.trim());
-    }
-    if let Some(name) = remote.name.as_deref() {
-        upsert_cfg_field(&mut lines, "name", name.trim());
-    }
-    write_file_atomic(cfg_path, lines.join("\n").as_bytes())
-        .with_context(|| format!("Failed to write cfg '{}'", cfg_path.display()))?;
-    Ok(())
-}
-
-fn upsert_cfg_field(lines: &mut Vec<String>, key: &str, value: &str) {
-    let key_prefix = format!("{}|", key.to_lowercase());
-    for line in lines.iter_mut() {
-        if line.trim().to_lowercase().starts_with(&key_prefix) {
-            *line = format!("{}|{}", key, value);
-            return;
-        }
-    }
-    lines.push(format!("{}|{}", key, value));
+fn update_local_cfg_fields(cfg: &Path, remote: &RemoteConfig) -> Result<()> {
+    channels::edit_fields(cfg, &[("version", Some(&remote.version))])
 }
 
 fn resolve_target_path(xplane_path: &Path, item_type: &str, folder_name: &str) -> Result<PathBuf> {
@@ -2759,6 +2798,7 @@ mod tests {
             let beta = format!("beta build {revision}");
             let response = match path {
                 "/main/skunkcrafts_updater.cfg" => test_response(200, "version|2.8.22"),
+                "/main/skunkcrafts_updater_whitelist.txt" => test_response(200, ""),
                 "/beta/skunkcrafts_updater.cfg" => {
                     assert!(query.starts_with("t="));
                     test_response(200, format!("version|2.8.23.{revision}"))
@@ -2792,36 +2832,36 @@ mod tests {
             check_version(None).await.unwrap().map(remote_version),
             Some(("2.8.23.1".into(), false))
         );
+        // Import is a one-time migration. Later legacy toggles cannot override the chosen depot.
+        assert!(!path.join(legacy_file).exists());
         assert_eq!(
             check_version(Some(false))
                 .await
                 .unwrap()
                 .map(remote_version),
+            Some(("2.8.23.1".into(), false))
+        );
+        select_channel(xp.path(), "plugin", "FlyWithLua", "stable")
+            .await
+            .unwrap();
+        assert_eq!(
+            check_version(None).await.unwrap().map(remote_version),
             Some(("2.8.22".into(), false))
         );
         write_fixture(
             &path,
             legacy_file,
-            &format!("module|{}/beta\nenabled|false\n", server.base_url),
+            &format!(
+                "module|{}/beta\nenabled|true\nchannel|Beta candidate / test?\n",
+                server.base_url
+            ),
         );
-        assert_eq!(
-            check_version(None).await.unwrap().map(remote_version),
-            Some(("2.8.22".into(), false))
-        );
-        assert_eq!(
-            check_version(Some(true)).await.unwrap().map(remote_version),
-            Some(("2.8.23.1".into(), false))
-        );
-
-        // Reproduce the official v4 import, including a sanitized on-disk channel filename.
-        fs::remove_file(path.join(legacy_file)).unwrap();
+        assert!(read_local_config(&path, None).unwrap().selected.is_none());
+        select_channel(xp.path(), "plugin", "FlyWithLua", "Beta candidate / test?")
+            .await
+            .unwrap();
         let selected = "channel|Beta candidate / test?\n";
         write_fixture(&path, "skunkcrafts/channel.cfg", selected);
-        write_fixture(
-            &path,
-            "skunkcrafts/channels/Beta_candidate___test_.cfg",
-            &format!("{selected}module|{}/beta\nzone|custom\n", server.base_url),
-        );
         let mut options = update_options();
         options.use_beta = Some(false);
         let preview = build_update_plan(xp.path(), "plugin", "FlyWithLua", options.clone())
@@ -2891,20 +2931,21 @@ mod tests {
         );
         write_fixture(path, "skunkcrafts/updater.cfg", &inline);
         let local = read_local_config(path, Some(false)).unwrap();
-        assert!(local.cfg_path.ends_with("skunkcrafts/updater.cfg"));
+        assert_eq!(local.cfg_path, path.join(LOCAL_CFG_FILE));
+        assert!(!path.join("skunkcrafts/updater.cfg").exists());
         assert_eq!(local.selected.unwrap().url, "https://example.test/rc");
 
         write_fixture(path, LOCAL_CFG_FILE, &inline);
         write_fixture(
             path,
             "skunkcrafts_updater_beta.cfg",
-            "module|https://example.test/stale\n",
+            "module|https://example.test/rc\n",
         );
         write_fixture(path, "skunkcrafts/channel.cfg", "channel|stable\n");
         let local = read_local_config(path, Some(true)).unwrap();
         assert!(local.cfg_path.ends_with(LOCAL_CFG_FILE));
         assert!(local.selected.is_none());
-        assert!(!local.has_legacy_beta);
+        assert!(!path.join("skunkcrafts_updater_beta.cfg").exists());
 
         write_fixture(path, "skunkcrafts/channel.cfg", "channel|removed\n");
         write_fixture(
@@ -2976,7 +3017,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(target.join(LOCAL_CFG_FILE)).unwrap(),
-            cfg
+            cfg.replace("main_name|Release\n", "")
         );
         assert_eq!(
             fs::read_to_string(target.join("prefs.ini")).unwrap(),
@@ -3026,7 +3067,7 @@ mod tests {
         let select = |name| select_channel(root, "aircraft", "Demo", name);
         assert!(select("Retired").await.is_err());
         assert!(select("Unknown").await.is_err());
-        assert!(!target.join("skunkcrafts/channel.cfg").exists());
+        assert!(target.join("skunkcrafts/channel.cfg").is_file());
         select("Release candidate").await.unwrap();
         drop(server);
         let choices = local_channel_choices(root, "aircraft", "Demo")
@@ -3042,6 +3083,102 @@ mod tests {
             .is_none());
         select("stable").await.unwrap();
         assert!(read_local_config(&target, None).unwrap().selected.is_none());
+    }
+
+    #[tokio::test]
+    async fn public_channels_rename_withdraw_return_and_stay_removed_across_checks() {
+        let declaration = Arc::new(Mutex::new(String::from("Preview")));
+        let published = Arc::clone(&declaration);
+        let server = TestHttpServer::start(Arc::new(move |request| {
+            let path = request
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .split('?')
+                .next()
+                .unwrap();
+            let host = request_header(request, "host").unwrap();
+            let name = published.lock().unwrap().clone();
+            Some(if path.ends_with(REMOTE_CFG_FILE) {
+                let mut cfg = String::from("version|1\n");
+                if !name.is_empty() {
+                    cfg.push_str(&format!("channel.{name}|http://{host}/beta"));
+                }
+                test_response(200, cfg)
+            } else if path.ends_with(REMOTE_WHITELIST_FILE) {
+                test_response(200, "")
+            } else {
+                test_response(404, "")
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let root = xp.path();
+        let target = root.join("Aircraft/Demo");
+        write_fixture(
+            &target,
+            LOCAL_CFG_FILE,
+            &format!("module|{}/main\nversion|1\nfuture|keep", server.base_url),
+        );
+        let check = || build_update_plan(root, "aircraft", "Demo", update_options());
+        assert_eq!(
+            check().await.unwrap().skunk_channels.unwrap().channels,
+            ["Preview"]
+        );
+        select_channel(root, "aircraft", "Demo", "Preview")
+            .await
+            .unwrap();
+        *declaration.lock().unwrap() = "Testing".into();
+        assert_eq!(
+            check()
+                .await
+                .unwrap()
+                .skunk_channels
+                .unwrap()
+                .selected
+                .as_deref(),
+            Some("Testing")
+        );
+        assert_eq!(
+            local_channel_choices(root, "aircraft", "Demo")
+                .unwrap()
+                .unwrap()
+                .channels,
+            ["Testing"]
+        );
+        declaration.lock().unwrap().clear();
+        assert_eq!(
+            check().await.unwrap().skunk_channels.unwrap().channels,
+            ["Testing"]
+        );
+        select_channel(root, "aircraft", "Demo", "stable")
+            .await
+            .unwrap();
+        assert!(check().await.unwrap().skunk_channels.is_none());
+        *declaration.lock().unwrap() = "Testing".into();
+        assert_eq!(
+            check().await.unwrap().skunk_channels.unwrap().channels,
+            ["Testing"]
+        );
+        remove_channel(root, "aircraft", "Demo", "Testing").unwrap();
+        assert!(check().await.unwrap().skunk_channels.is_none());
+        write_fixture(
+            &target,
+            "skunkcrafts_updater_beta.cfg",
+            &format!("module|{}/beta\nchannel|Testing", server.base_url),
+        );
+        assert_eq!(
+            check()
+                .await
+                .unwrap()
+                .skunk_channels
+                .unwrap()
+                .selected
+                .as_deref(),
+            Some("Testing")
+        );
+        assert!(fs::read_to_string(target.join(LOCAL_CFG_FILE))
+            .unwrap()
+            .contains("future|keep"));
     }
 
     #[test]
@@ -3077,6 +3214,7 @@ mod tests {
                 "/a/skunkcrafts_updater.cfg" if !query.is_empty() => test_response(403, ""),
                 "/a/skunkcrafts_updater.cfg" => test_response(200, "version|2.0"),
                 "/z/skunkcrafts_updater.cfg" => test_response(200, "version|3.0"),
+                path if path.ends_with(REMOTE_WHITELIST_FILE) => test_response(200, ""),
                 _ => test_response(404, ""),
             };
             Some(response)
@@ -3098,11 +3236,14 @@ mod tests {
         );
         let legacy_beta = "skunkcrafts_updater_beta.cfg";
         write_fixture(path, legacy_beta, &format!("module|{}/z", server.base_url));
-        assert!(check_local_version(&client, path, Some(false))
-            .await
-            .unwrap()
-            .is_none());
-        fs::remove_file(path.join(legacy_beta)).unwrap();
+        assert_eq!(
+            check_local_version(&client, path, Some(false))
+                .await
+                .unwrap()
+                .map(remote_version),
+            Some(("2.0".into(), false))
+        );
+        assert!(!path.join(legacy_beta).exists());
 
         main_status.store(503, Ordering::SeqCst);
         assert!(check_local_version(&client, path, None)

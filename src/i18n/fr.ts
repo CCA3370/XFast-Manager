@@ -919,6 +919,8 @@ export default {
     ziboMajorCleanInstallHint:
       "Cette mise à jour majeure de Zibo installera d'abord le package complet correspondant, puis appliquera automatiquement le dernier correctif de cette version. Choisissez d'abord ce que vous souhaitez conserver.",
     useBeta: 'Utiliser le canal bêta',
+    removeChannel: 'Supprimer le canal',
+    removeChannelPrompt: 'Supprimer {channel} et revenir au canal principal ?',
     skunkChannel: 'Canal SkunkCrafts',
     skunkChannelChanged:
       'Le canal SkunkCrafts a changé. Consultez le nouveau plan avant la mise à jour.',

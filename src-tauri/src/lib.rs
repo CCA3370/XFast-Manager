@@ -2923,6 +2923,17 @@ async fn set_skunk_channel(
 }
 
 #[tauri::command]
+async fn remove_skunk_channel(
+    xplane_path: String,
+    item_type: String,
+    folder_name: String,
+    channel: String,
+) -> Result<(), String> {
+    skunk_updater::remove_channel(Path::new(&xplane_path), &item_type, &folder_name, &channel)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 async fn build_addon_update_plan(
     app_handle: tauri::AppHandle,
     task_control: State<'_, TaskControl>,
@@ -4578,6 +4589,7 @@ pub fn run() {
             build_addon_update_plan,
             get_skunk_channel_choices,
             set_skunk_channel,
+            remove_skunk_channel,
             fetch_addon_update_preview,
             execute_addon_update,
             set_addon_updater_credentials,

@@ -914,6 +914,8 @@ export default {
     ziboMajorCleanInstallHint:
       'Dieses Zibo-Hauptupdate installiert zuerst das passende Vollpaket und wendet danach automatisch den neuesten Patch für diese Version an. Wähle zuerst aus, was erhalten bleiben soll.',
     useBeta: 'Nutzen Sie den Beta-Kanal',
+    removeChannel: 'Kanal entfernen',
+    removeChannelPrompt: '{channel} entfernen und zum Hauptkanal wechseln?',
     skunkChannel: 'SkunkCrafts-Kanal',
     skunkChannelChanged:
       'Der SkunkCrafts-Kanal hat sich geändert. Prüfen Sie den neuen Plan vor der Aktualisierung.',

@@ -450,6 +450,35 @@ async function setTaskChannel(task: AddonUpdateDrawerTask, channel: string | num
   }
 }
 
+function confirmRemoveChannel(task: AddonUpdateDrawerTask) {
+  const state = stateFor(task)
+  const channel = state.skunkChannels?.selected
+  if (!channel || channel === 'stable' || !isCurrent() || taskUpdateOptionsDisabled(task)) return
+  modalStore.showConfirm({
+    title: t('management.removeChannel'),
+    message: t('management.removeChannelPrompt', { channel }),
+    confirmText: t('common.confirm'),
+    cancelText: t('common.cancel'),
+    type: 'warning',
+    onCancel: () => {},
+    onConfirm: async () => {
+      if (!isCurrent() || !props.show || state.skunkChannels?.selected !== channel) return
+      preferenceSaving.value = true
+      try {
+        await managementStore.removeSkunkChannel(task.itemType, task.folderName, channel)
+        if (!isCurrent()) return
+        state.plan = null
+        state.skunkChannels = undefined
+        await loadPlanForTask(task, true)
+      } catch (error) {
+        if (isCurrent()) toast.error(String(error))
+      } finally {
+        preferenceSaving.value = false
+      }
+    },
+  })
+}
+
 async function setPreference(key: 'includeLiveries', value: boolean) {
   const token = ++preferenceMutationToken
   preferenceSaving.value = true
@@ -1127,6 +1156,18 @@ watch(
                                 stateFor(task).skunkChannels?.mainLabel
                               }}
                             </p>
+                            <button
+                              v-if="
+                                stateFor(task).skunkChannels?.selected &&
+                                stateFor(task).skunkChannels?.selected !== 'stable'
+                              "
+                              type="button"
+                              class="mt-2 text-xs text-rose-700 hover:underline dark:text-rose-300"
+                              :disabled="taskUpdateOptionsDisabled(task)"
+                              @click.stop="confirmRemoveChannel(task)"
+                            >
+                              {{ t('management.removeChannel') }}
+                            </button>
                           </div>
                           <div
                             v-if="
