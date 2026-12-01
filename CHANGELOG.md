@@ -9,10 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **SkunkCrafts Update Channels** - Choose Main or a named channel in an add-on's update details and preview its file changes before installing.
+- **SkunkCrafts Update Channels** - Choose Main or a named channel, read its release notes and preview its file changes. You can remove a channel from the same screen.
 
 ### Fixed
 
+- **SkunkCrafts Repairs** - Find and repair damaged files even when the installed version is current. Interrupted updates keep completed repairs. You can wait for X-Plane to close or update immediately.
+- **SkunkCrafts File Preferences** - Disabled add-ons stay offline. Repairs preserve ignored files and personal liveries when excluded, and remove individual files retired by the publisher.
 - **Aircraft Management** - Fixed a crash that could occur after choosing **Update All** while the app checked files across multiple SkunkCrafts aircraft.
 - **SkunkCrafts Aircraft Updates** - Fixed a 403 error that prevented the Colimata Concorde FXP and other aircraft from checking for updates or repairing missing and damaged files.
 - **RAR Archive Checks** - RAR packages with unreadable file lists are now rejected during analysis instead of appearing ready to install. Installation preparation errors identify the source archive and retain the underlying error details.
