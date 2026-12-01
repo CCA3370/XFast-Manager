@@ -66,6 +66,39 @@ function generated(raw: string) {
 }
 
 describe('flight plan management', () => {
+  it('submits flight levels and feet as the same altitude and rejects invalid levels', async () => {
+    const wrapper = mount(FlightPlans)
+    await wrapper.get('header button').trigger('click')
+    await wrapper.get('[name=departure]').setValue('KSEA')
+    await wrapper.get('[name=arrival]').setValue('KSFO')
+    const input = wrapper.get('[name=cruiseAltitude]')
+    const button = wrapper.get('button[type=submit]')
+    for (const [text, feet] of [
+      ['FL350', 35000],
+      ['35000', 35000],
+      [' fl 095 ', 9500],
+      ['FL001', 100],
+      ['FL600', 60000],
+    ] as const) {
+      await input.setValue(text)
+      expect(button.element).toHaveProperty('disabled', false)
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(mocks.invoke).toHaveBeenLastCalledWith(
+        'generate_flight_plan',
+        expect.objectContaining({ cruiseAltitude: feet }),
+      )
+    }
+    mocks.invoke.mockClear()
+    for (const text of ['FL', 'FL000', 'FL601', 'FL35000', 'FL35.5', 'FL35x', '99', '60001']) {
+      await input.setValue(text)
+      expect(button.element).toHaveProperty('disabled', true)
+      await wrapper.get('form').trigger('submit')
+    }
+    expect(mocks.invoke).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('generates, previews, copies and exports the same route before refreshing the list', async () => {
     const raw =
       'I\n1100 Version\nCYCLE 2608\nADEP KAAA\nDEPRWY RW09\nSID DEPAR1\nADES KBBB\nDESRWY RW27\nSTAR ARRIV2\nNUMENR 4\n1 KAAA ADEP 1 0 0\n11 START DRCT 0 0 1\n11 END J1 0 0 5\n1 KBBB ADES 2 0 6\n'

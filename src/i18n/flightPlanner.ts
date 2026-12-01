@@ -1,7 +1,7 @@
 export const flightPlannerMessages = {
   en: {
     cruiseAltitude: 'Cruise altitude',
-    invalidAltitude: 'Enter a whole altitude from 100 to 60,000 ft.',
+    invalidAltitude: 'Enter 100–60,000 ft or a flight level from FL001 to FL600.',
     belowAirport: 'Cruise altitude must be at least {altitude} ft for these airports.',
     shortPeak: 'Short route · peak {altitude} ft',
     verticalHint:
@@ -33,7 +33,7 @@ export const flightPlannerMessages = {
   },
   zh: {
     cruiseAltitude: '巡航高度',
-    invalidAltitude: '请输入 100 至 60,000 英尺之间的整数高度。',
+    invalidAltitude: '请输入 100 至 60,000 英尺，或 FL001 至 FL600 之间的飞行高度层。',
     belowAirport: '巡航高度至少需要 {altitude} 英尺，才能覆盖两端机场标高。',
     shortPeak: '航程较短，最高可达 {altitude} ft',
     verticalHint:
@@ -63,7 +63,7 @@ export const flightPlannerMessages = {
   },
   de: {
     cruiseAltitude: 'Reiseflughöhe',
-    invalidAltitude: 'Eine ganze Höhe von 100 bis 60.000 ft eingeben.',
+    invalidAltitude: '100–60.000 ft oder eine Flugfläche von FL001 bis FL600 eingeben.',
     belowAirport: 'Für diese Flugplätze sind mindestens {altitude} ft erforderlich.',
     shortPeak: 'Kurze Strecke · maximal {altitude} ft',
     verticalHint:
@@ -97,7 +97,7 @@ export const flightPlannerMessages = {
   },
   fr: {
     cruiseAltitude: 'Altitude de croisière',
-    invalidAltitude: 'Saisissez une altitude entière entre 100 et 60 000 ft.',
+    invalidAltitude: 'Saisissez de 100 à 60 000 ft ou un niveau de vol de FL001 à FL600.',
     belowAirport: 'Ces aéroports nécessitent une altitude de croisière d’au moins {altitude} ft.',
     shortPeak: 'Trajet court · maximum {altitude} ft',
     verticalHint:
@@ -130,7 +130,7 @@ export const flightPlannerMessages = {
   },
   es: {
     cruiseAltitude: 'Altitud de crucero',
-    invalidAltitude: 'Introduce una altitud entera entre 100 y 60 000 ft.',
+    invalidAltitude: 'Introduce de 100 a 60 000 ft o un nivel de vuelo entre FL001 y FL600.',
     belowAirport: 'Estos aeropuertos requieren una altitud de crucero de al menos {altitude} ft.',
     shortPeak: 'Ruta corta · máximo {altitude} ft',
     verticalHint:
@@ -162,7 +162,7 @@ export const flightPlannerMessages = {
   },
   pt: {
     cruiseAltitude: 'Altitude de cruzeiro',
-    invalidAltitude: 'Insira uma altitude inteira entre 100 e 60.000 ft.',
+    invalidAltitude: 'Insira de 100 a 60.000 ft ou um nível de voo entre FL001 e FL600.',
     belowAirport: 'Estes aeroportos exigem uma altitude de cruzeiro de pelo menos {altitude} ft.',
     shortPeak: 'Rota curta · máximo de {altitude} ft',
     verticalHint:
@@ -194,7 +194,8 @@ export const flightPlannerMessages = {
   },
   ja: {
     cruiseAltitude: '巡航高度',
-    invalidAltitude: '100～60,000 ft の整数を入力してください。',
+    invalidAltitude:
+      '100～60,000 ft の高度、または FL001～FL600 のフライトレベルを入力してください。',
     belowAirport: 'この空港間では巡航高度を {altitude} ft 以上に設定してください。',
     shortPeak: '短距離のため最高高度は {altitude} ft',
     verticalHint:
@@ -226,7 +227,7 @@ export const flightPlannerMessages = {
   },
   ko: {
     cruiseAltitude: '순항 고도',
-    invalidAltitude: '100~60,000 ft 사이의 정수 고도를 입력하세요.',
+    invalidAltitude: '100~60,000 ft의 고도 또는 FL001~FL600의 비행 고도를 입력하세요.',
     belowAirport: '이 공항의 순항 고도는 {altitude} ft 이상이어야 합니다.',
     shortPeak: '단거리 노선 · 최고 {altitude} ft',
     verticalHint:
@@ -258,7 +259,7 @@ export const flightPlannerMessages = {
   },
   ru: {
     cruiseAltitude: 'Высота крейсерского полёта',
-    invalidAltitude: 'Введите целую высоту от 100 до 60 000 футов.',
+    invalidAltitude: 'Введите высоту от 100 до 60 000 футов или эшелон от FL001 до FL600.',
     belowAirport: 'Для этих аэродромов нужна высота не менее {altitude} футов.',
     shortPeak: 'Короткий маршрут · максимум {altitude} футов',
     verticalHint:
@@ -290,7 +291,7 @@ export const flightPlannerMessages = {
   },
   ar: {
     cruiseAltitude: 'ارتفاع التحليق',
-    invalidAltitude: 'أدخل ارتفاعًا صحيحًا بين 100 و60,000 قدم.',
+    invalidAltitude: 'أدخل ارتفاعًا بين 100 و60,000 قدم أو مستوى طيران من FL001 إلى FL600.',
     belowAirport: 'يجب ألا يقل ارتفاع التحليق لهذين المطارين عن {altitude} قدم.',
     shortPeak: 'مسار قصير · أقصى ارتفاع {altitude} قدم',
     verticalHint:
@@ -322,7 +323,8 @@ export const flightPlannerMessages = {
   },
   hi: {
     cruiseAltitude: 'क्रूज़ ऊँचाई',
-    invalidAltitude: '100 से 60,000 फ़ीट के बीच पूर्णांक ऊँचाई दर्ज करें।',
+    invalidAltitude:
+      '100 से 60,000 फ़ीट के बीच ऊँचाई या FL001 से FL600 के बीच फ़्लाइट लेवल दर्ज करें।',
     belowAirport: 'इन हवाई अड्डों के लिए क्रूज़ ऊँचाई कम से कम {altitude} फ़ीट होनी चाहिए।',
     shortPeak: 'छोटा मार्ग · अधिकतम {altitude} फ़ीट',
     verticalHint:

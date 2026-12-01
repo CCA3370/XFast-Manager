@@ -13,20 +13,20 @@ const { xplanePath, isCurrentRoot } = useXplaneViewRoot()
 const departure = ref('')
 const arrival = ref('')
 const preference = ref(2)
-const cruiseAltitude = ref<number | ''>(35000)
-const altitudeValid = computed(
-  () =>
-    typeof cruiseAltitude.value === 'number' &&
-    Number.isInteger(cruiseAltitude.value) &&
-    cruiseAltitude.value >= 100 &&
-    cruiseAltitude.value <= 60000,
-)
+const altitudeInput = ref('35000')
+const cruiseAltitudeFeet = computed(() => {
+  const text = altitudeInput.value.trim()
+  const level = /^FL\s*(\d{1,3})$/i.exec(text)
+  if (!level && !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return null
+  const feet = level ? Number(level[1]) * 100 : Number(text)
+  return Number.isInteger(feet) && feet >= 100 && feet <= 60000 ? feet : null
+})
 const valid = computed(
   () =>
     /^[a-z]{4}$/i.test(departure.value) &&
     /^[a-z]{4}$/i.test(arrival.value) &&
     departure.value.toUpperCase() !== arrival.value.toUpperCase() &&
-    altitudeValid.value,
+    cruiseAltitudeFeet.value !== null,
 )
 const generating = ref(false)
 const exporting = ref(false)
@@ -63,7 +63,7 @@ async function generate() {
       xplanePath,
       departure: departure.value.toUpperCase(),
       arrival: arrival.value.toUpperCase(),
-      cruiseAltitude: cruiseAltitude.value,
+      cruiseAltitude: cruiseAltitudeFeet.value,
     })
     if (isCurrentRoot())
       alternatives.value = variants.map((v) => ({
@@ -157,22 +157,28 @@ async function exportPlan() {
         </label>
         <label class="space-y-1.5">
           <span class="block text-sm font-semibold"
-            >{{ t('flightPlanner.cruiseAltitude') }} (ft)</span
+            >{{ t('flightPlanner.cruiseAltitude') }} (ft / FL)</span
           >
           <input
-            v-model.number="cruiseAltitude"
+            v-model="altitudeInput"
             name="cruiseAltitude"
-            type="number"
-            min="100"
-            max="60000"
-            step="1"
+            type="text"
+            placeholder="35000 / FL350"
+            autocomplete="off"
+            spellcheck="false"
             required
-            :aria-invalid="!altitudeValid"
+            :aria-invalid="cruiseAltitudeFeet === null"
+            :aria-describedby="cruiseAltitudeFeet === null ? 'flight-altitude-error' : undefined"
             class="w-full rounded-lg border border-gray-400/40 bg-transparent px-3 py-2 font-mono text-lg"
           />
         </label>
       </fieldset>
-      <p v-if="!altitudeValid" role="alert" class="text-sm text-red-600 dark:text-red-400">
+      <p
+        v-if="cruiseAltitudeFeet === null"
+        id="flight-altitude-error"
+        role="alert"
+        class="text-sm text-red-600 dark:text-red-400"
+      >
         {{ t('flightPlanner.invalidAltitude') }}
       </p>
       <FlightPlanPreference v-model="preference" :disabled="generating" />
