@@ -22,7 +22,10 @@ const emit = defineEmits<{ close: []; changed: [action: Action | 'protection' | 
 const { t, locale } = useI18n()
 const dialog = ref<HTMLDialogElement>()
 const cancelButton = ref<HTMLButtonElement>()
+const forgetButton = ref<HTMLButtonElement>()
+const restoreButton = ref<HTMLButtonElement>()
 const feedback = ref<HTMLElement>()
+const errorFeedback = ref<HTMLElement>()
 const sessions = ref<PatchBackupSession[]>([])
 const selectedId = ref('')
 const selected = computed(() => sessions.value.find((patch) => patch.id === selectedId.value))
@@ -144,10 +147,14 @@ function close() {
   if (!saving.value) emit('close')
 }
 
-function cancel() {
+async function cancel() {
   if (saving.value) return
-  if (confirming.value) confirming.value = undefined
-  else close()
+  const action = confirming.value
+  if (!action) return close()
+  confirming.value = undefined
+  await nextTick()
+  const origin = action === 'forget' ? forgetButton.value : restoreButton.value
+  origin?.focus({ preventScroll: true })
 }
 
 async function setPreserve(enabled: boolean) {
@@ -181,7 +188,7 @@ async function ask(action: Action) {
   error.value = ''
   outcome.value = undefined
   await nextTick()
-  cancelButton.value?.focus()
+  cancelButton.value?.focus({ preventScroll: true })
 }
 
 async function confirm() {
@@ -209,7 +216,11 @@ async function confirm() {
     await nextTick()
     feedback.value?.focus()
   } catch (cause) {
-    if (!disposed) error.value = getErrorMessage(cause)
+    if (!disposed) {
+      error.value = getErrorMessage(cause)
+      await nextTick()
+      errorFeedback.value?.focus()
+    }
   } finally {
     if (!disposed) {
       confirming.value = undefined
@@ -225,151 +236,148 @@ async function confirm() {
       ref="dialog"
       aria-labelledby="patch-manager-title"
       aria-describedby="patch-manager-aircraft"
-      class="patch-manager m-auto w-[min(48rem,calc(100vw-2rem))] max-w-none overflow-hidden rounded-xl border border-gray-200 bg-white p-0 text-gray-900 shadow-xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
+      class="patch-manager m-auto rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
       @cancel.prevent="cancel"
     >
-      <div class="flex max-h-[88vh] flex-col">
-        <header
-          class="flex shrink-0 items-start justify-between gap-4 border-b border-gray-400/20 px-5 py-4"
-        >
-          <div class="min-w-0">
-            <h2 id="patch-manager-title" class="text-lg font-semibold">
+      <div class="patch-frame">
+        <header class="manager-header">
+          <span class="header-mark" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.65"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            >
+              <path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4" />
+            </svg>
+          </span>
+          <div class="min-w-0 flex-1">
+            <h2 id="patch-manager-title" class="text-lg font-semibold leading-tight">
               {{ t('patch.managePatches') }}
             </h2>
             <p
               id="patch-manager-aircraft"
-              class="mt-1 break-all text-sm text-gray-600 dark:text-gray-300"
+              :title="aircraftFolder"
+              class="mt-1 truncate text-sm text-slate-600 dark:text-slate-400"
             >
               {{ aircraftName
-              }}<span
-                v-if="aircraftFolder !== aircraftName"
-                class="text-gray-500 dark:text-gray-400"
-              >
-                · {{ aircraftFolder }}</span
-              >
+              }}<span v-if="aircraftFolder !== aircraftName"> · {{ aircraftFolder }}</span>
             </p>
           </div>
-          <button type="button" class="secondary" :disabled="saving" @click="close">
-            {{ t('common.close') }}
+          <button
+            type="button"
+            class="close-button"
+            :title="t('common.close')"
+            :disabled="saving"
+            @click="close"
+          >
+            <span class="close-mark" aria-hidden="true"></span>
+            <span class="sr-only">{{ t('common.close') }}</span>
           </button>
         </header>
 
-        <div class="min-h-0 overflow-auto">
-          <p
-            v-if="outcomeMessage"
-            ref="feedback"
-            tabindex="-1"
-            role="status"
-            class="mx-5 mt-4 break-words rounded-lg bg-blue-500/10 px-3 py-2 text-sm"
+        <div class="patch-workspace" :class="{ 'with-records': selected && !loading }">
+          <nav
+            v-if="selected && !loading"
+            :aria-label="t('patch.managePatches')"
+            class="patch-library"
           >
-            {{ outcomeMessage }}
-          </p>
-          <p
-            v-if="loading"
-            class="p-8 text-center text-sm text-gray-500 dark:text-gray-400"
-            role="status"
-          >
-            {{ t('common.loading') }}
-          </p>
-          <div v-else-if="selected" class="grid sm:grid-cols-[minmax(11rem,0.8fr)_minmax(0,1.7fr)]">
-            <nav
-              :aria-label="t('patch.managePatches')"
-              class="border-b border-gray-400/20 bg-gray-50/70 p-3 sm:border-r sm:border-b-0 dark:bg-gray-800/40"
-            >
-              <div class="max-h-40 space-y-4 overflow-auto sm:max-h-[58vh]">
-                <section v-for="group in groups" :key="group.label">
-                  <h3 class="px-2 pb-2 text-xs font-semibold text-gray-600 dark:text-gray-400">
-                    {{ group.label }}
-                  </h3>
-                  <ul class="space-y-1">
-                    <li v-for="patch in group.records" :key="patch.id">
-                      <button
-                        type="button"
-                        :aria-pressed="selectedId === patch.id"
-                        :disabled="busy"
-                        class="w-full rounded-md px-2.5 py-2 text-left hover:bg-gray-400/10 aria-pressed:bg-blue-500/10 aria-pressed:text-blue-800 dark:aria-pressed:text-blue-200"
-                        @click="select(patch)"
-                      >
-                        <span class="block break-all text-sm font-medium">{{ patch.name }}</span>
-                        <span class="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{{
-                          dateLabel(patch.timestamp)
-                        }}</span>
-                      </button>
-                    </li>
-                  </ul>
-                </section>
-              </div>
-            </nav>
+            <section v-for="group in groups" :key="group.label" class="patch-group">
+              <h3 class="group-title">
+                <span>{{ group.label }}</span>
+                <span class="tabular-nums">{{ group.records.length.toLocaleString(locale) }}</span>
+              </h3>
+              <ul class="record-list">
+                <li v-for="patch in group.records" :key="patch.id">
+                  <button
+                    type="button"
+                    class="record-choice"
+                    :aria-pressed="selectedId === patch.id"
+                    :title="patch.name"
+                    :disabled="busy"
+                    @click="selectedId !== patch.id && select(patch)"
+                  >
+                    <span class="line-clamp-2 wrap-anywhere text-sm font-semibold">{{
+                      patch.name
+                    }}</span>
+                    <span class="record-date">{{ dateLabel(patch.timestamp) }}</span>
+                  </button>
+                </li>
+              </ul>
+            </section>
+          </nav>
+
+          <div :key="selected?.id" class="patch-content">
+            <p v-if="outcomeMessage" ref="feedback" tabindex="-1" role="status" class="result-note">
+              {{ outcomeMessage }}
+            </p>
+            <div v-if="error" class="error-note">
+              <p
+                ref="errorFeedback"
+                role="alert"
+                tabindex="-1"
+                class="min-w-0 flex-1 wrap-anywhere select-text"
+              >
+                {{ error }}
+              </p>
+              <button type="button" class="action action-neutral" :disabled="busy" @click="reload">
+                {{ t('patch.refreshRecords') }}
+              </button>
+            </div>
+            <p v-if="loading" class="empty-state" role="status">{{ t('common.loading') }}</p>
             <section
-              :key="selected.id"
-              class="min-w-0 space-y-3 px-5 py-4"
+              v-else-if="selected"
               aria-labelledby="selected-patch-title"
+              class="patch-details"
             >
-              <h3 id="selected-patch-title" class="break-all font-semibold">{{ selected.name }}</h3>
-              <div v-if="selected.cleanupOnly" class="space-y-2 text-sm">
+              <h3
+                id="selected-patch-title"
+                class="wrap-anywhere text-lg font-semibold leading-snug"
+              >
+                {{ selected.name }}
+              </h3>
+              <div v-if="selected.cleanupOnly" class="space-y-3 text-sm leading-relaxed">
                 <p>{{ t('patch.recoveryHint') }}</p>
-                <details
-                  v-if="selected.error"
-                  class="rounded-md border border-gray-400/20 px-3 py-2"
-                >
-                  <summary class="cursor-pointer">{{ t('activityLog.showDetails') }}</summary>
-                  <p class="mt-2 break-words select-text">{{ selected.error }}</p>
+                <details v-if="selected.error" class="recovery-details">
+                  <summary class="cursor-pointer font-medium">
+                    {{ t('activityLog.showDetails') }}
+                  </summary>
+                  <p class="mt-2 wrap-anywhere select-text">{{ selected.error }}</p>
                 </details>
               </div>
               <div v-else-if="selected.error" class="notice" role="status">
                 <strong>{{ t('patch.recordUnavailable') }}</strong>
-                <p class="mt-1 break-words select-text">{{ selected.error }}</p>
+                <p class="mt-1 wrap-anywhere select-text">{{ selected.error }}</p>
               </div>
               <template v-else>
                 <p v-if="selected.interrupted" class="notice">{{ t('patch.interrupted') }}</p>
-                <div
-                  class="flex items-start gap-3 rounded-lg bg-gray-50 px-3 py-3 dark:bg-gray-800"
-                >
-                  <div class="min-w-0 flex-1">
-                    <label for="patch-preserve" class="cursor-pointer text-sm font-medium">{{
-                      t('patch.protectPatch')
-                    }}</label>
-                    <p
-                      id="patch-preserve-hint"
-                      class="mt-1 text-xs leading-relaxed text-gray-600 dark:text-gray-400"
-                    >
-                      {{
-                        masterEnabled
-                          ? t('patch.preserveHint')
-                          : t('patch.protectionOff', {
-                              option: t('skunk.preserveInstalledPatches'),
-                            })
-                      }}
-                    </p>
+                <div class="protection-setting">
+                  <div class="flex items-center justify-between gap-3">
+                    <label for="patch-preserve" class="cursor-pointer text-sm font-semibold">
+                      {{ t('patch.protectPatch') }}
+                    </label>
+                    <ToggleSwitch
+                      id="patch-preserve"
+                      :model-value="selected.preserveEnabled"
+                      :aria-label="t('patch.protectPatch')"
+                      aria-describedby="patch-preserve-hint"
+                      :disabled="busy || !!confirming || selected.interrupted"
+                      @update:model-value="setPreserve"
+                    />
                   </div>
-                  <ToggleSwitch
-                    id="patch-preserve"
-                    :model-value="selected.preserveEnabled"
-                    :aria-label="t('patch.protectPatch')"
-                    aria-describedby="patch-preserve-hint"
-                    :disabled="busy || !!confirming || selected.interrupted"
-                    @update:model-value="setPreserve"
-                  />
+                  <p
+                    id="patch-preserve-hint"
+                    class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400"
+                  >
+                    {{
+                      masterEnabled
+                        ? t('patch.preserveHint')
+                        : t('patch.protectionOff', { option: t('skunk.preserveInstalledPatches') })
+                    }}
+                  </p>
                 </div>
-                <PatchFileList
-                  v-if="selected.files.length"
-                  :title="t('patch.overwrittenFiles', { count: selected.files.length })"
-                  :files="selected.files"
-                />
-                <PatchFileList
-                  v-if="selected.addedFiles?.length"
-                  :title="t('patch.addedFiles', selected.addedFiles.length)"
-                  :files="selected.addedFiles"
-                />
-                <p
-                  v-if="selected.addedFiles === null"
-                  class="text-xs text-gray-500 dark:text-gray-400"
-                >
-                  {{ t('patch.addedFilesNotRecorded') }}
-                </p>
-                <p v-if="!selected.hasBackup && selected.files.length" class="notice">
-                  {{ t('patch.noOriginals') }}
-                </p>
                 <p v-if="selected.blockedBy" class="notice">
                   {{
                     t(hasUnreadableRecord ? 'patch.unreadableBlocker' : 'patch.overlap', {
@@ -380,84 +388,104 @@ async function confirm() {
                 <p v-else-if="selected.legacy && selected.files.length" class="notice">
                   {{ t('patch.legacyRestore') }}
                 </p>
+                <p v-if="!selected.hasBackup && selected.files.length" class="notice">
+                  {{ t('patch.noOriginals') }}
+                </p>
+                <div
+                  v-if="selected.files.length || selected.addedFiles?.length"
+                  class="file-groups"
+                >
+                  <PatchFileList
+                    v-if="selected.files.length"
+                    :title="t('patch.overwrittenFiles', { count: selected.files.length })"
+                    :files="selected.files"
+                    :initially-open="selected.files.length <= 5"
+                  />
+                  <PatchFileList
+                    v-if="selected.addedFiles?.length"
+                    :title="t('patch.addedFiles', selected.addedFiles.length)"
+                    :files="selected.addedFiles"
+                    :initially-open="!selected.files.length && selected.addedFiles.length <= 5"
+                  />
+                </div>
+                <p
+                  v-if="selected.addedFiles === null"
+                  class="text-xs text-slate-600 dark:text-slate-400"
+                >
+                  {{ t('patch.addedFilesNotRecorded') }}
+                </p>
+                <label
+                  v-if="!selected.blockedBy && selected.addedFiles?.length"
+                  class="restore-choice"
+                >
+                  <input
+                    v-model="removeAdded"
+                    :disabled="!!confirming || busy || selected.interrupted"
+                    type="checkbox"
+                    class="mt-0.5 size-4 shrink-0 accent-blue-600"
+                  />
+                  {{ t('patch.removeAddedFiles') }}
+                </label>
               </template>
             </section>
-          </div>
-          <p v-else-if="!error" class="p-8 text-center text-sm text-gray-500 dark:text-gray-400">
-            {{ t('patch.noPatches') }}
-          </p>
-          <div
-            v-if="error"
-            class="mx-5 my-3 flex items-center justify-between gap-2 rounded-lg bg-red-500/10 px-3 py-2"
-          >
-            <p role="alert" class="min-w-0 break-words text-sm text-red-700 dark:text-red-300">
-              {{ error }}
-            </p>
-            <button type="button" class="secondary" :disabled="busy" @click="reload">
-              {{ t('patch.refreshRecords') }}
-            </button>
+            <p v-else-if="!error" class="empty-state" role="status">{{ t('patch.noPatches') }}</p>
           </div>
         </div>
 
-        <footer
-          v-if="selected && !loading"
-          class="max-h-[48vh] shrink-0 space-y-3 overflow-y-auto border-t border-gray-400/20 px-5 py-4"
+        <p
+          v-if="confirming && selected && !loading"
+          id="patch-confirm-description"
+          role="status"
+          class="confirm-note"
+          :class="{ 'confirm-removal': confirming === 'forget' }"
         >
-          <label
-            v-if="
-              !selected.cleanupOnly &&
-              !selected.error &&
-              !selected.blockedBy &&
-              selected.addedFiles?.length
-            "
-            class="flex items-start gap-2 text-sm"
-          >
-            <input
-              v-model="removeAdded"
-              :disabled="!!confirming || busy || selected.interrupted"
-              type="checkbox"
-              class="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
-            />
-            {{ t('patch.removeAddedFiles') }}
-          </label>
+          {{ confirmationText }}
+        </p>
+        <footer v-if="selected && !loading" class="patch-actions">
           <template v-if="confirming">
-            <p role="status" class="break-words text-sm text-amber-800 dark:text-amber-300">
-              {{ confirmationText }}
-            </p>
-            <div class="flex justify-end gap-2">
-              <button
-                ref="cancelButton"
-                type="button"
-                class="secondary"
-                :disabled="busy"
-                @click="confirming = undefined"
-              >
-                {{ t('common.cancel') }}
-              </button>
-              <button
-                type="button"
-                class="primary bg-amber-700 hover:bg-amber-800"
-                :disabled="busy"
-                @click="confirm"
-              >
-                {{ t('common.confirm') }}
-              </button>
-            </div>
-          </template>
-          <div v-else class="flex flex-wrap items-center justify-between gap-2">
-            <button type="button" class="secondary" :disabled="busy" @click="ask('forget')">
-              {{ t(selected.cleanupOnly ? 'patch.cleanupButton' : 'patch.forgetPatch') }}
+            <button
+              ref="cancelButton"
+              type="button"
+              class="action action-neutral ms-auto"
+              :disabled="busy"
+              @click="cancel"
+            >
+              {{ t('common.cancel') }}
             </button>
             <button
-              v-if="!selected.error && !selected.cleanupOnly"
               type="button"
-              class="primary bg-blue-600 hover:bg-blue-700"
+              class="action"
+              :class="confirming === 'forget' ? 'action-destructive' : 'action-primary'"
+              :disabled="busy"
+              aria-describedby="patch-confirm-description"
+              @click="confirm"
+            >
+              {{ t('common.confirm') }}
+            </button>
+          </template>
+          <template v-else>
+            <div class="remove-tools">
+              <button
+                ref="forgetButton"
+                type="button"
+                class="action action-remove"
+                :disabled="busy"
+                @click="ask('forget')"
+              >
+                {{ t(selected.cleanupOnly ? 'patch.cleanupButton' : 'patch.forgetPatch') }}
+              </button>
+            </div>
+            <button
+              v-if="!selected.error && !selected.cleanupOnly"
+              ref="restoreButton"
+              type="button"
+              class="action action-primary"
               :disabled="busy || !canRestore"
               @click="ask('restore')"
             >
               {{ t('patch.restorePatch') }}
             </button>
-          </div>
+          </template>
         </footer>
       </div>
     </dialog>
@@ -467,17 +495,208 @@ async function confirm() {
 <style scoped>
 @reference "../style.css";
 
+.patch-manager {
+  inline-size: min(52rem, calc(100vw - 2rem));
+  block-size: min(37rem, calc(100dvh - 2rem));
+  max-inline-size: none;
+  max-block-size: none;
+  overflow: visible;
+}
 .patch-manager::backdrop {
-  background: rgb(0 0 0 / 45%);
-  backdrop-filter: blur(3px);
+  background: rgb(8 16 32 / 48%);
+  backdrop-filter: blur(4px);
 }
-.secondary {
-  @apply shrink-0 rounded-md border border-gray-400/30 px-3 py-1.5 text-sm hover:bg-gray-400/10 disabled:opacity-50;
+.patch-frame {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  overflow: hidden;
+  border-radius: inherit;
 }
-.primary {
-  @apply rounded-md px-3 py-1.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50;
+.manager-header {
+  @apply flex shrink-0 items-center gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-700;
+}
+.header-mark {
+  @apply grid size-9 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200/80 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-400/25;
+}
+.header-mark svg {
+  @apply size-5;
+}
+.close-button {
+  @apply grid size-8 shrink-0 place-items-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white;
+}
+.close-mark {
+  position: relative;
+  width: 1rem;
+  height: 1rem;
+}
+.close-mark::before,
+.close-mark::after {
+  content: '';
+  position: absolute;
+  inset: 45% 0 auto;
+  height: 1.5px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+.close-mark::after {
+  transform: rotate(-45deg);
+}
+.patch-workspace {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+  min-block-size: 0;
+}
+.with-records {
+  grid-template-columns: clamp(11rem, 29%, 15rem) minmax(0, 1fr);
+}
+.patch-library,
+.patch-content {
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.patch-library {
+  @apply border-e border-slate-200 bg-slate-50 px-2.5 py-4 dark:border-slate-700 dark:bg-slate-950/35;
+}
+.patch-group + .patch-group {
+  margin-block-start: 1.25rem;
+}
+.group-title {
+  @apply mb-2 flex items-baseline justify-between gap-2 px-2.5 text-xs font-semibold text-slate-600 dark:text-slate-400;
+}
+.record-list {
+  @apply space-y-1;
+}
+.record-choice {
+  @apply relative w-full rounded-lg border border-transparent px-2.5 py-2 text-start text-slate-700 hover:bg-slate-200/60 dark:text-slate-200 dark:hover:bg-slate-800;
+}
+.record-choice[aria-pressed='true'] {
+  @apply border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-400/30 dark:bg-blue-400/10 dark:text-blue-100;
+}
+.record-date {
+  @apply mt-1 block truncate text-xs tabular-nums text-slate-500 dark:text-slate-400;
+}
+.patch-content {
+  @apply flex flex-col gap-3 px-5 py-4;
+  scrollbar-gutter: stable;
+}
+.patch-details {
+  @apply grid shrink-0 gap-3;
+}
+.protection-setting {
+  @apply rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 dark:border-slate-700 dark:bg-slate-800/65;
+}
+.file-groups {
+  @apply divide-y divide-slate-200 rounded-lg border border-slate-200 dark:divide-slate-700 dark:border-slate-700;
+}
+.restore-choice {
+  @apply flex cursor-pointer items-start gap-2 text-sm text-slate-700 dark:text-slate-300;
+}
+.recovery-details {
+  @apply rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-700;
+}
+.empty-state {
+  @apply m-auto max-w-md px-4 py-3 text-center text-sm text-slate-600 dark:text-slate-400;
+}
+.notice,
+.result-note,
+.error-note {
+  @apply shrink-0 rounded-lg border px-3 py-2 text-sm leading-relaxed wrap-anywhere;
 }
 .notice {
-  @apply rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200;
+  @apply border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-200;
+}
+.result-note {
+  @apply border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-400/25 dark:bg-blue-500/10 dark:text-blue-200;
+}
+.error-note {
+  @apply flex flex-wrap items-center gap-2 border-red-200 bg-red-50 text-red-800 dark:border-red-400/30 dark:bg-red-500/10 dark:text-red-200;
+}
+.confirm-note {
+  @apply shrink-0 overflow-auto border-t border-amber-200 bg-amber-50 px-5 py-2 text-sm leading-relaxed text-amber-950 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-100;
+  max-block-size: 26%;
+  overflow-wrap: anywhere;
+}
+.confirm-removal {
+  @apply border-red-200 bg-red-50 text-red-900 dark:border-red-400/30 dark:bg-red-500/10 dark:text-red-200;
+}
+.patch-actions {
+  @apply flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-700;
+}
+.remove-tools {
+  @apply me-auto flex min-w-0 items-center gap-2;
+}
+.action {
+  @apply inline-flex min-h-9 max-w-full items-center justify-center rounded-lg border px-3.5 py-1.5 text-sm font-semibold leading-snug transition-colors disabled:cursor-not-allowed disabled:opacity-45;
+  overflow-wrap: anywhere;
+}
+.action-remove {
+  @apply border-red-200 bg-red-50/70 text-red-700 enabled:hover:border-red-400 enabled:hover:bg-red-100 dark:border-red-400/35 dark:bg-red-400/8 dark:text-red-300 dark:enabled:hover:border-red-400/70 dark:enabled:hover:bg-red-400/15;
+}
+.action-neutral {
+  @apply border-slate-300 bg-white text-slate-700 enabled:hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:enabled:hover:bg-slate-700;
+}
+.action-primary {
+  @apply border-transparent bg-blue-600 text-white enabled:hover:bg-blue-700 dark:bg-blue-600 dark:enabled:hover:bg-blue-500;
+}
+.action-destructive {
+  @apply border-transparent bg-red-700 text-white enabled:hover:bg-red-800 dark:bg-red-700 dark:enabled:hover:bg-red-600;
+}
+.patch-manager :where(button, summary, input):focus-visible {
+  outline: 2px solid var(--color-blue-500);
+  outline-offset: 2px;
+}
+.action-remove:focus-visible,
+.action-destructive:focus-visible {
+  outline-color: var(--color-red-500);
+}
+
+@media (max-width: 36rem) {
+  .with-records {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .patch-library {
+    @apply flex gap-5 border-e-0 border-b px-3 py-2;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .patch-group {
+    min-inline-size: max-content;
+  }
+  .patch-group + .patch-group {
+    margin-block-start: 0;
+  }
+  .group-title {
+    @apply mb-1 justify-start px-1;
+  }
+  .record-list {
+    @apply flex gap-1.5 space-y-0;
+  }
+  .record-choice {
+    inline-size: 10rem;
+  }
+  .record-choice > :first-child {
+    @apply line-clamp-1;
+  }
+  .patch-content {
+    @apply px-3.5 py-3;
+  }
+  .manager-header,
+  .patch-actions {
+    @apply px-3.5;
+  }
+}
+@media (max-height: 26rem) {
+  .manager-header,
+  .patch-actions {
+    @apply py-2;
+  }
+  .patch-library {
+    @apply py-1.5;
+  }
 }
 </style>
