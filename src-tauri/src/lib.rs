@@ -2747,34 +2747,10 @@ mod addon_update_scope_tests {
     }
 }
 
-fn resolve_addon_target_path(
-    xplane_path: &str,
-    item_type: &str,
-    folder_name: &str,
-) -> Option<PathBuf> {
-    if folder_name.trim().is_empty() || folder_name.contains("..") {
-        return None;
-    }
-
-    let base = PathBuf::from(xplane_path);
-    let normalized = folder_name.replace('\\', "/");
-    let relative = PathBuf::from(normalized);
-    let target = match item_type {
-        "aircraft" | "livery" => base.join("Aircraft").join(relative),
-        "plugin" => base.join("Resources").join("plugins").join(relative),
-        "scenery" => base.join("Custom Scenery").join(relative),
-        _ => return None,
-    };
-
-    if !target.exists() {
-        return None;
-    }
-
-    Some(target)
-}
-
 fn is_xupdater_disabled_target(xplane_path: &str, item_type: &str, folder_name: &str) -> bool {
-    let Some(target_path) = resolve_addon_target_path(xplane_path, item_type, folder_name) else {
+    let Ok(target_path) =
+        skunk_updater::resolve_target_path(Path::new(xplane_path), item_type, folder_name)
+    else {
         return false;
     };
 
@@ -2908,6 +2884,47 @@ async fn check_scenery_updates(
     )
     .await;
     Ok(scenery)
+}
+
+#[tauri::command]
+async fn scan_skunk_addons(
+    xplane_path: String,
+) -> Result<skunk_updater::inventory::Inventory, String> {
+    tokio::task::spawn_blocking(move || skunk_updater::inventory::scan(Path::new(&xplane_path)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn create_skunk_pack_member(
+    xplane_path: String,
+    pack: String,
+    member: skunk_updater::packs::MissingMember,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        skunk_updater::packs::create_member(Path::new(&xplane_path), &pack, &member)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn set_skunk_custom_folder(xplane_path: String, folder: String, add: bool) -> Result<(), String> {
+    skunk_updater::inventory::set_custom_folder(Path::new(&xplane_path), Path::new(&folder), add)
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn set_skunk_online(
+    xplane_path: String,
+    item_type: String,
+    folder_name: String,
+    enabled: bool,
+) -> Result<(), String> {
+    skunk_updater::inventory::set_online(Path::new(&xplane_path), &item_type, &folder_name, enabled)
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -4608,6 +4625,10 @@ pub fn run() {
             check_plugins_updates,
             check_scenery_updates,
             build_addon_update_plan,
+            scan_skunk_addons,
+            create_skunk_pack_member,
+            set_skunk_custom_folder,
+            set_skunk_online,
             get_skunk_channel_choices,
             set_skunk_channel,
             remove_skunk_channel,

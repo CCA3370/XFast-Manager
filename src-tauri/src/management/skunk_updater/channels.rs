@@ -584,12 +584,13 @@ pub(crate) async fn select_channel(
 
 pub(crate) fn set_liveries(root: &Path, folder: &str, enabled: bool) -> Result<()> {
     let target = super::resolve_target_path(root, "aircraft", folder)?;
+    set_local_flag(&target, "liveries", enabled)
+}
+
+pub(super) fn set_local_flag(target: &Path, key: &str, enabled: bool) -> Result<()> {
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (cfg, _, _) = import_local(&target, None)?;
-    edit_fields(
-        &cfg,
-        &[("liveries", Some(if enabled { "true" } else { "false" }))],
-    )
+    let (cfg, _, _) = import_local(target, None)?;
+    edit_fields(&cfg, &[(key, Some(if enabled { "true" } else { "false" }))])
 }
 
 pub(crate) fn remove_channel(root: &Path, item_type: &str, folder: &str, name: &str) -> Result<()> {

@@ -22,8 +22,13 @@ mod running;
 pub use running::RunningAction;
 #[path = "skunk_updater/crc_cache.rs"]
 mod crc_cache;
+#[path = "skunk_updater/inventory.rs"]
+pub(crate) mod inventory;
 #[path = "skunk_updater/metadata.rs"]
 mod metadata;
+#[path = "skunk_updater/packs.rs"]
+pub(crate) mod packs;
+pub(crate) use inventory::resolve_target_path;
 use metadata::fetch_text_optional;
 pub use metadata::DepotNotes;
 
@@ -1902,46 +1907,6 @@ fn plugin_backup(path: &Path) -> PathBuf {
 
 fn update_local_cfg_fields(cfg: &Path, remote: &RemoteConfig) -> Result<()> {
     channels::edit_fields(cfg, &[("version", Some(&remote.version))])
-}
-
-fn resolve_target_path(xplane_path: &Path, item_type: &str, folder_name: &str) -> Result<PathBuf> {
-    if folder_name.trim().is_empty() {
-        return Err(anyhow!("Folder name cannot be empty"));
-    }
-    if folder_name.contains("..") {
-        return Err(anyhow!("Folder name contains invalid traversal segment"));
-    }
-
-    let normalized_folder = folder_name.replace('\\', "/");
-
-    if item_type == "plugin"
-        && ["PythonPlugins", "FlyWithLua/Scripts", "(disabled)"]
-            .iter()
-            .any(|shared| {
-                normalized_folder
-                    .trim_matches('/')
-                    .eq_ignore_ascii_case(shared)
-            })
-    {
-        anyhow::bail!("A shared plugin directory cannot be an update target");
-    }
-    let base_path = match item_type {
-        "aircraft" | "livery" => xplane_path.join("Aircraft"),
-        "plugin" => xplane_path.join("Resources").join("plugins"),
-        "scenery" => xplane_path.join("Custom Scenery"),
-        other => return Err(anyhow!("Unsupported item type '{}'", other)),
-    };
-
-    let target_path = base_path.join(normalized_folder);
-    if !target_path.exists() {
-        return Err(anyhow!(
-            "Target path does not exist: {}",
-            target_path.display()
-        ));
-    }
-
-    crate::path_utils::validate_child_path(&base_path, &target_path)
-        .map_err(|e| anyhow!("Invalid target path: {}", e))
 }
 
 fn normalize_manifest_path(path: &str) -> Result<String> {

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use crate::logger;
 use crate::management_index::read_version_info_with_url;
-use crate::skunk_updater::local_config_path;
+use crate::skunk_updater::{local_config_path, resolve_target_path};
 use crate::task_control::TaskControl;
 use crate::x_updater_profile::{
     find_profile_in_folder, parse_tagged_update_url, write_credentials_in_folder, XUpdaterProfile,
@@ -3079,35 +3079,6 @@ fn md5_for_file(path: &Path, task_control: Option<&TaskControl>) -> Result<Strin
 
 fn md5_for_bytes(data: &[u8]) -> String {
     format!("{:x}", md5::compute(data))
-}
-
-fn resolve_target_path(xplane_path: &Path, item_type: &str, folder_name: &str) -> Result<PathBuf> {
-    if folder_name.trim().is_empty() {
-        return Err(anyhow!("Folder name cannot be empty"));
-    }
-    if folder_name.contains("..") {
-        return Err(anyhow!("Folder name contains invalid traversal segment"));
-    }
-
-    let normalized_folder = folder_name.replace('\\', "/");
-
-    let base_path = match item_type {
-        "aircraft" | "livery" => xplane_path.join("Aircraft"),
-        "plugin" => xplane_path.join("Resources").join("plugins"),
-        "scenery" => xplane_path.join("Custom Scenery"),
-        other => return Err(anyhow!("Unsupported item type '{}'", other)),
-    };
-
-    let target_path = base_path.join(normalized_folder);
-    if !target_path.exists() {
-        return Err(anyhow!(
-            "Target path does not exist: {}",
-            target_path.display()
-        ));
-    }
-
-    crate::path_utils::validate_child_path(&base_path, &target_path)
-        .map_err(|e| anyhow!("Invalid target path: {}", e))
 }
 
 fn normalize_manifest_path(path: &str) -> Result<String> {
