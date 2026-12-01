@@ -31,6 +31,7 @@ const sessions = ref<PatchBackupSession[]>([])
 const selectedId = ref('')
 const selected = computed(() => sessions.value.find((patch) => patch.id === selectedId.value))
 const removeHelpId = useId()
+const removeAddedHelpId = useId()
 const removeLabel = computed(() =>
   t(selected.value?.cleanupOnly ? 'patch.cleanupButton' : 'patch.forgetPatch'),
 )
@@ -450,15 +451,25 @@ async function confirm() {
               </section>
               <p v-else-if="!error" class="empty-state" role="status">{{ t('patch.noPatches') }}</p>
             </div>
-            <label v-if="hasRemovalChoice && !loading && !confirming" class="restore-choice">
-              <input
-                v-model="removeAdded"
-                :disabled="busy || selected?.interrupted"
-                type="checkbox"
-                class="mt-0.5 size-4 shrink-0 accent-blue-600"
-              />
-              {{ t('patch.removeAddedFiles') }}
-            </label>
+            <div v-if="hasRemovalChoice && !loading && !confirming" class="restore-choice">
+              <div class="restore-option">
+                <label class="restore-option-label">
+                  <input
+                    v-model="removeAdded"
+                    type="checkbox"
+                    class="restore-checkbox"
+                    :disabled="busy || selected?.interrupted"
+                    :aria-describedby="removeAddedHelpId"
+                  />
+                  <span class="min-w-0 wrap-anywhere">{{ t('patch.removeAddedFiles') }}</span>
+                </label>
+                <HelpTooltip
+                  :id="removeAddedHelpId"
+                  :label="t('patch.actionHelpLabel', { action: t('patch.removeAddedFiles') })"
+                  :text="t('patch.removeAddedFilesHelp')"
+                />
+              </div>
+            </div>
           </div>
         </div>
 
@@ -648,8 +659,47 @@ async function confirm() {
   @apply divide-y divide-slate-200 rounded-lg border border-slate-200 dark:divide-slate-700 dark:border-slate-700;
 }
 .restore-choice {
-  @apply flex shrink-0 cursor-pointer items-start gap-2 overflow-auto border-t border-slate-200 px-5 py-2.5 text-sm text-slate-700 has-disabled:cursor-not-allowed dark:border-slate-700 dark:text-slate-300;
-  max-block-size: 30%;
+  @apply shrink-0 overflow-auto border-t border-slate-200 px-5 py-2 dark:border-slate-700;
+  max-block-size: min(100%, max(4.5rem, 30%));
+}
+.restore-option {
+  @apply flex min-w-0 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 pe-2.5 text-slate-700 dark:border-slate-700 dark:bg-slate-800/65 dark:text-slate-200;
+}
+.restore-option:has(.restore-checkbox:checked:enabled) {
+  @apply border-blue-300 bg-blue-50 dark:border-blue-400/45 dark:bg-blue-500/10;
+}
+.restore-option-label {
+  @apply flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md py-2 ps-3 text-sm font-medium leading-snug;
+}
+.restore-checkbox {
+  @apply m-0 grid size-[1.125rem] shrink-0 cursor-pointer appearance-none place-content-center rounded-[0.3rem] border-[1.5px] border-slate-500 bg-white text-white dark:border-slate-400 dark:bg-slate-900;
+}
+.restore-checkbox:checked {
+  @apply border-blue-600 bg-blue-600 dark:border-blue-500 dark:bg-blue-600;
+}
+.restore-checkbox:checked::after {
+  content: '';
+  width: 0.62rem;
+  height: 0.37rem;
+  border-bottom: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+  transform: translateY(-1px) rotate(-45deg);
+}
+.restore-option-label:hover .restore-checkbox:enabled {
+  @apply border-blue-700 ring-2 ring-blue-200 dark:border-blue-300 dark:ring-blue-400/35;
+}
+.restore-option-label:has(.restore-checkbox:disabled),
+.restore-checkbox:disabled {
+  @apply cursor-not-allowed;
+}
+.restore-option-label:has(.restore-checkbox:disabled) {
+  @apply text-slate-500 dark:text-slate-400;
+}
+.restore-checkbox:disabled {
+  @apply border-slate-300 bg-slate-100 dark:border-slate-600 dark:bg-slate-800;
+}
+.restore-checkbox:checked:disabled {
+  @apply border-slate-500 bg-slate-500;
 }
 .recovery-details {
   @apply rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-700;
@@ -708,6 +758,14 @@ async function confirm() {
 .action-remove:focus-visible,
 .action-destructive:focus-visible {
   outline-color: var(--color-red-500);
+}
+@media (forced-colors: active) {
+  .restore-checkbox {
+    appearance: auto;
+  }
+  .restore-checkbox:checked::after {
+    content: none;
+  }
 }
 
 @media (max-width: 36rem) {

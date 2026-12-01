@@ -231,6 +231,8 @@ export default {
       'Wiederherstellung geprüft, aber Sicherung konnte nicht gelöscht werden: {reason}',
     addedFiles: '{count} hinzugefügte Datei | {count} hinzugefügte Dateien',
     removeAddedFiles: 'Unveränderte, von diesem Patch hinzugefügte Dateien entfernen',
+    removeAddedFilesHelp:
+      'War am zugeordneten Zielpfad im Flugzeugordner vor der Installation eine Datei vorhanden, wurde sie überschrieben. Andernfalls wurde sie hinzugefügt. Mit dieser Option löscht die Wiederherstellung nur hinzugefügte Dateien, deren Prüfsumme mit der bei der Installation erfassten übereinstimmt. Geänderte Dateien bleiben erhalten, fehlende werden übersprungen. Ohne diese Option bleiben hinzugefügte Dateien erhalten.',
     addedFilesNotRecorded: 'Diese Sicherung enthält keine Liste hinzugefügter Dateien.',
     restoreRemoveConfirm:
       '{backup} für {aircraft} wiederherstellen? Nur unveränderte hinzugefügte Dateien werden entfernt.',

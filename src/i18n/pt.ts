@@ -230,6 +230,8 @@ export default {
     backupCleanupFailed: 'Restauração verificada, mas não foi possível excluir o backup: {reason}',
     addedFiles: '{count} arquivo adicionado | {count} arquivos adicionados',
     removeAddedFiles: 'Remover os arquivos adicionados por este patch que não foram alterados',
+    removeAddedFilesHelp:
+      'Se já havia um arquivo no caminho de destino definido na aeronave antes da instalação, o patch o sobrescreveu. Caso contrário, ele foi adicionado. Com a opção marcada, a restauração só remove arquivos adicionados cuja soma de verificação coincide com a registrada na instalação. Arquivos alterados são mantidos e os ausentes são ignorados. Com a opção desmarcada, os arquivos adicionados são mantidos.',
     addedFilesNotRecorded: 'Este backup não registra os arquivos adicionados.',
     restoreRemoveConfirm:
       'Restaurar {backup} para {aircraft}? Apenas os arquivos adicionados e inalterados serão removidos.',

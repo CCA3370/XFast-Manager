@@ -227,6 +227,8 @@ export default {
     backupCleanupFailed: 'Restore verified, but backup deletion failed: {reason}',
     addedFiles: '{count} added file | {count} added files',
     removeAddedFiles: 'Remove unchanged files added by this patch',
+    removeAddedFilesHelp:
+      'The patch overwrote any file already present at its mapped location in the aircraft folder. It added files at new paths. With this option on, restore deletes only added files whose contents match the fingerprint saved at installation. Changed files stay in place and missing files are skipped. With it off, added files are kept.',
     addedFilesNotRecorded: 'This backup did not record added files.',
     restoreRemoveConfirm:
       'Restore {backup} for {aircraft}? Added files will be removed only if unchanged.',

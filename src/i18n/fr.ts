@@ -233,6 +233,8 @@ export default {
       'Restauration vérifiée, mais la suppression de la sauvegarde a échoué : {reason}',
     addedFiles: '{count} fichier ajouté | {count} fichiers ajoutés',
     removeAddedFiles: 'Supprimer les fichiers ajoutés par ce correctif et restés intacts',
+    removeAddedFilesHelp:
+      'Si un fichier existait déjà à l’emplacement prévu dans le dossier de l’avion avant l’installation, le correctif l’a remplacé. Sinon, il l’a ajouté. Avec cette option, la restauration ne supprime que les fichiers ajoutés dont l’empreinte correspond à celle enregistrée à l’installation. Les fichiers modifiés sont conservés et les fichiers absents sont ignorés. Sans cette option, les fichiers ajoutés sont conservés.',
     addedFilesNotRecorded: 'Cette sauvegarde ne répertorie pas les fichiers ajoutés.',
     restoreRemoveConfirm:
       'Restaurer {backup} pour {aircraft} ? Seuls les fichiers ajoutés et inchangés seront supprimés.',

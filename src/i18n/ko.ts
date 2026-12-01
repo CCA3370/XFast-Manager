@@ -227,6 +227,8 @@ export default {
     backupCleanupFailed: '복원은 검증했으나 백업을 삭제하지 못했습니다: {reason}',
     addedFiles: '추가된 파일 {count}개',
     removeAddedFiles: '이 패치가 추가한 파일 중 변경되지 않은 파일 제거',
+    removeAddedFilesHelp:
+      '설치 전에 항공기 폴더의 지정된 대상 경로에 파일이 있었다면 덮어쓴 파일로, 없었다면 새로 추가한 파일로 기록합니다. 이 옵션을 선택하면 복원할 때 추가된 파일의 체크섬을 설치 당시의 기록과 비교해 일치하는 파일만 삭제합니다. 변경된 파일은 유지하고 이미 없는 파일은 건너뜁니다. 선택하지 않으면 추가된 파일을 유지합니다.',
     addedFilesNotRecorded: '이 백업에는 추가된 파일이 기록되지 않았습니다.',
     restoreRemoveConfirm:
       '{aircraft}의 {backup}을 복원하시겠습니까? 변경되지 않은 추가 파일만 삭제됩니다.',

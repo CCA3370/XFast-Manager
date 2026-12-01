@@ -231,6 +231,8 @@ export default {
     backupCleanupFailed: 'Restauración verificada, pero no se pudo eliminar la copia: {reason}',
     addedFiles: '{count} archivo añadido | {count} archivos añadidos',
     removeAddedFiles: 'Eliminar los archivos añadidos por este parche que no hayan cambiado',
+    removeAddedFilesHelp:
+      'Si el archivo ya existía en la ruta de destino asignada en el avión antes de la instalación, el parche lo sobrescribió. Si no existía, lo añadió. Al marcar esta opción, la restauración solo elimina archivos añadidos cuya huella de contenido coincide con la registrada al instalar. Los modificados se conservan y los que ya faltan se omiten. Sin marcarla, los archivos añadidos se conservan.',
     addedFilesNotRecorded: 'Esta copia no registra los archivos añadidos.',
     restoreRemoveConfirm:
       '¿Restaurar {backup} para {aircraft}? Solo se eliminarán los archivos añadidos que sigan intactos.',

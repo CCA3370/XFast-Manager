@@ -227,6 +227,8 @@ export default {
     backupCleanupFailed: '復元は確認できましたが、バックアップの削除に失敗しました: {reason}',
     addedFiles: '追加ファイル {count} 件',
     removeAddedFiles: 'このパッチが追加した未変更のファイルを削除する',
+    removeAddedFilesHelp:
+      'インストール前に、機体フォルダー内の割り当て先にファイルがあれば上書き、なければ追加として記録されます。チェックすると、復元時に追加ファイルのチェックサムをインストール時の記録と照合し、一致したものだけを削除します。変更されたファイルは残し、すでに存在しないものはスキップします。チェックを外すと追加ファイルは残ります。',
     addedFilesNotRecorded: 'このバックアップには追加ファイルの記録がありません。',
     restoreRemoveConfirm:
       '{aircraft} の {backup} を復元しますか？変更されていない追加ファイルだけが削除されます。',

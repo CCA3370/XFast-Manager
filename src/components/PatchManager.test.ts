@@ -84,6 +84,12 @@ function helpButton(action: string, labelTemplate = en.patch.actionHelpLabel) {
   return view.get<HTMLButtonElement>(`button[aria-label="${label}"]`)
 }
 
+function tooltipFor(control: HTMLElement) {
+  const id = control.getAttribute('aria-describedby')
+  if (!id) throw new Error('Missing tooltip description')
+  return view.get<HTMLElement>(`[role="tooltip"][id="${id}"]`)
+}
+
 async function pressEscape() {
   const target = document.activeElement ?? view.element
   const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
@@ -199,7 +205,7 @@ describe('aircraft patch management', () => {
       const remove = button(action)
       expect(help.element).not.toBe(remove.element)
       await help.trigger('pointerenter')
-      const tooltip = view.get('[role="tooltip"]')
+      const tooltip = tooltipFor(help.element)
       expect(help.attributes('aria-describedby')).toBeTruthy()
       expect(tooltip.attributes('id')).toBe(help.attributes('aria-describedby'))
       expect(remove.attributes('aria-describedby')).toBe(tooltip.attributes('id'))
@@ -227,11 +233,11 @@ describe('aircraft patch management', () => {
     expect(recordHelp.attributes('aria-describedby')).toBe(
       button('移除记录').attributes('aria-describedby'),
     )
-    expect(view.get('[role="tooltip"]').text()).toBe(zh.patch.forgetHelp)
+    expect(tooltipFor(recordHelp.element).text()).toBe(zh.patch.forgetHelp)
     await view.get('button[aria-pressed=false]').trigger('click')
     const recoveryHelp = helpButton(zh.patch.cleanupButton, zh.patch.actionHelpLabel)
     await recoveryHelp.trigger('click')
-    expect(view.get('[role="tooltip"]').text()).toBe(zh.patch.cleanupHelp)
+    expect(tooltipFor(recoveryHelp.element).text()).toBe(zh.patch.cleanupHelp)
     expect(api.forgetAircraftPatch).not.toHaveBeenCalled()
   })
 
@@ -240,14 +246,71 @@ describe('aircraft patch management', () => {
     const help = helpButton(en.patch.forgetPatch)
     help.element.focus()
     await flushPromises()
-    expect(view.get('[role="tooltip"]').classes()).toContain('visible')
+    const tooltip = tooltipFor(help.element)
+    expect(tooltip.classes()).toContain('visible')
     await pressEscape()
-    expect(view.get('[role="tooltip"]').classes()).toContain('invisible')
+    expect(tooltip.classes()).toContain('invisible')
     expect(document.activeElement).toBe(help.element)
     expect(wrapper.emitted('close')).toBeUndefined()
     await pressEscape()
     expect(wrapper.emitted('close')).toEqual([[]])
     expect(api.forgetAircraftPatch).not.toHaveBeenCalled()
+  })
+
+  it('explains removal of added files without changing the checkbox or starting a restore', async () => {
+    const i18n = await open([record()])
+    i18n.locale.value = 'zh'
+    await flushPromises()
+    const checkbox = view.get<HTMLInputElement>('input[type=checkbox]')
+    const label = checkbox.element.labels?.item(0)
+    if (!label) throw new Error('Missing label for added-file removal')
+    expect(label.textContent?.trim()).toBe(zh.patch.removeAddedFiles)
+    const help = helpButton(zh.patch.removeAddedFiles, zh.patch.actionHelpLabel)
+    expect(label.contains(help.element)).toBe(false)
+    const tooltip = tooltipFor(help.element)
+    expect(tooltip.text()).toBe(zh.patch.removeAddedFilesHelp)
+    expect(tooltipFor(checkbox.element).element).toBe(tooltip.element)
+    const recordHelp = helpButton(zh.patch.forgetPatch, zh.patch.actionHelpLabel)
+    const recordTooltip = tooltipFor(recordHelp.element)
+    expect(tooltip.attributes('id')).not.toBe(recordTooltip.attributes('id'))
+    await help.trigger('pointerenter')
+    expect(tooltip.classes()).toContain('visible')
+    expect(checkbox.element.checked).toBe(false)
+    await recordHelp.trigger('click')
+    expect(recordTooltip.classes()).toContain('visible')
+    expect(tooltip.classes()).toContain('invisible')
+    await help.trigger('click')
+    expect(tooltip.classes()).toContain('visible')
+    expect(recordTooltip.classes()).toContain('invisible')
+    expect(checkbox.element.checked).toBe(false)
+    await pressEscape()
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    await new DOMWrapper(label).trigger('click')
+    expect(checkbox.element.checked).toBe(true)
+    help.element.focus()
+    await flushPromises()
+    expect(tooltip.classes()).toContain('visible')
+    await pressEscape()
+    expect(tooltip.classes()).toContain('invisible')
+    expect(document.activeElement).toBe(help.element)
+    expect(checkbox.element.checked).toBe(true)
+    expect(view.findAll('button').some((item) => item.text() === zh.common.confirm)).toBe(false)
+    expect(api.revertPatch).not.toHaveBeenCalled()
+    expect(api.forgetAircraftPatch).not.toHaveBeenCalled()
+  })
+
+  it('keeps the choice reversible for a patch containing only additions', async () => {
+    await open([record({ files: [], hasBackup: false })])
+    const checkbox = view.get<HTMLInputElement>('input[type=checkbox]')
+    expect(checkbox.element.checked).toBe(true)
+    expect(button(en.patch.restorePatch).element.disabled).toBe(false)
+    await checkbox.setValue(false)
+    expect(button(en.patch.restorePatch).element.disabled).toBe(true)
+    await helpButton(en.patch.removeAddedFiles).trigger('click')
+    expect(checkbox.element.checked).toBe(false)
+    await checkbox.setValue(true)
+    expect(button(en.patch.restorePatch).element.disabled).toBe(false)
   })
 
   it.each([
@@ -342,6 +405,12 @@ describe('aircraft patch management', () => {
     const removal = view.get<HTMLInputElement>('input[type=checkbox]')
     expect(removal.element.checked).toBe(true)
     expect(removal.element.disabled).toBe(true)
+    const help = helpButton(en.patch.removeAddedFiles)
+    await help.trigger('click')
+    expect(tooltipFor(help.element).classes()).toContain('visible')
+    expect(removal.element.checked).toBe(true)
+    expect(api.revertPatch).not.toHaveBeenCalled()
+    await pressEscape()
     await button(en.patch.restorePatch).trigger('click')
     api.revertPatch.mockResolvedValue({
       restoredCount: 1,

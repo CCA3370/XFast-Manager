@@ -216,6 +216,8 @@ export default {
     backupCleanupFailed: '恢复已校验，但未能完全删除备份：{reason}',
     addedFiles: '新增文件（{count}）',
     removeAddedFiles: '删除此补丁新增且内容未变的文件',
+    removeAddedFilesHelp:
+      '以补丁映射到机模的实际目标路径为准。安装前该位置已有文件就算覆盖，原先没有就算新增。勾选后，还原时会核对新增文件的内容指纹，与安装时一致才删除。后来改过的会保留，已经缺失的会跳过。未勾选时会保留新增文件。',
     addedFilesNotRecorded: '此备份未记录补丁新增的文件。',
     restoreRemoveConfirm: '要为 {aircraft} 恢复 {backup} 吗？只有内容未改变的新增文件会被删除。',
     removedAddedFiles: '已删除 {count} 个新增文件',
