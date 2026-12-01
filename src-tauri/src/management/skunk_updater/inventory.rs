@@ -60,7 +60,11 @@ fn shared_plugin(folder: &str) -> bool {
 }
 
 fn valid_component(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains([':', '\0', '\r', '\n'])
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains([':', '\0', '\r', '\n'])
+        && !crate::patch_activity::is_internal_component(name)
 }
 
 /// Classify only destinations that the automatic scanner can rediscover.
@@ -107,6 +111,12 @@ fn read_folders(registry: &Path) -> Result<BTreeSet<PathBuf>> {
 }
 
 fn validate_custom(root: &Path, folder: &Path) -> Result<()> {
+    if folder
+        .iter()
+        .any(|part| crate::patch_activity::is_internal_component(&part.to_string_lossy()))
+    {
+        bail!("Patch backups cannot be registered as update targets");
+    }
     if folder.canonicalize()? != folder {
         bail!("Custom add-on folder has moved");
     }
@@ -191,8 +201,11 @@ fn directories(folder: &Path) -> Vec<PathBuf> {
         .flatten()
         .flatten()
         .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
             entry.file_type().is_ok_and(|t| t.is_dir())
-                && !entry.file_name().to_string_lossy().starts_with('.')
+                && !name.starts_with('.')
+                && !crate::patch_activity::is_internal_component(&name)
         })
         .map(|entry| entry.path())
         .collect()
@@ -377,6 +390,7 @@ mod tests {
             "Aircraft/Fleet/A",
             "Aircraft/Fleet/A/Liveries/Nested",
             "Aircraft/Unmanaged/Child",
+            "Aircraft/NoModel/_xfast_patch_backups/old/files",
             "Custom Scenery/One",
             "Custom Scenery/Group/TooDeep",
             "Resources/plugins/PythonPlugins",

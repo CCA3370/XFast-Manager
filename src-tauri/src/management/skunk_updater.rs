@@ -31,6 +31,8 @@ pub(crate) mod inventory;
 mod metadata;
 #[path = "skunk_updater/packs.rs"]
 pub(crate) mod packs;
+#[path = "skunk_updater/patches.rs"]
+mod patches;
 pub(crate) use inventory::resolve_target_path;
 use metadata::fetch_text_optional;
 pub use metadata::DepotNotes;
@@ -69,6 +71,8 @@ pub struct SkunkUpdateOptions {
     pub expected_skunk_module: Option<String>,
     pub include_liveries: bool,
     pub apply_blacklist: bool,
+    #[serde(default)]
+    pub preserve_installed_patches: Option<bool>,
     pub rollback_on_failure: bool,
     #[serde(default)]
     pub parallel_downloads: Option<usize>,
@@ -239,6 +243,42 @@ struct PreparedUpdate {
     module_url: String,
     active_channel: Option<String>,
     target_path: PathBuf,
+    protected: patches::Protection,
+    read_only_channels: bool,
+}
+
+impl PreparedUpdate {
+    fn keeps_version_file(&self) -> bool {
+        self.local
+            .cfg_path
+            .strip_prefix(&self.target_path)
+            .is_ok_and(|p| {
+                self.protected
+                    .contains(&p.to_string_lossy().replace('\\', "/"))
+            })
+    }
+
+    fn save_version(&self) -> Result<()> {
+        if self.keeps_version_file() {
+            return Ok(());
+        }
+        update_local_cfg_fields(&self.local.cfg_path, &self.remote)
+    }
+
+    fn with_current<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
+        channels::with_current(
+            &self.target_path,
+            &self.local,
+            self.read_only_channels,
+            action,
+        )
+    }
+
+    fn writable_path(&self, rel: &str) -> Result<PathBuf> {
+        available_content_path(&self.target_path, rel, Some(&self.protected))?.with_context(|| {
+            format!("The path for '{rel}' is now protected. Check the files again.")
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -375,13 +415,22 @@ async fn check_files(
     let control = control.unwrap_or_else(TaskControl::new);
     let _operation = running::Operation::begin(target, &control).await?;
     let result = async {
+        let guard = patches::reserve(kind, target)?;
+        let preserve = guard.is_some() && options.preserve_installed_patches.unwrap_or(true);
         let prepared = tokio::select! {
-            result = inspect_depot(client, target, options.use_beta, None) => result?,
+            result = inspect_depot(client, target, options.use_beta, None, preserve) => result?,
             _ = running::cancelled(&control) => anyhow::bail!("Addon update scan cancelled by user"),
         };
-        let Some(prepared) = prepared else { return Ok(None); };
+        let Some(prepared) = prepared else {
+            return Ok(None);
+        };
         let (kind, folder) = (kind.to_owned(), folder.to_owned());
-        tokio::task::spawn_blocking(move || build_plan_internal(&prepared, &kind, &folder, &options, Some(&control))).await?.map(Some)
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            build_plan_internal(&prepared, &kind, &folder, &options, Some(&control))
+        })
+        .await?
+        .map(Some)
     }.await;
     report::checked(root, target, &result);
     result
@@ -401,18 +450,20 @@ pub async fn execute_update(
     let prepare = async {
         loop {
             ensure_not_cancelled(Some(&control), "install")?;
+            let mut guard = patches::reserve(item_type, &target_path)?;
+            let preserve = guard.is_some() && options.preserve_installed_patches.unwrap_or(true);
             let prepared = tokio::select! {
-                r = prepare_update_context(&target_path, options.use_beta, options.expected_skunk_module.as_deref()) => r?,
+                r = prepare_update_context(&target_path, options.use_beta, options.expected_skunk_module.as_deref(), preserve) => r?,
                 _ = running::cancelled(&control) => anyhow::bail!("Addon update cancelled by user"),
             };
             let plan = build_plan_internal(&prepared, item_type, folder_name, &options, Some(&control))?;
-            if !plan.has_update || !running::wait_if_needed(xplane_path, options.running_action, Some(&control)).await? {
-                break Ok((prepared,plan));
+            if !plan.has_update || !running::wait_if_needed(xplane_path, options.running_action, Some(&control), || drop(guard.take())).await? {
+                break Ok((prepared, plan, guard));
             }
             // Re-check the selected channel, version and files after the simulator closes.
         }
     }.await;
-    let (prepared, plan) = prepare.inspect_err(|e: &anyhow::Error| {
+    let (prepared, plan, _guard) = prepare.inspect_err(|e: &anyhow::Error| {
         if e.to_string() != XPLANE_RUNNING {
             report::record(xplane_path, &target_path, "update", None, &format!("{e:#}"));
         }
@@ -465,9 +516,7 @@ async fn apply_update(
     }
 
     if plan.add_files.is_empty() && plan.replace_files.is_empty() && plan.delete_files.is_empty() {
-        channels::with_current(&prepared.target_path, &prepared.local, || {
-            update_local_cfg_fields(&prepared.local.cfg_path, &prepared.remote)
-        })?;
+        prepared.with_current(|| prepared.save_version())?;
         emit_progress_event(
             &progress_callback,
             SkunkUpdateProgressEvent {
@@ -642,8 +691,8 @@ async fn apply_update(
             },
             |rel_path, bytes| {
                 ensure_not_cancelled(task_control.as_ref(), "install")?;
-                channels::with_current(&prepared.target_path, &prepared.local, || {
-                    let destination = resolve_entry_path(&prepared.target_path, rel_path)?;
+                prepared.with_current(|| {
+                    let destination = prepared.writable_path(rel_path)?;
                     if whitelist_crc.get(rel_path) == Some(&-1) && destination.exists() {
                         return Ok(());
                     }
@@ -655,7 +704,8 @@ async fn apply_update(
                     write_file_atomic(
                         &destination,
                         bytes,
-                        options.running_action == Some(RunningAction::Force),
+                        options.running_action == Some(RunningAction::Force)
+                            && !prepared.protected.contains(&format!("{rel_path}.skuold")),
                     )?;
                     updated_files += 1;
                     Ok(())
@@ -663,10 +713,10 @@ async fn apply_update(
             },
         )
         .await?;
-        channels::with_current(&prepared.target_path, &prepared.local, || {
+        prepared.with_current(|| {
             for rel_path in &plan.delete_files {
                 ensure_not_cancelled(task_control.as_ref(), "install")?;
-                let destination = resolve_entry_path(&prepared.target_path, rel_path)?;
+                let destination = prepared.writable_path(rel_path)?;
                 if destination.is_file() {
                     rollback.backup_if_needed(&destination)?;
                     fs::remove_file(&destination)
@@ -675,7 +725,7 @@ async fn apply_update(
                 }
             }
             ensure_not_cancelled(task_control.as_ref(), "install")?;
-            update_local_cfg_fields(&prepared.local.cfg_path, &prepared.remote)
+            prepared.save_version()
         })
     }
     .await;
@@ -761,7 +811,7 @@ fn build_plan_internal(
     let mut skip_files: Vec<String> = Vec::new();
     let mut crc_candidates: Vec<(String, PathBuf, i64)> = Vec::new();
     let mut warnings = prepared.manifest.warnings.clone();
-    let ignored_paths = match fs::read_to_string(prepared.target_path.join(LOCAL_IGNORE_FILE)) {
+    let mut ignored_paths = match fs::read_to_string(prepared.target_path.join(LOCAL_IGNORE_FILE)) {
         Ok(content) => parse_path_set(&content, &mut warnings),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashSet::new(),
         Err(error) => return Err(error).context("Failed to read SkunkCrafts local ignore list"),
@@ -770,6 +820,13 @@ fn build_plan_internal(
     let mut whitelist_paths: HashSet<String> = HashSet::new();
     for entry in &prepared.manifest.whitelist {
         whitelist_paths.insert(entry.path.clone());
+    }
+    // Use the depot spelling in the plan and reports, and the aircraft's path
+    // identity (including disabled ACF variants) to decide what is protected.
+    for path in whitelist_paths.iter().chain(&prepared.manifest.blacklist) {
+        if prepared.protected.contains(path) {
+            ignored_paths.insert(path.clone());
+        }
     }
 
     let aircraft_liveries = prepared.local.liveries.unwrap_or(options.include_liveries);
@@ -797,11 +854,17 @@ fn build_plan_internal(
             continue;
         }
 
-        let local_path = resolve_entry_path(&prepared.target_path, rel_path)?;
+        let Some(local_path) =
+            available_content_path(&prepared.target_path, rel_path, Some(&prepared.protected))?
+        else {
+            ignored_paths.insert(rel_path.clone());
+            skip_files.push(rel_path.clone());
+            continue;
+        };
         #[cfg(windows)]
         if is_plugin_binary(&local_path) && local_path.is_file() {
             let old = plugin_backup(&local_path);
-            if old.is_file() {
+            if old.is_file() && !prepared.protected.contains(&format!("{rel_path}.skuold")) {
                 let _ = fs::remove_file(old);
             }
         }
@@ -854,7 +917,7 @@ fn build_plan_internal(
             )
             .collect()
     })?;
-    if !checks.is_empty() {
+    if !checks.is_empty() && !prepared.protected.contains("skunkcrafts/crc_cache.txt") {
         if let Err(error) = cache.save(&prepared.target_path, &checks) {
             warnings.push(format!("Cannot save CRC cache: {error}"));
         }
@@ -872,7 +935,8 @@ fn build_plan_internal(
             &prepared.target_path,
             &prepared.manifest.blacklist,
             &whitelist_paths,
-            &ignored_paths,
+            &mut ignored_paths,
+            &prepared.protected,
             include_liveries,
             &mut warnings,
         )?;
@@ -902,8 +966,12 @@ fn build_plan_internal(
 
     let local_version = prepared.local.version.clone();
     let remote_version = Some(prepared.remote.version.clone());
+    let keep_version = prepared.keeps_version_file();
+    if keep_version && remote_version != local_version {
+        warnings.push("An installed patch protects the updater configuration. Its recorded version will be kept.".into());
+    }
     let has_update = !prepared.remote.locked
-        && (remote_version.as_deref() != local_version.as_deref()
+        && ((!keep_version && remote_version != local_version)
             || !add_files.is_empty()
             || !replace_files.is_empty()
             || !delete_files.is_empty());
@@ -945,7 +1013,8 @@ fn blacklisted_files(
     target_root: &Path,
     blacklist: &HashSet<String>,
     whitelist: &HashSet<String>,
-    ignored: &HashSet<String>,
+    ignored: &mut HashSet<String>,
+    protected: &patches::Protection,
     include_liveries: bool,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<String>> {
@@ -968,8 +1037,12 @@ fn blacklisted_files(
         if path.contains(['*', '?']) {
             continue;
         }
-        if resolve_entry_path(target_root, path)?.is_file() {
-            files.push(path.clone());
+        match available_content_path(target_root, path, Some(protected))? {
+            Some(destination) if destination.is_file() => files.push(path.clone()),
+            None => {
+                ignored.insert(path.clone());
+            }
+            _ => {}
         }
     }
     files.sort();
@@ -989,6 +1062,7 @@ pub(crate) fn update_client(timeout: Duration) -> Result<reqwest::Client> {
 pub(crate) struct CheckOptions {
     pub include_liveries: bool,
     pub apply_blacklist: bool,
+    pub preserve_installed_patches: bool,
     pub crc_workers: Option<usize>,
 }
 impl Default for CheckOptions {
@@ -996,6 +1070,7 @@ impl Default for CheckOptions {
         Self {
             include_liveries: true,
             apply_blacklist: true,
+            preserve_installed_patches: true,
             crc_workers: None,
         }
     }
@@ -1021,6 +1096,7 @@ pub(crate) async fn check_local_version(
         use_beta,
         include_liveries: preferences.include_liveries,
         apply_blacklist: preferences.apply_blacklist,
+        preserve_installed_patches: Some(preferences.preserve_installed_patches),
         crc_workers: preferences.crc_workers,
         ..Default::default()
     };
@@ -1051,11 +1127,18 @@ async fn prepare_update_context(
     target_path: &Path,
     use_beta: Option<bool>,
     expected_module: Option<&str>,
+    preserve_patches: bool,
 ) -> Result<PreparedUpdate> {
     let client = update_client(Duration::from_secs(20))?;
-    inspect_depot(&client, target_path, use_beta, expected_module)
-        .await?
-        .context("SkunkCrafts Main depot configuration was not found")
+    inspect_depot(
+        &client,
+        target_path,
+        use_beta,
+        expected_module,
+        preserve_patches,
+    )
+    .await?
+    .context("SkunkCrafts Main depot configuration was not found")
 }
 
 async fn inspect_depot(
@@ -1063,8 +1146,11 @@ async fn inspect_depot(
     target_path: &Path,
     use_beta: Option<bool>,
     expected_module: Option<&str>,
+    preserve_patches: bool,
 ) -> Result<Option<PreparedUpdate>> {
-    let local = read_local_config(target_path, use_beta)?;
+    let mut protected = patches::Protection::at_target(target_path, preserve_patches)?;
+    let read_only_channels = protected.protects_channel_state();
+    let local = channels::read_config(target_path, use_beta, read_only_channels)?;
     let Some(depot) = resolve_remote_depot(client, &local).await? else {
         return Ok(None);
     };
@@ -1083,7 +1169,11 @@ async fn inspect_depot(
     if expected_module.is_some_and(|expected| !same_depot(expected, &content_url)) {
         return Err(anyhow!(CHANNEL_CHANGED));
     }
-    let mut local = channels::reconcile(target_path, &local, &depot.url, &depot.config)?;
+    let mut local = if read_only_channels {
+        local
+    } else {
+        channels::reconcile(target_path, &local, &depot.url, &depot.config)?
+    };
     let mut manifest = if depot.config.locked {
         RemoteManifest::default()
     } else {
@@ -1095,7 +1185,10 @@ async fn inspect_depot(
         metadata::notes(client, &content_url, &depot.config, &mut manifest).await
     };
     let mut offers = Vec::new();
-    for entry in &manifest.whitelist {
+    if preserve_patches {
+        protected.include_members(target_path, &manifest)?;
+    }
+    for entry in manifest.whitelist.iter().filter(|_| !read_only_channels) {
         let Some(alias) = channels::tester_filename(&entry.path) else {
             continue;
         };
@@ -1127,6 +1220,8 @@ async fn inspect_depot(
         module_url: content_url,
         active_channel,
         target_path: target_path.to_path_buf(),
+        protected,
+        read_only_channels,
     }))
 }
 
@@ -2044,20 +2139,48 @@ fn normalize_manifest_path(path: &str) -> Result<String> {
 }
 
 fn resolve_entry_path(target_root: &Path, rel_path: &str) -> Result<PathBuf> {
+    available_content_path(target_root, rel_path, None)?
+        .context("SkunkCrafts cannot access an aircraft patch record or recovery file")
+}
+
+fn available_content_path(
+    target_root: &Path,
+    rel_path: &str,
+    protected: Option<&patches::Protection>,
+) -> Result<Option<PathBuf>> {
     let normalized = normalize_manifest_path(rel_path)?;
+    let unavailable = |path: &str| {
+        path.split('/')
+            .any(crate::patch_activity::is_internal_component)
+            || protected.is_some_and(|p| p.contains(path))
+    };
+    if unavailable(&normalized) {
+        return Ok(None);
+    }
     let path = target_root.join(normalized);
-    // Check the closest existing ancestor before reading or creating a file.
+    // Resolve directory links too, including when the requested file is missing.
+    let canonical_root = target_root.canonicalize()?;
     for ancestor in path.ancestors() {
         match fs::symlink_metadata(ancestor) {
             Ok(_) => {
-                crate::path_utils::validate_child_path(target_root, ancestor)?;
+                let resolved = ancestor.canonicalize()?;
+                let mut relative = resolved
+                    .strip_prefix(&canonical_root)
+                    .context("Add-on path escapes the target folder")?
+                    .to_path_buf();
+                if ancestor != path {
+                    relative.push(path.strip_prefix(ancestor)?);
+                }
+                if unavailable(&relative.to_string_lossy().replace('\\', "/")) {
+                    return Ok(None);
+                }
                 break;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error.into()),
         }
     }
-    Ok(path)
+    Ok(Some(path))
 }
 
 fn is_livery_path(rel_path: &str) -> bool {
@@ -2495,6 +2618,247 @@ mod tests {
         (check.remote, check.locked)
     }
 
+    fn install_test_patch(root: &Path, aircraft: &str, files: &[(&str, &str)]) -> String {
+        let archive = root.join("Sound and model.zip");
+        let staged = tempfile::tempdir().unwrap();
+        let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        for (name, value) in files {
+            write_fixture(staged.path(), name, value);
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(value.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let xp = root.to_str().unwrap();
+        let tasks = crate::patch::build_install_tasks(
+            archive.to_str().unwrap(),
+            None,
+            xp,
+            aircraft,
+            vec![crate::patch::PatchMappingInput {
+                archive_subpath: String::new(),
+                dest_subpath: String::new(),
+            }],
+            false,
+            None,
+        )
+        .unwrap();
+        let target = root.join("Aircraft").join(aircraft).canonicalize().unwrap();
+        crate::patch::apply_staged_patch(staged.path(), &target, &tasks[0], &TaskControl::new())
+            .unwrap();
+        crate::patch::list_aircraft_backups(xp, aircraft)
+            .unwrap()
+            .remove(0)
+            .id
+    }
+
+    #[tokio::test]
+    async fn patch_preservation_applies_to_checks_repairs_fresh_installs_and_blacklist() {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let downloads = requests.clone();
+        let content = "official";
+        let crc = crc32fast::hash(content.as_bytes());
+        let server = TestHttpServer::start(Arc::new(move |req| {
+            let url = req.split_whitespace().nth(1)?.split('?').next()?;
+            Some(match url {
+                "/skunkcrafts_updater.cfg" => depot_config(req, "", "version|1\nprotocol|2"),
+                "/skunkcrafts_updater_manifest.txt" => test_response(200, format!(
+                    "objects/model|{crc}|8\nmissing.dat|-1|8\nplane.acf|{crc}|8\nordinary|{crc}|8\n_xfast_patch_backups/fake.json|0|999"
+                )),
+                "/skunkcrafts_updater_blacklist.txt" => test_response(200, "obsolete\nmy-ignore"),
+                "/ordinary" | "/objects/model" | "/missing.dat" | "/plane.acf" => {
+                    downloads.lock().unwrap().push(url.to_owned());
+                    test_response(200, content)
+                }
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let root = xp.path();
+        let folder = "Vendor/Demo";
+        let target = root.join("Aircraft").join(folder);
+        write_fixture(
+            &target,
+            LOCAL_CFG_FILE,
+            &format!("name|Demo\nmodule|{}\nversion|1", server.base_url),
+        );
+        write_fixture(&target, LOCAL_IGNORE_FILE, "my-ignore");
+        write_fixture(&target, "plane.xfma", "disabled aircraft");
+        write_fixture(&target, "objects/model", "original model");
+        write_fixture(&target, "my-ignore", "personal");
+        let id = install_test_patch(
+            root,
+            folder,
+            &[
+                ("objects/model", "patch model"),
+                ("missing.dat", "added"),
+                ("obsolete", "added"),
+                ("plane.acf", "patched aircraft"),
+            ],
+        );
+        fs::remove_file(target.join("missing.dat")).unwrap();
+        let mut options = update_options();
+        options.full_check = true;
+        options.fresh_install = true;
+        let check = |options| build_update_plan(root, "aircraft", folder, options);
+        let plan = check(options.clone()).await.unwrap();
+        assert_eq!(plan.add_files, ["ordinary"]);
+        assert!(plan.replace_files.is_empty() && plan.delete_files.is_empty());
+        assert_eq!(plan.estimated_download_bytes, 8);
+        assert_eq!(
+            plan.ignored_files,
+            [
+                "missing.dat",
+                "my-ignore",
+                "objects/model",
+                "obsolete",
+                "plane.acf"
+            ]
+        );
+        execute_update(root, "aircraft", folder, options.clone(), None, None)
+            .await
+            .unwrap();
+        assert_eq!(*requests.lock().unwrap(), ["/ordinary"]);
+        assert_eq!(
+            fs::read(target.join("ordinary")).unwrap(),
+            content.as_bytes()
+        );
+        assert_eq!(
+            fs::read(target.join("objects/model")).unwrap(),
+            b"patch model"
+        );
+        assert_eq!(fs::read(target.join("obsolete")).unwrap(), b"added");
+        assert_eq!(
+            fs::read(target.join("plane.xfma")).unwrap(),
+            b"patched aircraft"
+        );
+        assert!(!target.join("plane.acf").exists() && !target.join("missing.dat").exists());
+        assert!(!target.join("_xfast_patch_backups/fake.json").exists());
+        options.fresh_install = false;
+        assert!(!check(options.clone()).await.unwrap().has_update);
+        let client = update_client(Duration::from_secs(3)).unwrap();
+        let background =
+            |prefs| check_local_version(&client, root, &target, "aircraft", None, prefs);
+        assert!(
+            !background(CheckOptions::default())
+                .await
+                .unwrap()
+                .unwrap()
+                .has_update
+        );
+        assert!(
+            background(CheckOptions {
+                preserve_installed_patches: false,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .unwrap()
+            .has_update
+        );
+        options.preserve_installed_patches = Some(false);
+        let unprotected = check(options.clone()).await.unwrap();
+        assert_eq!(unprotected.add_files, ["missing.dat", "plane.acf"]);
+        assert_eq!(unprotected.replace_files, ["objects/model"]);
+        assert_eq!(unprotected.delete_files, ["obsolete"]);
+        assert_eq!(unprotected.ignored_files, ["my-ignore"]);
+        crate::patch::set_patch_preservation(root.to_str().unwrap(), folder, &id, false).unwrap();
+        options.preserve_installed_patches = Some(true);
+        let opted_out = check(options.clone()).await.unwrap();
+        assert_eq!(opted_out.replace_files, unprotected.replace_files);
+        assert_eq!(opted_out.delete_files, unprotected.delete_files);
+        execute_update(root, "aircraft", folder, options.clone(), None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read(target.join("objects/model")).unwrap(),
+            content.as_bytes()
+        );
+        assert!(!target.join("obsolete").exists());
+        assert_eq!(fs::read(target.join("my-ignore")).unwrap(), b"personal");
+
+        crate::patch::set_patch_preservation(root.to_str().unwrap(), folder, &id, true).unwrap();
+        write_fixture(
+            &target,
+            &format!("_xfast_patch_backups/{id}/installed.json"),
+            "{",
+        );
+        let error = check(options.clone()).await.unwrap_err().to_string();
+        assert!(
+            error.contains("Cannot read aircraft patch records"),
+            "{error}"
+        );
+        options.preserve_installed_patches = Some(false);
+        let plan = check(options).await.unwrap();
+        assert_eq!(plan.ignored_files, ["my-ignore"]);
+        assert!(!plan
+            .add_files
+            .iter()
+            .any(|path| path.contains("_xfast_patch_backups")));
+    }
+
+    #[tokio::test]
+    async fn collection_and_nested_depots_share_patch_protection_with_the_aircraft() {
+        let server = TestHttpServer::start(Arc::new(|req| {
+            let path = req.split_whitespace().nth(1)?.split('?').next()?;
+            Some(match path {
+                "/skunkcrafts_updater.cfg" => depot_config(req, "", "version|1"),
+                "/skunkcrafts_updater_whitelist.txt" => test_response(
+                    200,
+                    "Demo/objects/paint|0\npaint|0\nDemoTwo/objects/paint|0",
+                ),
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let root = xp.path();
+        let collection = root.join("Aircraft/Vendor");
+        let cfg = format!("name|Collection\nmodule|{}\nversion|1", server.base_url);
+        write_fixture(&collection, LOCAL_CFG_FILE, &cfg);
+        write_fixture(&collection, "Demo/objects/skunkcrafts_updater.cfg", &cfg);
+        write_fixture(&collection, "Demo/plane.acf", "aircraft");
+        install_test_patch(root, "Vendor/Demo", &[("objects/paint", "custom paint")]);
+        let check = |folder| build_update_plan(root, "aircraft", folder, update_options());
+        let pack = check("Vendor").await.unwrap();
+        assert_eq!(pack.ignored_files, ["Demo/objects/paint"]);
+        assert_eq!(pack.add_files, ["DemoTwo/objects/paint", "paint"]);
+        let nested = check("Vendor/Demo/objects").await.unwrap();
+        assert_eq!(nested.ignored_files, ["paint"]);
+    }
+
+    #[tokio::test]
+    async fn patched_updater_config_keeps_its_bytes_while_other_content_is_repaired() {
+        let server = TestHttpServer::start(Arc::new(|req| {
+            let path = req.split_whitespace().nth(1)?.split('?').next()?;
+            Some(match path {
+                "/skunkcrafts_updater.cfg" => depot_config(req, "", "version|2\nname|New Name"),
+                "/skunkcrafts_updater_whitelist.txt" => test_response(200, "missing|-1"),
+                "/missing" => test_response(200, "repaired"),
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let target = xp.path().join("Aircraft/Demo");
+        let cfg = format!(
+            "name|Patched Name\nmodule|{}\nversion|1\n# keep",
+            server.base_url
+        );
+        write_fixture(&target, "plane.acf", "aircraft");
+        install_test_patch(xp.path(), "Demo", &[(LOCAL_CFG_FILE, &cfg)]);
+        execute_update(xp.path(), "aircraft", "Demo", update_options(), None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(target.join(LOCAL_CFG_FILE)).unwrap(),
+            cfg
+        );
+        assert_eq!(fs::read(target.join("missing")).unwrap(), b"repaired");
+        let plan = build_update_plan(xp.path(), "aircraft", "Demo", update_options())
+            .await
+            .unwrap();
+        assert!(!plan.has_update);
+        assert!(plan.warnings.iter().any(|w| w.contains("recorded version")));
+    }
     #[tokio::test]
     async fn individual_aircraft_livery_choice_is_shared_with_the_list_and_the_official_cfg() {
         let server = TestHttpServer::start(Arc::new(|request| {
@@ -2818,7 +3182,7 @@ mod tests {
         fs::write(aircraft.path().join("good.bin"), &contents).unwrap();
         *contents.last_mut().unwrap() ^= 1;
         fs::write(aircraft.path().join("changed.bin"), &contents).unwrap();
-        let prepared = prepare_update_context(aircraft.path(), None, None)
+        let prepared = prepare_update_context(aircraft.path(), None, None, true)
             .await
             .unwrap();
         let options = update_options();

@@ -4164,22 +4164,9 @@ mod tests {
     #[test]
     fn full_package_download_mode_follows_settings() {
         let disabled = AddonUpdateOptions {
-            use_beta: None,
-            expected_skunk_module: None,
-            include_liveries: false,
-            apply_blacklist: false,
-            rollback_on_failure: false,
-            parallel_downloads: None,
-            crc_workers: None,
-            channel: None,
-            fresh_install: false,
-            full_check: false,
-            running_action: None,
-            preserve_liveries: false,
-            preserve_config_files: false,
             chunked_download_enabled: Some(false),
             threads_per_task: Some(8),
-            total_threads: None,
+            ..Default::default()
         };
         assert!(matches!(
             zibo_full_package_download_mode(&disabled),

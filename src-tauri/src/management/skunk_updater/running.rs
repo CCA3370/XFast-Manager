@@ -127,6 +127,7 @@ pub(super) async fn wait_if_needed(
     root: &Path,
     action: Option<RunningAction>,
     control: Option<&TaskControl>,
+    before_wait: impl FnOnce(),
 ) -> Result<bool> {
     if action == Some(RunningAction::Force) || !is_running(root).await? {
         return Ok(false);
@@ -134,6 +135,7 @@ pub(super) async fn wait_if_needed(
     if action.is_none() {
         anyhow::bail!(super::XPLANE_RUNNING);
     }
+    before_wait();
     loop {
         ensure_not_cancelled(control, "install")?;
         tokio::time::sleep(Duration::from_millis(350)).await;

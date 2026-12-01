@@ -527,18 +527,49 @@ fn snapshot(
 }
 
 pub(super) fn read_local_config(target: &Path, use_beta: Option<bool>) -> Result<LocalConfig> {
+    // The inventory can be opened before any update options have loaded. Do
+    // not migrate or rewrite patch-owned channel files while just listing it.
+    read_config(target, use_beta, preserve_local_channels(target))
+}
+
+fn preserve_local_channels(target: &Path) -> bool {
+    super::patches::Protection::at_target(target, true)
+        .map_or(true, |protection| protection.protects_channel_state())
+}
+
+fn load_channel_files(
+    target: &Path,
+    use_beta: Option<bool>,
+    read_only: bool,
+) -> Result<(PathBuf, Fields, ChannelFiles)> {
+    if !read_only {
+        return import_local(target, use_beta);
+    }
+    let cfg = local_config_path(target).context("Missing skunkcrafts_updater.cfg")?;
+    let fields = fields_at(&cfg)?;
+    super::validate_config_fields(&fields, "Local")?;
+    let files = ChannelFiles::open(target, field(&fields, "channel"))?;
+    Ok((cfg, fields, files))
+}
+
+pub(super) fn read_config(
+    target: &Path,
+    use_beta: Option<bool>,
+    read_only: bool,
+) -> Result<LocalConfig> {
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (cfg, fields, files) = import_local(target, use_beta)?;
+    let (cfg, fields, files) = load_channel_files(target, use_beta, read_only)?;
     snapshot(cfg, &fields, &files, None)
 }
 
 pub(super) fn with_current<T>(
     target: &Path,
     expected: &LocalConfig,
+    read_only: bool,
     action: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (cfg, fields, files) = import_local(target, None)?;
+    let (cfg, fields, files) = load_channel_files(target, None, read_only)?;
     if snapshot(cfg, &fields, &files, None)? != *expected {
         anyhow::bail!(CHANNEL_CHANGED);
     }
@@ -554,8 +585,9 @@ pub(crate) fn local_channel_choices(
     if local_config_path(&target).is_none() {
         return Ok(None);
     }
+    let read_only = preserve_local_channels(&target);
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (cfg, fields, files) = import_local(&target, None)?;
+    let (cfg, fields, files) = load_channel_files(&target, None, read_only)?;
     match snapshot(cfg.clone(), &fields, &files, None) {
         Ok(local) => Ok(local.choices()),
         Err(_) => {
@@ -717,6 +749,12 @@ pub(super) fn accept_offers(
 }
 
 pub(super) fn is_protected_path(path: &str) -> bool {
+    if path
+        .split('/')
+        .any(crate::patch_activity::is_internal_component)
+    {
+        return true;
+    }
     let mut parts = path.split('/');
     let root = parts.next().unwrap_or_default().to_ascii_lowercase();
     root == STATE_DIR
