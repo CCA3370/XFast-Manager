@@ -18,6 +18,7 @@ type AnimatedMap = L.Map & {
 const props = defineProps<{ points: Waypoint[] }>()
 const { t } = useI18n()
 const host = ref<HTMLDivElement | null>(null)
+const toolbar = ref<HTMLDivElement | null>(null)
 const failures = ref(0)
 const sources = new Map<HTMLElement, string>()
 let disposed = false
@@ -77,26 +78,66 @@ function refreshTiles() {
   }
 }
 const offline = ref(!navigator.onLine)
+// Polar routes can extend beyond the last OSM tile row. Keep the tile bounds
+// and scale, and let the vector overlay continue to its actual latitude.
+const flightPlanCrs = {
+  ...L.CRS.EPSG3857,
+  projection: { ...L.Projection.SphericalMercator, MAX_LATITUDE: 89.99 },
+}
 let map: L.Map | undefined
 let route: L.LayerGroup | undefined
 let tiles: L.GridLayer | undefined
 let observer: ResizeObserver | undefined
+let viewport: HTMLElement | null = null
+let fitFrame = 0
 let sized = false
+let autoFit = true
 let smooth: ReturnType<typeof smoothMapZoom> | undefined
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const diagram = computed(() => flightPlanDiagram(props.points))
 const sections = computed(() => [...new Set(diagram.value.lines.map((line) => line.section))])
 const hasEstimated = computed(() => diagram.value.lines.some((line) => line.estimated))
+const bounds = computed(() => {
+  const result = L.latLngBounds(diagram.value.markers.map((marker) => marker.at))
+  for (const line of diagram.value.lines) {
+    for (const point of line.coords) result.extend(point)
+  }
+  return result
+})
 function fit(animate = true) {
+  autoFit = true
+  if (!map || !host.value?.clientWidth || !host.value.clientHeight || !bounds.value.isValid())
+    return
   smooth?.cancel()
-  const points = diagram.value.coords.filter((p) => p !== null)
-  if (map && points.length)
-    map.fitBounds(L.latLngBounds(points), {
-      padding: [35, 35],
-      maxZoom: 12,
-      animate: animate && sized && !reducedMotion,
-      duration: 0.18,
-    })
+  const frame = host.value.getBoundingClientRect()
+  const pane = viewport?.getBoundingClientRect()
+  let top = frame.top,
+    bottom = frame.bottom
+  if (pane && frame.height > pane.height) {
+    const visibleTop = Math.max(top, pane.top),
+      visibleBottom = Math.min(bottom, pane.bottom)
+    if (visibleBottom - visibleTop >= 140) {
+      top = visibleTop
+      bottom = visibleBottom
+    }
+  }
+  const height = bottom - top
+  const toolbarSpace = (toolbar.value?.getBoundingClientRect().bottom ?? top) - top
+  map.fitBounds(bounds.value, {
+    paddingTopLeft: [30, top - frame.top + Math.min(height / 2, Math.max(0, toolbarSpace) + 24)],
+    paddingBottomRight: [30, frame.bottom - bottom + Math.min(30, height / 10)],
+    maxZoom: 12,
+    animate: animate && sized && !reducedMotion,
+    duration: 0.18,
+  })
+}
+function fitAfterScroll() {
+  if (!autoFit || fitFrame || !viewport || (host.value?.clientHeight ?? 0) <= viewport.clientHeight)
+    return
+  fitFrame = requestAnimationFrame(() => {
+    fitFrame = 0
+    if (autoFit) fit(false)
+  })
 }
 type LabelDirection = 'top' | 'bottom' | 'right' | 'left'
 const priority: Record<MarkerRole, number> = {
@@ -234,7 +275,7 @@ function draw() {
   }
   labels.sort((a, b) => a.rank - b.rank)
   const airports = JSON.stringify([markers[0]!.at, markers.at(-1)!.at])
-  if (airports !== fittedAirports) {
+  if (autoFit || airports !== fittedAirports) {
     fittedAirports = airports
     fit(false)
   }
@@ -249,9 +290,11 @@ function networkOffline() {
 }
 onMounted(() => {
   if (!host.value) return
+  viewport = host.value.closest<HTMLElement>('[data-flight-plan-viewport]')
   map = L.map(host.value, {
+    crs: flightPlanCrs,
     zoomControl: false,
-    minZoom: 1,
+    minZoom: 0,
     maxZoom: 19,
     zoomAnimation: !reducedMotion,
     fadeAnimation: !reducedMotion,
@@ -266,10 +309,14 @@ onMounted(() => {
   route = L.layerGroup().addTo(map)
   L.control.scale({ imperial: false }).addTo(map)
   map.on('zoomend moveend resize', placeLabels)
+  map.on('dragstart boxzoomstart dblclick', () => {
+    autoFit = false
+  })
   draw()
   smooth = smoothMapZoom(
     {
       begin: () => {
+        autoFit = false
         host.value?.classList.add('is-zooming')
         ;(map as AnimatedMap)._moveStart(true)
       },
@@ -294,17 +341,22 @@ onMounted(() => {
   observer = new ResizeObserver(() => {
     if (!host.value?.clientWidth || !host.value.clientHeight) return
     map?.invalidateSize({ animate: false })
-    if (!sized) {
-      sized = true
-      fit(false)
-    }
+    if (autoFit) fit(false)
+    sized = true
   })
   observer.observe(host.value)
+  if (toolbar.value) observer.observe(toolbar.value)
+  if (viewport) {
+    observer.observe(viewport)
+    viewport.addEventListener('scroll', fitAfterScroll, { passive: true })
+  }
   window.addEventListener('online', networkOnline)
   window.addEventListener('offline', networkOffline)
 })
 watch(() => props.points, draw)
 onBeforeUnmount(() => {
+  viewport?.removeEventListener('scroll', fitAfterScroll)
+  cancelAnimationFrame(fitFrame)
   window.removeEventListener('online', networkOnline)
   window.removeEventListener('offline', networkOffline)
   smooth?.dispose()
@@ -324,54 +376,59 @@ function attribution(event: MouseEvent) {
 }
 </script>
 <template>
-  <section class="space-y-2">
-    <div class="flex items-center justify-between gap-2">
-      <h3 class="font-semibold">{{ t('flightPlanDetails.route') }}</h3>
-      <div class="flex gap-1 text-sm">
-        <button
-          class="map-button"
-          :aria-label="t('flightPlanDetails.zoomOut')"
-          @click="smooth?.step(-1)"
-          v-text="'−'"
-        /><button
-          class="map-button"
-          :aria-label="t('flightPlanDetails.zoomIn')"
-          @click="smooth?.step(1)"
-          v-text="'+'"
-        /><button class="map-button" @click="fit()">{{ t('flightPlanDetails.fit') }}</button>
-      </div>
-    </div>
-    <div
-      v-if="sections.length"
-      class="route-legend flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300"
-    >
-      <span v-for="section in sections" :key="section"
-        ><i class="legend-line" :style="{ borderColor: sectionColors[section] }" />{{
-          section === 'enroute' ? t('flightPlanner.enroute') : section.toUpperCase()
-        }}</span
-      >
-      <span v-if="hasEstimated"
-        ><i class="legend-line border-dashed" />{{ t('flightPlanner.estimated') }}</span
-      >
-      <span><b aria-hidden="true">▲</b>{{ t('flightPlanDetails.departure') }}</span>
-      <span><b aria-hidden="true">■</b>{{ t('flightPlanDetails.destination') }}</span>
-      <span v-if="diagram.markers.some((m) => m.role === 'junction' || m.role === 'transfer')"
-        ><b aria-hidden="true">◇</b>{{ t('flightPlanner.junction') }}</span
-      >
-    </div>
-    <p v-if="failures" role="status" class="text-xs text-amber-600">
-      {{ t('flightPlanDetails.missingMap') }}
-    </p>
-    <p v-else-if="offline" role="status" class="text-xs text-amber-600">
-      {{ t('flightPlanDetails.mapUnavailable') }}
-    </p>
+  <section class="relative isolate min-h-[clamp(16rem,44vh,26rem)] p-2">
     <div
       ref="host"
-      class="route-map aspect-[4/3] w-full rounded-lg border border-gray-400/20"
+      class="route-map absolute inset-0 rounded-lg border border-gray-400/20"
       role="region"
       :aria-label="t('flightPlanDetails.route')"
       @click="attribution"
     />
+    <div
+      ref="toolbar"
+      class="pointer-events-none sticky top-2 z-10 space-y-1 rounded-md bg-white/95 px-2.5 py-2 text-slate-800 shadow-sm dark:bg-slate-900/95 dark:text-slate-100"
+    >
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="text-sm font-semibold">{{ t('flightPlanDetails.route') }}</h3>
+        <div class="pointer-events-auto flex gap-1 text-sm">
+          <button
+            class="map-button"
+            :aria-label="t('flightPlanDetails.zoomOut')"
+            @click="smooth?.step(-1)"
+            v-text="'−'"
+          /><button
+            class="map-button"
+            :aria-label="t('flightPlanDetails.zoomIn')"
+            @click="smooth?.step(1)"
+            v-text="'+'"
+          /><button class="map-button" @click="fit()">{{ t('flightPlanDetails.fit') }}</button>
+        </div>
+      </div>
+      <div
+        v-if="sections.length"
+        class="route-legend flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300"
+      >
+        <span v-for="section in sections" :key="section"
+          ><i class="legend-line" :style="{ borderColor: sectionColors[section] }" />{{
+            section === 'enroute' ? t('flightPlanner.enroute') : section.toUpperCase()
+          }}</span
+        >
+        <span v-if="hasEstimated"
+          ><i class="legend-line border-dashed" />{{ t('flightPlanner.estimated') }}</span
+        >
+        <span><b aria-hidden="true">▲</b>{{ t('flightPlanDetails.departure') }}</span>
+        <span><b aria-hidden="true">■</b>{{ t('flightPlanDetails.destination') }}</span>
+        <span v-if="diagram.markers.some((m) => m.role === 'junction' || m.role === 'transfer')"
+          ><b aria-hidden="true">◇</b>{{ t('flightPlanner.junction') }}</span
+        >
+      </div>
+      <p v-if="failures" role="status" class="text-xs text-amber-600">
+        {{ t('flightPlanDetails.missingMap') }}
+      </p>
+      <p v-else-if="offline" role="status" class="text-xs text-amber-600">
+        {{ t('flightPlanDetails.mapUnavailable') }}
+      </p>
+    </div>
   </section>
 </template>
 <style scoped>

@@ -11,6 +11,18 @@ const point = (
 ): Waypoint => ({ id, lat, lon, section, via, altitude: null, kind: 11 })
 
 describe('flight plan route drawing', () => {
+  it('plots the polar great circle on the same world copy for direct and airway legs', () => {
+    for (const via of ['DRCT', 'A1']) {
+      const points = [point('A', 42, 117), point('B', 42, -74, 'enroute', via)]
+      const { lines, markers } = flightPlanDiagram(points)
+      const path = lines[0]!.coords
+      expect(Math.max(...path.map(([lat]) => lat))).toBeGreaterThan(83)
+      expect(path.at(-1)).toEqual([42, 286])
+      expect(path.every((v, i) => !i || Math.abs(v[1] - path[i - 1]![1]) < 15)).toBe(true)
+      expect(markers).toHaveLength(2)
+    }
+  })
+
   it('joins SID, airway and STAR segments at shared fixes and identifies changes in ATS route', () => {
     const points = [
       point('APT1', 0, 0),

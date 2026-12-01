@@ -10,9 +10,9 @@ export const sectionColors: Record<RouteSection, string> = {
 }
 const section = (p: Waypoint) => p.section ?? 'enroute'
 const airway = (via: string) => (['ADEP', 'ADES', 'DCT', 'DRCT', ''].includes(via) ? 'DCT' : via)
+const rad = Math.PI / 180
 
 function bearing(from: Coordinate, to: Coordinate) {
-  const rad = Math.PI / 180
   const a = from[0] * rad,
     b = to[0] * rad,
     d = (to[1] - from[1]) * rad
@@ -22,6 +22,35 @@ function bearing(from: Coordinate, to: Coordinate) {
       Math.cos(a) * Math.sin(b) - Math.sin(a) * Math.cos(b) * Math.cos(d),
     ) / rad
   )
+}
+
+// Leaflet connects projected pixels. Sample each long geographic leg independently so
+// polar arcs follow the globe and published turns still meet exactly at their fixes.
+function appendLeg(line: Coordinate[], from: Coordinate, to: Coordinate) {
+  const a = from[0] * rad,
+    b = to[0] * rad,
+    longitude = to[1] - from[1]
+  const haversine =
+    Math.sin((b - a) / 2) ** 2 + Math.cos(a) * Math.cos(b) * Math.sin((longitude * rad) / 2) ** 2
+  const arc = 2 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, haversine))))
+  if (arc > 2 * rad || Math.abs(longitude) > 4) {
+    const course = bearing(from, to) * rad
+    const steps = Math.ceil(Math.max(arc / rad, Math.abs(longitude) / 8))
+    for (let i = 1; i < steps; i++) {
+      const fraction = i / steps,
+        angle = arc * fraction
+      const north = Math.sin(a) * Math.cos(angle) + Math.cos(a) * Math.sin(angle) * Math.cos(course)
+      const lat = Math.asin(Math.max(-1, Math.min(1, north)))
+      const east =
+        Math.atan2(
+          Math.sin(course) * Math.sin(angle) * Math.cos(a),
+          Math.cos(angle) - Math.sin(a) * Math.sin(lat),
+        ) / rad
+      const lon = from[1] + east + 360 * Math.round((longitude * fraction - east) / 360)
+      line.push([lat / rad, lon])
+    }
+  }
+  line.push(to)
 }
 
 export function flightPlanDiagram(points: Waypoint[]) {
@@ -50,7 +79,7 @@ export function flightPlanDiagram(points: Waypoint[]) {
         line = { section: incoming, estimated, coords: [previous] }
         lines.push(line)
       }
-      line.coords.push(at)
+      appendLeg(line.coords, previous, at)
     }
     let role: MarkerRole = 'fix'
     if (i === 0) role = 'departure'

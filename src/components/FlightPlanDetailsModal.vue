@@ -170,7 +170,7 @@ onBeforeUnmount(() => {
             {{ label(item) }}
           </button>
         </nav>
-        <div class="min-h-0 space-y-5 overflow-y-auto p-5">
+        <div data-flight-plan-viewport class="min-h-0 space-y-5 overflow-y-auto p-5">
           <div v-if="tab === 'route'" class="route-overview grid gap-4">
             <div class="route-information @container min-w-0 space-y-4">
               <div class="grid grid-cols-2 gap-3 @min-[25rem]:grid-cols-4">
@@ -364,7 +364,6 @@ onBeforeUnmount(() => {
   }
   .route-geography {
     grid-area: map;
-    align-self: end;
   }
   .route-profile {
     grid-area: profile;
