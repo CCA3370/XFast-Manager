@@ -705,6 +705,12 @@ export type AddonManualDownloadReason = 'drive-limit' | 'release-page'
 
 export type ZiboInstallMode = 'patch' | 'major-clean'
 
+export interface SkunkChannelChoices {
+  selected: string | null
+  mainLabel: string
+  channels: string[]
+}
+
 export interface AddonUpdatePlan {
   provider?: string
   itemType: string
@@ -725,6 +731,7 @@ export interface AddonUpdatePlan {
   warnings: string[]
   hasBetaConfig: boolean
   activeChannel?: string
+  skunkChannels?: SkunkChannelChoices
   legacyBetaEnabled?: boolean
 }
 

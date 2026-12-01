@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AddonUpdatePlan } from '@/types'
 import AddonUpdateDrawer from './AddonUpdateDrawer.vue'
@@ -8,6 +8,8 @@ import AddonUpdateDrawer from './AddonUpdateDrawer.vue'
 const mocks = vi.hoisted(() => ({
   buildPlan: vi.fn(),
   setBeta: vi.fn(),
+  setChannel: vi.fn(),
+  getChannels: vi.fn(),
   execute: vi.fn(),
 }))
 
@@ -26,6 +28,8 @@ vi.mock('@/stores/management', () => ({
   useManagementStore: () => ({
     buildAddonUpdatePlan: mocks.buildPlan,
     setAddonUpdateItemBetaPreference: mocks.setBeta,
+    setSkunkChannel: mocks.setChannel,
+    getSkunkChannelChoices: mocks.getChannels,
     executeAddonUpdate: mocks.execute,
     addonUpdateOptions: { includeLiveries: true },
   }),
@@ -50,6 +54,135 @@ const stablePlan: AddonUpdatePlan = {
 }
 
 beforeEach(() => vi.resetAllMocks())
+
+const felis = { itemType: 'aircraft', folderName: '747 Felis', displayName: '747 Felis' } as const
+const betaPlan = {
+  ...stablePlan,
+  itemType: felis.itemType,
+  folderName: felis.folderName,
+  localVersion: 'v1.2.12.1',
+  remoteVersion: 'v1.2.12.1',
+  remoteModule: 'https://example.test/beta',
+  hasUpdate: false,
+  estimatedDownloadBytes: 0,
+  addFiles: [],
+  hasBetaConfig: false,
+  activeChannel: 'beta',
+  skunkChannels: { selected: 'beta', mainLabel: 'Main', channels: ['beta'] },
+}
+
+async function chooseChannel(drawer: VueWrapper, label: string) {
+  await drawer.get('[role="combobox"]').trigger('click')
+  const option = drawer.findAll('[role="option"]').find((option) => option.text() === label)
+  expect(option).toBeDefined()
+  await option!.trigger('click')
+  await flushPromises()
+}
+
+describe('SkunkCrafts v4 channel selection', () => {
+  it('switches an up-to-date aircraft from beta to Main and previews the new depot', async () => {
+    mocks.buildPlan.mockResolvedValueOnce(betaPlan).mockResolvedValueOnce({
+      ...betaPlan,
+      activeChannel: 'Main',
+      skunkChannels: { ...betaPlan.skunkChannels, selected: 'stable' },
+      remoteModule: stablePlan.remoteModule,
+      remoteVersion: 'v1.2.11.0',
+      hasUpdate: true,
+    })
+    const drawer = mount(AddonUpdateDrawer, {
+      props: { show: true, tasks: [felis] },
+      global: { stubs: { Teleport: true } },
+    })
+    try {
+      await flushPromises()
+      const select = drawer.get('[role="combobox"]')
+      expect(select.text()).toBe('beta')
+      await select.trigger('keydown', { key: 'ArrowDown' })
+      expect(drawer.findAll('[role="option"]').map((option) => option.text())).toEqual([
+        'Main',
+        'beta',
+      ])
+      expect(drawer.get('[aria-selected="true"]').text()).toBe('beta')
+      await select.trigger('keydown', { key: 'Home' })
+      await select.trigger('keydown', { key: 'Enter' })
+      await flushPromises()
+      expect(mocks.setChannel).toHaveBeenCalledWith('aircraft', '747 Felis', 'stable')
+      expect(drawer.get('[role="combobox"]').text()).toBe('Main')
+      expect(drawer.text()).toContain('v1.2.11.0')
+      expect(mocks.execute).not.toHaveBeenCalled()
+    } finally {
+      drawer.unmount()
+    }
+  })
+
+  it('can recover from an unavailable depot on opening and after a channel switch', async () => {
+    mocks.buildPlan
+      .mockRejectedValueOnce(new Error('Beta server unavailable'))
+      .mockRejectedValueOnce(new Error('Main server unavailable'))
+      .mockResolvedValueOnce(betaPlan)
+    mocks.getChannels.mockResolvedValue(betaPlan.skunkChannels)
+    const drawer = mount(AddonUpdateDrawer, {
+      props: { show: true, tasks: [felis] },
+      global: { stubs: { Teleport: true } },
+    })
+    try {
+      await flushPromises()
+      expect(drawer.text()).toContain('Beta server unavailable')
+      expect(drawer.get('[role="combobox"]').text()).toBe('beta')
+      await chooseChannel(drawer, 'Main')
+      expect(drawer.text()).toContain('Main server unavailable')
+      expect(drawer.get('[role="combobox"]').text()).toBe('Main')
+      expect(drawer.text()).not.toContain('management.freshInstallToggle')
+      await chooseChannel(drawer, 'beta')
+      expect(drawer.text()).toContain('management.updateUpToDate')
+      expect(mocks.execute).not.toHaveBeenCalled()
+    } finally {
+      drawer.unmount()
+    }
+  })
+
+  it('keeps the previous preview and selection when saving the new channel fails', async () => {
+    mocks.buildPlan.mockResolvedValue(betaPlan)
+    mocks.setChannel.mockRejectedValue(new Error('Cannot save channel'))
+    const drawer = mount(AddonUpdateDrawer, {
+      props: { show: true, tasks: [felis] },
+      global: { stubs: { Teleport: true } },
+    })
+    try {
+      await flushPromises()
+      await chooseChannel(drawer, 'Main')
+      expect(drawer.get('[role="combobox"]').text()).toBe('beta')
+      expect(mocks.buildPlan).toHaveBeenCalledTimes(1)
+      expect(drawer.text()).toContain('v1.2.12.1')
+    } finally {
+      drawer.unmount()
+    }
+  })
+
+  it('keeps the drawer open when a pointer selects an option outside the scrollable card', async () => {
+    mocks.buildPlan.mockResolvedValue(betaPlan)
+    const drawer = mount(AddonUpdateDrawer, {
+      attachTo: document.body,
+      props: { show: true, tasks: [felis] },
+    })
+    try {
+      await flushPromises()
+      document.querySelector<HTMLButtonElement>('.drawer-shell [role="combobox"]')!.click()
+      await flushPromises()
+      const option = document.querySelector<HTMLButtonElement>('[role="listbox"] [role="option"]')!
+      expect(option.closest('.drawer-shell')).toBeNull()
+      option.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+      await flushPromises()
+      expect(option.isConnected).toBe(true)
+      option.click()
+      await flushPromises()
+      expect(mocks.setChannel).toHaveBeenCalledWith('aircraft', '747 Felis', 'stable')
+      expect(document.querySelector('.drawer-shell [role="combobox"]')).toBeTruthy()
+    } finally {
+      drawer.unmount()
+    }
+  })
+})
 
 describe('SkunkCrafts legacy beta control', () => {
   it('allows switching back to stable after loading the beta plan fails', async () => {

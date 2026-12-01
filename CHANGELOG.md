@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **SkunkCrafts Update Channels** - Choose Main or a named channel in an add-on's update details and preview its file changes before installing.
+
 ### Fixed
 
 - **Aircraft Management** - Fixed a crash that could occur after choosing **Update All** while the app checked files across multiple SkunkCrafts aircraft.

@@ -14,6 +14,7 @@ import {
   type AddonUpdateOptions,
   type AddonUpdatePreview,
   type AddonUpdatePlan,
+  type SkunkChannelChoices,
   type AddonUpdateResult,
   type AddonUpdaterCredentials,
   type AddonDiskSpaceInfo,
@@ -826,6 +827,25 @@ export const useManagementStore = defineStore('management', () => {
     }
   }
 
+  function getSkunkChannelChoices(itemType: AddonUpdatableItemType, folderName: string) {
+    const { operationRoot, invoke } = captureOperation()
+    return invoke<SkunkChannelChoices | null>('get_skunk_channel_choices', {
+      xplanePath: operationRoot,
+      itemType,
+      folderName,
+    })
+  }
+
+  function setSkunkChannel(itemType: AddonUpdatableItemType, folderName: string, channel: string) {
+    const { operationRoot, invoke } = captureOperation()
+    return invoke<void>('set_skunk_channel', {
+      xplanePath: operationRoot,
+      itemType,
+      folderName,
+      channel,
+    })
+  }
+
   async function buildAddonUpdatePlan(
     itemType: AddonUpdatableItemType,
     folderName: string,
@@ -1449,6 +1469,8 @@ export const useManagementStore = defineStore('management', () => {
     loadAddonUpdateOptions,
     setAddonUpdateOptions,
     setAddonUpdateItemBetaPreference,
+    getSkunkChannelChoices,
+    setSkunkChannel,
     fetchAddonUpdatePreview,
     buildAddonUpdatePlan,
     executeAddonUpdate,

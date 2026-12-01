@@ -7,7 +7,13 @@ import { useManagementStore } from '@/stores/management'
 import { useAppStore } from '@/stores/app'
 import { useModalStore } from '@/stores/modal'
 import { useToastStore } from '@/stores/toast'
-import type { AddonUpdateDrawerTask, AddonUpdatePlan, AddonUpdateOptions } from '@/types'
+import SelectDropdown from './SelectDropdown.vue'
+import type {
+  AddonUpdateDrawerTask,
+  AddonUpdatePlan,
+  AddonUpdateOptions,
+  SkunkChannelChoices,
+} from '@/types'
 
 interface AddonUpdateProgressEvent {
   xplanePath: string
@@ -26,6 +32,7 @@ interface AddonUpdateProgressEvent {
 interface TaskUiState {
   plan: AddonUpdatePlan | null
   legacyBetaEnabled?: boolean
+  skunkChannels?: SkunkChannelChoices
   loadingPlan: boolean
   planError: string
   progress: number
@@ -66,7 +73,7 @@ const maxSheetHeight = ref(560)
 const sheetHeight = ref(500)
 const isResizing = ref(false)
 const isCollapsed = ref(false)
-const drawerShellRef = ref<HTMLElement | null>(null)
+const drawerOverlay = ref<HTMLElement | null>(null)
 let dragStartY = 0
 let dragStartHeight = 0
 let dragStartedCollapsed = false
@@ -251,8 +258,7 @@ function onGlobalPointerDown(event: PointerEvent) {
   if (!props.show || isCollapsed.value) return
   const target = event.target as Node | null
   if (!target) return
-  const shell = drawerShellRef.value
-  if (!shell || shell.contains(target)) return
+  if (!drawerOverlay.value || drawerOverlay.value.contains(target)) return
   collapseDrawerFromOutside()
 }
 
@@ -415,6 +421,35 @@ async function setTaskBetaPreference(task: AddonUpdateDrawerTask, event: Event) 
   }
 }
 
+async function setTaskChannel(task: AddonUpdateDrawerTask, channel: string | number) {
+  const state = stateFor(task)
+  const choices = state.skunkChannels
+  if (
+    typeof channel !== 'string' ||
+    !choices ||
+    channel === choices.selected ||
+    !isCurrent() ||
+    taskUpdateOptionsDisabled(task)
+  )
+    return
+  preferenceSaving.value = true
+  try {
+    await managementStore.setSkunkChannel(task.itemType, task.folderName, channel)
+    if (!isCurrent()) return
+    state.skunkChannels = { ...choices, selected: channel }
+    state.plan = null
+    state.progress = 0
+    state.message = ''
+    await loadPlanForTask(task, true)
+  } catch (error) {
+    if (isCurrent()) {
+      toast.error(t('management.updateFailed') + ': ' + String(error))
+    }
+  } finally {
+    preferenceSaving.value = false
+  }
+}
+
 async function setPreference(key: 'includeLiveries', value: boolean) {
   const token = ++preferenceMutationToken
   preferenceSaving.value = true
@@ -453,6 +488,21 @@ function taskUpdateOptionsDisabled(
   )
 }
 
+function skunkChannelOptions(state: TaskUiState) {
+  const choices = state.skunkChannels
+  if (!choices) return []
+  const source = state.plan?.activeChannel
+  // When Main has no depot yet, SkunkCrafts can serve a public channel while still following Main.
+  const mainLabel =
+    choices.selected === 'stable' && source && choices.channels.includes(source)
+      ? `${choices.mainLabel} (${source})`
+      : choices.mainLabel
+  return [
+    { value: 'stable', label: mainLabel },
+    ...choices.channels.map((name) => ({ value: name, label: name })),
+  ]
+}
+
 function isCancelledError(error: unknown): boolean {
   return String(error || '')
     .toLowerCase()
@@ -473,6 +523,7 @@ async function loadPlanForTask(task: AddonUpdateDrawerTask, force = false) {
   try {
     const plan = await managementStore.buildAddonUpdatePlan(task.itemType, task.folderName)
     state.plan = plan
+    state.skunkChannels = plan.skunkChannels
     state.legacyBetaEnabled = plan.hasBetaConfig ? !!plan.legacyBetaEnabled : undefined
     if (!planNeedsAction(plan) && !plan.remoteLocked) {
       state.progress = 100
@@ -484,6 +535,13 @@ async function loadPlanForTask(task: AddonUpdateDrawerTask, force = false) {
     state.plan = null
     state.planError = String(e)
     state.status = 'failed'
+    if (isCurrent() && !state.skunkChannels && state.legacyBetaEnabled === undefined) {
+      // Local choices are still available when the current depot cannot build a plan.
+      state.skunkChannels =
+        (await managementStore
+          .getSkunkChannelChoices(task.itemType, task.folderName)
+          .catch(() => null)) ?? undefined
+    }
   } finally {
     state.loadingPlan = false
   }
@@ -524,7 +582,7 @@ async function startUpdate(task: AddonUpdateDrawerTask) {
   if (!isCurrent()) return
   const key = taskKeyOf(task)
   const state = ensureTaskState(key)
-  if (state.loadingPlan || state.installing) return
+  if (taskUpdateOptionsDisabled(task)) return
 
   if (!state.plan) {
     await loadPlanForTask(task, false)
@@ -615,7 +673,7 @@ async function confirmFreshInstall() {
   const key = taskKeyOf(task)
   const state = ensureTaskState(key)
   const plan = state.plan
-  if (!plan || state.loadingPlan || state.installing || plan.remoteLocked) return
+  if (!plan || taskUpdateOptionsDisabled(task) || plan.remoteLocked) return
 
   state.installing = true
   state.status = 'installing'
@@ -777,10 +835,9 @@ watch(
 <template>
   <Teleport to="body">
     <Transition name="drawer-overlay">
-      <div v-if="show" class="fixed inset-0 z-[120] pointer-events-none">
+      <div v-if="show" ref="drawerOverlay" class="fixed inset-0 z-[120] pointer-events-none">
         <div class="absolute inset-x-0 bottom-0 px-2 pb-2 sm:px-4 sm:pb-4 pointer-events-none">
           <div
-            ref="drawerShellRef"
             class="drawer-shell mx-auto w-full max-w-5xl pointer-events-auto rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/95 shadow-2xl overflow-hidden flex flex-col transition-[height] duration-200 ease-out"
             :style="{ height: `${effectiveSheetHeight}px` }"
           >
@@ -874,12 +931,7 @@ watch(
                             stateFor(task).plan?.provider !== 'zibo'
                           "
                           class="px-3 py-1.5 rounded-lg text-xs text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50"
-                          :disabled="
-                            stateFor(task).loadingPlan ||
-                            stateFor(task).installing ||
-                            preferenceSaving ||
-                            preferenceRefreshPending
-                          "
+                          :disabled="taskUpdateOptionsDisabled(task)"
                           @click.stop="showFreshInstallDialog(task)"
                         >
                           {{ t('management.freshInstallToggle') }}
@@ -901,12 +953,7 @@ watch(
                             (!stateFor(task).plan || planNeedsAction(stateFor(task).plan))
                           "
                           class="px-3 py-1.5 rounded-lg text-xs text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50"
-                          :disabled="
-                            stateFor(task).loadingPlan ||
-                            stateFor(task).installing ||
-                            preferenceSaving ||
-                            preferenceRefreshPending
-                          "
+                          :disabled="taskUpdateOptionsDisabled(task)"
                           @click.stop="startUpdate(task)"
                         >
                           {{
@@ -987,7 +1034,9 @@ watch(
                       <div
                         v-if="
                           !stateFor(task).loadingPlan &&
-                          (stateFor(task).plan || stateFor(task).legacyBetaEnabled !== undefined)
+                          (stateFor(task).plan ||
+                            stateFor(task).skunkChannels ||
+                            stateFor(task).legacyBetaEnabled !== undefined)
                         "
                         class="mt-2 space-y-3"
                       >
@@ -1034,16 +1083,49 @@ watch(
                             </p>
                           </div>
                           <div
-                            v-if="stateFor(task).plan?.activeChannel"
+                            v-if="
+                              stateFor(task).skunkChannels || stateFor(task).plan?.activeChannel
+                            "
                             class="min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 p-2"
                           >
                             <p class="text-[12px] font-medium text-slate-500 dark:text-slate-400">
                               {{ t('management.skunkChannel') }}
                             </p>
+                            <SelectDropdown
+                              v-if="
+                                stateFor(task).skunkChannels &&
+                                (stateFor(task).skunkChannels?.channels.length ||
+                                  !stateFor(task).skunkChannels?.selected)
+                              "
+                              :aria-label="t('management.skunkChannel')"
+                              :model-value="stateFor(task).skunkChannels?.selected ?? ''"
+                              :options="skunkChannelOptions(stateFor(task))"
+                              :disabled="taskUpdateOptionsDisabled(task)"
+                              class="mt-1.5"
+                              :popup-target="drawerOverlay"
+                              @update:model-value="setTaskChannel(task, $event)"
+                            >
+                              <template #marker="{ value }">
+                                <span
+                                  v-if="value"
+                                  aria-hidden="true"
+                                  class="ms-0.5 size-1.5 shrink-0 rounded-full ring-2"
+                                  :class="
+                                    value === 'stable'
+                                      ? 'bg-sky-500 ring-sky-500/15 dark:bg-sky-400'
+                                      : 'bg-amber-500 ring-amber-500/15 dark:bg-amber-400'
+                                  "
+                                />
+                              </template>
+                            </SelectDropdown>
                             <p
+                              v-else
                               class="mt-1.5 break-words text-sm leading-5 font-semibold text-slate-800 dark:text-slate-100"
                             >
-                              {{ stateFor(task).plan?.activeChannel }}
+                              {{
+                                stateFor(task).plan?.activeChannel ||
+                                stateFor(task).skunkChannels?.mainLabel
+                              }}
                             </p>
                           </div>
                           <div
