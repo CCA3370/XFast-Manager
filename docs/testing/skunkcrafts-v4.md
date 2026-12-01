@@ -2,7 +2,7 @@
 
 2026-12-01 在 Windows 上，以 XFast Manager `dev` 的 `6f5e213` 为修复前基线，对照官方独立客户端 **4.2.18**（2026-11-25）。核对对象是管理页已有的机模、单目录地景和原生插件更新流程。官方用户手册描述用户操作，发布手册规定服务器和本地文件格式，逐版本更新记录补充了旧版迁移和边界行为。[用户手册](https://updater.skunkcrafts.com/USER_GUIDE.html) · [发布手册](https://updater.skunkcrafts.com/PUBLISHING.html) · [4.x 更新记录](https://updater.skunkcrafts.com/changelog.txt) · [作者发布帖](https://forums.x-plane.org/forums/topic/352063-skunkcrafts-updater-4-latest-4218-20261125/)
 
-## 实测结果
+## 单产品更新核对
 
 官方 `sku.exe` 与 XFast 的管理后端读取同一个 HTTP 仓库，各用一份独立的临时 X-Plane 目录。先在基线上记录请求和文件结果，再用修复后的代码重跑 15 个发现、更新和频道场景，并逐项比对文件结果、请求次数、主配置和可选频道。跨客户端测试则让两者先后打开同一份副本。通过本地仓库控制故障、发布版本和频道变化。下载包 `sku-cli.zip` 的 SHA-256 为 `5520bcfa7567354251c5c6073e49a6e6c32984c20edd4eef20bcb45075dc0903`。[官方命令行下载入口](https://updater.skunkcrafts.com/)
 
@@ -19,15 +19,29 @@
 
 **公开仓库交叉验证。** 对真实 openSAM 更新仓库做只读检查。两端都读到 **v5.5.2**，在空的插件副本上列出的 **37 个相对路径完全一致**。XFast 估算 39,548,166 字节，官方 CLI 显示 37.72 MiB。[核验版本的发布方配置](https://github.com/hotbso/openSAM/blob/2809e60ed69296773c1c06360f2a8785470681a1/release/openSAM/skunkcrafts_updater.cfg)
 
-## 兼容范围
+## 产品清单与套装核对
 
-XFast 把文件计划和执行结果放在自己的更新抽屉和活动记录中，批量操作仍先打开待办列表，供用户核对后执行。XFast 另提供重新安装和下载偏好。全局涂装偏好与机模自身的 `liveries` 设置均参与决定；默认按发布方列出的单个文件执行删除，用户可以保留已有的关闭设置。多目录套装的统一安装、Python/FlyWithLua 独立脚本产品和 X-Plane 根目录的其他产品属于额外的管理入口。本次仅处理现有产品中的套装元数据。官方应用的 CLI、客户端自更新、窗口设置和专用客服报告文件属于独立客户端功能。[用户手册](https://updater.skunkcrafts.com/USER_GUIDE.html) · [开发者入口](https://updater.skunkcrafts.com/developers.html)
+第二轮以 `dev` 的 `be4a36c` 为基线。按用户手册第 4–8、10 节及发布手册第 1、3、5 节核对清单、套装和共享文件格式。用官方 4.2.18 CLI 建立对照，再用临时的 X-Plane 目录、本地 HTTP 仓库和隔离配置的 Windows Tauri 桌面程序执行下列场景。[用户手册](https://updater.skunkcrafts.com/USER_GUIDE.html) · [发布手册](https://updater.skunkcrafts.com/PUBLISHING.html)
+
+| 场景 | 核对结果 |
+| --- | --- |
+| 发现与配置错误 | 两端均列出了单独的 Python、FlyWithLua 和根目录产品。共享脚本根目录的配置被跳过。缺少必填键的产品仍显示配置错误。Rust 回归同时覆盖机模扫描深度、已停用插件目录、地景层级、外部目录去重和模拟器保留目录。 |
+| 套装成员 | 本地已有的地景库已改名。桌面程序按 `pack` 和 `member` 将其归入套装。取消补装时未创建目录。确认后在声明的位置写入版本为 `none` 的最小配置，页面显示混合版本。已占用的目标和确认后发生变化的声明均会被拒绝。 |
+| 套装检查与修复 | 搜索地景库名称后，套装的两个成员都接受检查。其他脚本和根目录产品没有收到请求。启动同一安装的模拟器替身后，选择等待并确认原文件仍在。进程退出后，同版损坏文件和缺失成员均修复成功。两端从磁盘读回共同版本 `001002`，原地景库的默认目录没有被重复创建。 |
+| 说明与报告 | 未联网检查前可阅读安装目录里的说明。展开报告可核对新增、替换、删除、忽略和保留的路径；更新结束后可查看完成数量。每个产品的文本报告保存在所选模拟器的 `Output/skunkcrafts/updater/reports`。 |
+| 涂装与版本 | 官方 CLI 和 Rust 用例核对了飞机、地景和插件。关闭飞机的涂装更新会跳过顶层 `Liveries`，仍校验 `Objects/Liveries`。地景和插件中同名的资源照常参与更新。版本字符串保留前导零和发布方的文字。 |
+
+## 适配范围
+
+管理页的 **SkunkCrafts** 选项卡负责跨类别的扫描、批量操作、启动偏好和套装管理。成员详情复用 XFast 的更新抽屉。设置页可调整下载并发和 SkunkCrafts 文件校验并发。XFast 使用自己的语言、主题、日志和应用更新机制。官方 CLI、独立更新器的安装包及窗口系统选项归属官方客户端。[用户手册](https://updater.skunkcrafts.com/USER_GUIDE.html) · [开发者入口](https://updater.skunkcrafts.com/developers.html)
 
 官方 4.2.15 的发布说明还提到厂商插件被修改时的专用停用提示，公开资料未给出各厂商的判定接口。商业产品授权、真实飞行时各厂商插件的加载行为，以及 macOS/Linux 桌面运行仍需对应环境验收。[4.x 更新记录](https://updater.skunkcrafts.com/changelog.txt)
 
 ## 仓库回归结果
 
-- Rust 全量测试通过 452 项，3 项由仓库标记为忽略。前端实际源码的 38 个测试文件共通过 333 项。前端构建、TypeScript、ESLint 和 11 种语言的键覆盖检查通过。
+- 最终实现 `f9b8e9e` 运行 `cargo test --locked`，455 个库测试和 5 个应用测试通过，3 项由仓库标记为忽略。Windows 上 CSL 目录链接用例需要测试进程具有创建目录链接的权限。
+- 前端源码的 39 个测试文件共通过 338 项。生产构建、TypeScript、ESLint 和 11 种语言的键覆盖检查均通过。用官方 CLI 和本次编译的桌面程序再次从公开 openSAM 仓库检查，结果均为 v5.5.2，37 个相对路径逐项相同，XFast 估算为 39,548,166 字节。[发布方更新配置](https://raw.githubusercontent.com/hotbso/openSAM/refs/heads/release/release/openSAM/skunkcrafts_updater.cfg)
+- Windows Tauri/WebView2 分别加载 Vite 开发前端和正式构建的 `dist`，套装补装、成员详情、报告及 openSAM 清单比对均通过。开发前端曾在一次启动时显示 `Unknown error`，重复启动通过；正式前端产物验收一次通过。
 - 本次涉及的前端文件全部通过 Prettier。全仓格式检查还报告了基线已有的四个文件，分别为 `UpdateChangelogModal.vue`、`csl.test.ts`、`csl.ts` 和 `ScreenshotManager.vue`。
 
 ## 可重复验收
@@ -37,5 +51,7 @@ XFast 把文件计划和执行结果放在自己的更新抽屉和活动记录�
 3. 在测试机模中关闭该机模的涂装更新，调整一份涂装后刷新计划。核对该涂装不被覆盖或删除，其他受管理文件仍可修复。打开该选项后重新检查。
 4. 用真实 X-Plane 启动测试安装。分别试取消与等待，观察文件在模拟器退出前保持原样。退出后检查更新和版本。在可恢复的 Windows 插件副本上另测“仍然更新”，重新启动模拟器确认新版插件能加载。
 5. 在 macOS 和 Linux 上重复前四步，并核对区分大小写的资源路径和更新后的插件可加载。商业机模请使用已授权副本，核对激活、个人设置及保存的涂装。
+6. 用发布方实际提供的多目录产品，只安装主成员并改一个已安装成员的文件夹名称。打开 **管理 → SkunkCrafts**，先取消创建缺失成员，再核准目标路径并确认。更新后用官方客户端复查套装成员、版本和报告，进入模拟器确认地景顺序与资源加载正常。
+7. 把外置目录中的产品加入一份测试安装，切换到另一份安装核对清单。选中“启动时检查”并重启，核对禁用产品保持离线。移除外置目录登记后确认产品文件仍在。
 
-开发者可用 `cargo test --locked --lib skunk` 重跑协议用例，用 `npm test -- src/components/AddonUpdateDrawer.test.ts --exclude '**/.tmp/**' --exclude '**/target/**'` 重跑抽屉交互。仓库生成器和独立命令行的下载入口均由作者提供。[发布工具](https://updater.skunkcrafts.com/xp_depot.py)
+开发者可用 `cargo test --locked --lib skunk` 重跑协议用例，用 `npm test -- src/components/AddonUpdateDrawer.test.ts src/stores/skunkCatalog.test.ts --exclude '**/.tmp/**' --exclude '**/target/**'` 重跑抽屉和批量操作测试。仓库生成器和独立命令行的下载入口均由作者提供。[发布工具](https://updater.skunkcrafts.com/xp_depot.py)

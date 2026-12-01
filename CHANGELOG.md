@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **SkunkCrafts Add-on Management** - Check and repair multi-folder packs together, review and install missing members, and manage Python plugins, FlyWithLua scripts and add-ons in custom folders. You can read installed notes and file reports, and choose what happens on startup for each X-Plane installation.
 - **SkunkCrafts Update Channels** - Choose Main or a named channel, read its release notes and preview its file changes. You can remove a channel from the same screen.
 
 ### Fixed
