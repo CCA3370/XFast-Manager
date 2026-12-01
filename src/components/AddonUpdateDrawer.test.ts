@@ -94,19 +94,19 @@ describe('SkunkCrafts v4 channel selection', () => {
     })
     try {
       await flushPromises()
-      const switches = drawer.findAll<HTMLInputElement>('input[role="switch"]')
+      const switches = drawer.findAll('[role="switch"]')
       expect(switches.map((s) => s.element.closest('label')?.textContent?.trim())).toEqual([
         'management.includeLiveries',
         'management.applyBlacklist',
       ])
-      expect(switches[0].element.checked).toBe(false)
-      expect(switches[1].element.checked).toBe(true)
+      expect(switches[0].attributes('aria-checked')).toBe('false')
+      expect(switches[1].attributes('aria-checked')).toBe('true')
       expect(drawer.text()).not.toContain('management.removeChannel')
-      await switches[0].setValue(true)
+      await switches[0].trigger('click')
       await flushPromises()
       expect(mocks.setLiveries).toHaveBeenCalledWith(felis.folderName, true)
       expect(mocks.setPreferences).not.toHaveBeenCalled()
-      await drawer.findAll<HTMLInputElement>('input[role="switch"]')[1].setValue(false)
+      await drawer.findAll('[role="switch"]')[1].trigger('click')
       expect(mocks.setPreferences).toHaveBeenCalledWith({ applyBlacklist: false })
     } finally {
       drawer.unmount()

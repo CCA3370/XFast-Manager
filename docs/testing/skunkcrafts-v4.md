@@ -42,6 +42,7 @@
 - `cargo test --locked` 的 455 个库测试和 5 个应用测试通过，3 项由仓库标记为忽略。Windows 上 CSL 目录链接用例需要测试进程具有创建目录链接的权限。
 - 前端 39 个测试文件共通过 339 项。生产构建、TypeScript、ESLint 和 11 种语言的键覆盖检查均通过。用官方 CLI 和本次编译的桌面程序再次从公开 openSAM 仓库检查，结果均为 v5.5.2，37 个相对路径逐项相同，XFast 估算为 39,548,166 字节。[发布方更新配置](https://raw.githubusercontent.com/hotbso/openSAM/refs/heads/release/release/openSAM/skunkcrafts_updater.cfg)
 - 首次联网后，在 Windows 桌面测试中暂缓仓库响应，再打开管理页并重启应用。两次都在收到响应前显示了新产品名，且排序保持一致。在 Beta 频道实际操作两个下载滑块，验证涂装计划和本地配置随开关改变，黑名单偏好在重启后保留。从 SkunkCrafts 清单先取消移除，再确认移除，产品回到 Main。
+- 用鼠标点击涂装选项文字、用空格键切换黑名单删除后，在 Windows WebView2 测量两个开关。字号为 14、16、18 像素，显示缩放为 100%、125%、150%、200% 时，白点在两种状态下的上、下及端部留白都相等。默认 16 像素字号下均为 2 个 CSS 像素。
 - Windows Tauri/WebView2 分别加载 Vite 开发前端和正式构建的 `dist`，套装补装、成员详情、报告及 openSAM 清单比对均通过。开发前端曾在一次启动时显示 `Unknown error`，重复启动通过；正式前端产物验收一次通过。
 - 本次涉及的前端文件全部通过 Prettier。全仓格式检查还报告了基线已有的四个文件，分别为 `UpdateChangelogModal.vue`、`csl.test.ts`、`csl.ts` 和 `ScreenshotManager.vue`。
 

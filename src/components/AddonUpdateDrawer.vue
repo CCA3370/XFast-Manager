@@ -9,6 +9,7 @@ import { useModalStore } from '@/stores/modal'
 import { useToastStore } from '@/stores/toast'
 import SelectDropdown from './SelectDropdown.vue'
 import SkunkLocalDetails from './SkunkLocalDetails.vue'
+import ToggleSwitch from './ToggleSwitch.vue'
 import type {
   AddonUpdateDrawerTask,
   AddonUpdatePlan,
@@ -469,23 +470,18 @@ function downloadPreferences(task: AddonUpdateDrawerTask) {
 async function setDownloadPreference(
   task: AddonUpdateDrawerTask,
   key: DownloadPreference,
-  event: Event,
+  enabled: boolean,
 ) {
   if (!isCurrent() || taskUpdateOptionsDisabled(task)) return
-  const input = event.target as HTMLInputElement
-  const plan = stateFor(task).plan
-  if (key !== 'includeLiveries' || plan?.provider !== 'manifest') {
-    return setPreference(key, input.checked)
+  if (key !== 'includeLiveries' || stateFor(task).plan?.provider !== 'manifest') {
+    return setPreference(key, enabled)
   }
   preferenceSaving.value = true
   try {
-    await managementStore.setSkunkLiveries(task.folderName, input.checked)
+    await managementStore.setSkunkLiveries(task.folderName, enabled)
     if (isCurrent()) await loadPlanForTask(task, true)
   } catch (error) {
-    if (isCurrent()) {
-      input.checked = plan.liveryUpdates ?? managementStore.addonUpdateOptions.includeLiveries
-      toast.error(String(error))
-    }
+    if (isCurrent()) toast.error(String(error))
   } finally {
     preferenceSaving.value = false
   }
@@ -1309,17 +1305,16 @@ watch(
                                     : 'cursor-pointer transition-all hover:border-emerald-300/70 dark:hover:border-emerald-600/60'
                                 "
                               >
-                                <input
-                                  type="checkbox"
-                                  class="peer sr-only"
-                                  role="switch"
-                                  :checked="option.checked"
+                                <ToggleSwitch
+                                  :model-value="option.checked"
+                                  :aria-label="t('management.' + option.key)"
+                                  active-class="bg-emerald-500"
+                                  inactive-class="bg-slate-300 dark:bg-slate-600"
                                   :disabled="taskUpdateOptionsDisabled(task)"
-                                  @change="setDownloadPreference(task, option.key, $event)"
+                                  @update:model-value="
+                                    setDownloadPreference(task, option.key, $event)
+                                  "
                                 />
-                                <span
-                                  class="relative h-5 w-9 shrink-0 rounded-full border border-slate-300 bg-slate-200 transition-colors duration-200 dark:border-slate-600 dark:bg-slate-700 after:absolute after:left-[2px] after:top-[2px] after:h-3.5 after:w-3.5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:duration-200 peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500 peer-focus-visible:ring-offset-2 peer-checked:border-emerald-500 peer-checked:bg-emerald-500 peer-checked:after:translate-x-4 peer-disabled:opacity-60"
-                                ></span>
                                 <span class="font-semibold">{{
                                   t('management.' + option.key)
                                 }}</span>
