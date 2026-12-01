@@ -208,7 +208,7 @@ pub struct InstallTask {
     /// For Patch: back up files that will be overwritten before merging (revertable).
     #[serde(default)]
     pub patch_backup: bool,
-    /// For Patch: backup session directory for the complete patch install.
+    /// Per-install record directory, including optional copies of the original files.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patch_backup_dir: Option<String>,
     /// Selected aircraft boundary, rechecked before a patch writes any files.

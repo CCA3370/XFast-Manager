@@ -444,6 +444,15 @@ fn resolve_management_path(
     if folder_name.is_empty() && item_type != "navdata" {
         return Err(anyhow!("Invalid folder name"));
     }
+    if item_type == "aircraft"
+        && folder_name
+            .split(['/', '\\'])
+            .any(crate::patch_activity::is_internal_component)
+    {
+        return Err(anyhow!(
+            "Patch records cannot be managed as aircraft folders"
+        ));
+    }
 
     let base_path = match item_type {
         "aircraft" => xplane_path.join("Aircraft"),
@@ -466,8 +475,19 @@ fn resolve_management_path(
         return Ok(target_path);
     }
 
-    path_utils::validate_child_path(&base_path, &target_path)
-        .map_err(|e| anyhow!("Invalid path: {}", e))
+    let target = path_utils::validate_child_path(&base_path, &target_path)
+        .map_err(|e| anyhow!("Invalid path: {}", e))?;
+    if item_type == "aircraft"
+        && target
+            .strip_prefix(base_path.canonicalize()?)?
+            .iter()
+            .any(|part| crate::patch_activity::is_internal_component(&part.to_string_lossy()))
+    {
+        return Err(anyhow!(
+            "Patch records cannot be managed as aircraft folders"
+        ));
+    }
+    Ok(target)
 }
 
 fn directory_contains_cycle_json(path: &Path) -> bool {
@@ -597,8 +617,9 @@ fn scan_aircraft_recursive(
             Some(name) => name.to_string(),
             None => continue,
         };
-        // Skip hidden folders
-        if folder_name.starts_with('.') {
+        if folder_name.starts_with('.')
+            || crate::patch_activity::is_internal_component(&folder_name)
+        {
             continue;
         }
         subdirs.push((path, folder_name));
@@ -643,8 +664,7 @@ fn scan_aircraft_recursive(
     Ok(())
 }
 
-/// Scan a single aircraft folder in one directory read pass.
-/// Returns Some(AircraftInfo) if it contains .acf/.xfma files, None otherwise.
+/// Include aircraft with a model, a SkunkCrafts configuration or a recoverable patch record.
 fn scan_single_aircraft_folder(
     folder: &Path,
     base_path: &Path,
@@ -655,6 +675,7 @@ fn scan_single_aircraft_folder(
     let mut acf_files: Vec<AircraftAcfFileInfo> = Vec::new();
     let mut has_liveries = false;
     let mut livery_count = 0;
+    let mut has_patch_directory = false;
     let mut updater_cfg_path: Option<std::path::PathBuf> = None;
     let mut version_file_paths: Vec<std::path::PathBuf> = Vec::new();
     let mut has_xupdater_hints = false;
@@ -689,6 +710,8 @@ fn scan_single_aircraft_folder(
             if !has_xupdater_hints && is_xupdater_hint_file_name(&name_lower) {
                 has_xupdater_hints = true;
             }
+        } else if ft.is_dir() && name.eq_ignore_ascii_case(crate::patch_activity::RECORDS_DIR) {
+            has_patch_directory = true;
         } else if ft.is_dir() && name_lower == "liveries" {
             // Count liveries
             if let Ok(liveries_rd) = fs::read_dir(entry.path()) {
@@ -705,7 +728,10 @@ fn scan_single_aircraft_folder(
     }
 
     let updater_cfg_path = updater_cfg_path.or_else(|| skunk_updater::local_config_path(folder));
-    if acf_files.is_empty() && updater_cfg_path.is_none() {
+    if acf_files.is_empty()
+        && updater_cfg_path.is_none()
+        && !(has_patch_directory && crate::patch::has_aircraft_records(folder))
+    {
         return None;
     }
 
@@ -1410,7 +1436,10 @@ pub fn toggle_management_item(
     let current_path = resolve_management_path(xplane_path, item_type, folder_name)?;
 
     match item_type {
-        "aircraft" => toggle_aircraft_files(&current_path, folder_name),
+        "aircraft" => {
+            let _operation = crate::patch_activity::begin(&current_path)?;
+            toggle_aircraft_files(&current_path, folder_name)
+        }
         "plugin" => toggle_plugin_files(&current_path, folder_name),
         _ => Err(anyhow!("Unknown item type: {}", item_type)),
     }
@@ -1418,6 +1447,7 @@ pub fn toggle_management_item(
 
 pub fn toggle_aircraft_folder(xplane_path: &Path, folder_name: &str) -> Result<AircraftInfo> {
     let folder_path = resolve_management_path(xplane_path, "aircraft", folder_name)?;
+    let _operation = crate::patch_activity::begin(&folder_path)?;
     toggle_aircraft_files(&folder_path, folder_name)?;
 
     let refreshed = rescan_aircraft_folder_entry(xplane_path, folder_name)?;
@@ -1433,6 +1463,7 @@ pub fn toggle_aircraft_acf_file(
     file_name: &str,
 ) -> Result<AircraftInfo> {
     let folder_path = resolve_management_path(xplane_path, "aircraft", folder_name)?;
+    let _operation = crate::patch_activity::begin(&folder_path)?;
 
     let source_path = resolve_aircraft_variant_file(&folder_path, file_name)?;
     let extension = aircraft_variant_extension(&source_path)
@@ -1674,6 +1705,9 @@ pub fn delete_management_item(
         delete_navdata_root_contents(&custom_data_path)?;
     } else {
         let target_path = resolve_management_path(xplane_path, item_type, folder_name)?;
+        let _operation = (item_type == "aircraft")
+            .then(|| crate::patch_activity::begin(&target_path))
+            .transpose()?;
         remove_dir_all_with_permission_fix(&target_path, folder_name)?;
     }
 
@@ -2448,21 +2482,9 @@ pub fn delete_aircraft_livery(
     aircraft_folder: &str,
     livery_folder: &str,
 ) -> Result<()> {
-    // Validate aircraft_folder: reject empty and ".."
-    if aircraft_folder.is_empty() || aircraft_folder.contains("..") {
-        return Err(anyhow!("Invalid aircraft folder name"));
-    }
-
-    // Validate livery_folder: single segment, no path separators
     validate_folder_name(livery_folder)?;
-
-    let aircraft_base = xplane_path.join("Aircraft");
-    let aircraft_path = aircraft_base.join(aircraft_folder);
-
-    if !aircraft_path.exists() {
-        return Err(anyhow!("Aircraft folder not found"));
-    }
-
+    let aircraft_path = resolve_management_path(xplane_path, "aircraft", aircraft_folder)?;
+    let _operation = crate::patch_activity::begin(&aircraft_path)?;
     let liveries_path = aircraft_path.join("liveries");
     let livery_path = liveries_path.join(livery_folder);
 
@@ -2846,6 +2868,67 @@ mod tests {
     }
 
     #[test]
+    fn aircraft_with_missing_model_keeps_its_patch_manager_and_hides_snapshots() {
+        let xp = tempdir().unwrap();
+        let library = xp.path().join("Aircraft");
+        let aircraft = library.join("Vendor/Jet");
+        let session_id = "Lights_1234abcd";
+        let session = aircraft
+            .join(crate::patch_activity::RECORDS_DIR)
+            .join(session_id);
+        let snapshot = session.join("files/Jet.acf");
+        fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
+        fs::write(&snapshot, b"original aircraft").unwrap();
+        fs::write(
+            session.join("manifest_patch.json"),
+            serde_json::json!({
+                "entries": [{"backup": snapshot, "original": aircraft.join("Jet.acf")}],
+                "added_files": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // Discarded staging files and unrelated empty record collections are not aircraft.
+        let abandoned = library.join("Spare/_xfast_patch_backups/.tmp-old/files");
+        fs::create_dir_all(&abandoned).unwrap();
+        fs::write(abandoned.join("Other.acf"), b"old snapshot").unwrap();
+
+        let list = scan_aircraft(xp.path()).unwrap();
+        assert_eq!(list.total_count, 1);
+        let row = &list.entries[0];
+        assert_eq!(library.join(&row.folder_name), aircraft);
+        assert!(!row.enabled && row.acf_files.is_empty());
+        assert!(toggle_aircraft_folder(xp.path(), &row.folder_name).is_err());
+        let snapshot_folder = snapshot.parent().unwrap().strip_prefix(&library).unwrap();
+        assert!(
+            rescan_aircraft_folder_entry(xp.path(), snapshot_folder.to_str().unwrap()).is_err()
+        );
+        let patch =
+            crate::patch::list_aircraft_backups(xp.path().to_str().unwrap(), &row.folder_name)
+                .unwrap()
+                .pop()
+                .unwrap();
+        assert_eq!(patch.id, session_id);
+        assert!(patch.error.is_none());
+        crate::patch::restore_aircraft_backup(
+            xp.path().to_str().unwrap(),
+            &row.folder_name,
+            &patch.id,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(aircraft.join("Jet.acf")).unwrap(),
+            b"original aircraft"
+        );
+        assert!(
+            rescan_aircraft_folder_entry(xp.path(), &row.folder_name)
+                .unwrap()
+                .enabled
+        );
+    }
+
+    #[test]
     fn updater_inventory_finds_seed_configs_and_respects_product_boundaries() {
         let xp = tempfile::tempdir().unwrap();
         let root = xp.path();
@@ -2892,6 +2975,32 @@ mod tests {
         assert_eq!(entry.acf_files.len(), 2);
         assert!(entry.enabled);
         assert!(entry.has_mixed_acf_states);
+    }
+
+    #[test]
+    fn aircraft_renames_and_removals_cannot_interleave_with_patch_file_writes() {
+        let xp = tempdir().unwrap();
+        let folder = xp.path().join("Aircraft/Jet");
+        fs::create_dir_all(folder.join("liveries/Blue")).unwrap();
+        fs::write(folder.join("Jet.acf"), b"installed model").unwrap();
+        let patch = crate::patch_activity::begin(&folder).unwrap();
+        assert!(toggle_aircraft_folder(xp.path(), "Jet").is_err());
+        assert!(toggle_aircraft_acf_file(xp.path(), "Jet", "Jet.acf").is_err());
+        assert!(toggle_management_item(xp.path(), "aircraft", "Jet").is_err());
+        assert!(delete_aircraft_livery(xp.path(), "Jet", "Blue").is_err());
+        assert!(delete_management_item(xp.path(), "aircraft", "Jet").is_err());
+        assert!(folder.join("liveries/Blue").is_dir());
+        assert_eq!(
+            fs::read(folder.join("Jet.acf")).unwrap(),
+            b"installed model"
+        );
+        assert!(!folder.join("Jet.xfma").exists());
+        drop(patch);
+        assert!(!toggle_aircraft_folder(xp.path(), "Jet").unwrap().enabled);
+        assert_eq!(
+            fs::read(folder.join("Jet.xfma")).unwrap(),
+            b"installed model"
+        );
     }
 
     #[test]

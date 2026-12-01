@@ -65,6 +65,8 @@ mod atomic_installer;
 mod installer;
 #[path = "install/patch.rs"]
 mod patch;
+#[path = "install/patch_activity.rs"]
+mod patch_activity;
 #[path = "install/verifier.rs"]
 mod verifier;
 
@@ -900,7 +902,7 @@ async fn build_patch_install_tasks(
     .map_err(|e| format!("Failed to build patch tasks: {}", e))
 }
 
-/// List the backup sessions for a selected aircraft without changing any files.
+/// List installed patches and legacy backups belonging to the selected aircraft.
 #[tauri::command]
 async fn list_patch_backups(
     xplane_path: String,
@@ -911,7 +913,36 @@ async fn list_patch_backups(
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
-    .map_err(|e| format!("Failed to list patch backups: {e:#}"))
+    .map_err(|e| format!("Failed to list aircraft patches: {e:#}"))
+}
+
+#[tauri::command]
+async fn set_patch_preservation(
+    xplane_path: String,
+    aircraft_folder: String,
+    session_id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        patch::set_patch_preservation(&xplane_path, &aircraft_folder, &session_id, enabled)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+    .map_err(|e| format!("Failed to save patch preference: {e:#}"))
+}
+
+#[tauri::command]
+async fn forget_aircraft_patch(
+    xplane_path: String,
+    aircraft_folder: String,
+    session_id: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        patch::forget_aircraft_patch(&xplane_path, &aircraft_folder, &session_id)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+    .map_err(|e| format!("Failed to forget aircraft patch: {e:#}"))
 }
 
 /// Restore the overwritten files from a session listed for this aircraft.
@@ -4580,6 +4611,8 @@ pub fn run() {
             summarize_patch_install,
             build_patch_install_tasks,
             list_patch_backups,
+            set_patch_preservation,
+            forget_aircraft_patch,
             revert_patch,
             cancel_installation,
             skip_current_task,

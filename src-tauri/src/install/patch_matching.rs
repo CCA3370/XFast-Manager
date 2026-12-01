@@ -42,11 +42,10 @@ fn include_entry(entry: &walkdir::DirEntry) -> bool {
         return true;
     }
     let name = entry.file_name().to_string_lossy();
-    !name.eq_ignore_ascii_case("_xfast_patch_backups")
+    !crate::patch_activity::is_internal_component(&name)
         && !name.eq_ignore_ascii_case("__MACOSX")
         && !name.eq_ignore_ascii_case(".git")
         && !name.eq_ignore_ascii_case(".DS_Store")
-        && !name.starts_with(".xfast-patch-rollback-")
 }
 
 /// Discover every aircraft, including disabled aircraft and arbitrarily nested
