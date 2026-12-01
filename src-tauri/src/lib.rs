@@ -3659,12 +3659,30 @@ async fn generate_flight_plan(
     departure: String,
     arrival: String,
     preference: u8,
-) -> Result<String, String> {
+    cruise_altitude: u32,
+) -> Result<flight_planner::GeneratedPlan, String> {
     tokio::task::spawn_blocking(move || {
-        flight_planner::generate(&xplane_path, &departure, &arrival, preference)
+        flight_planner::generate(
+            &xplane_path,
+            &departure,
+            &arrival,
+            preference,
+            cruise_altitude,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn expand_flight_plan_procedures(
+    xplane_path: String,
+    fields: std::collections::HashMap<String, String>,
+    points: Vec<flight_planner::Waypoint>,
+) -> Result<Vec<flight_planner::TrackPoint>, String> {
+    tokio::task::spawn_blocking(move || flight_planner::expand_saved(&xplane_path, &fields, points))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -4743,6 +4761,7 @@ pub fn run() {
             delete_lua_script,
             list_flight_plans,
             generate_flight_plan,
+            expand_flight_plan_procedures,
             export_generated_flight_plan,
             read_flight_plan,
             lookup_flight_plan_navigation,

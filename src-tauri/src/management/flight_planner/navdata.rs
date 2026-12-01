@@ -76,6 +76,14 @@ pub(super) struct Edge {
     pub to: usize,
     pub airway: usize,
     pub nm: f64,
+    floor: u32,
+    ceiling: u32,
+}
+
+impl Edge {
+    pub fn allows(self, altitude: u32) -> bool {
+        self.floor <= altitude && altitude <= self.ceiling
+    }
 }
 
 pub(super) struct Network {
@@ -155,10 +163,26 @@ impl Network {
             let (Some(a), Some(b)) = (endpoint(), endpoint()) else {
                 continue;
             };
-            let (Some(direction @ ("N" | "F" | "B")), Some(names)) = (cols.next(), cols.nth(3))
+            let (
+                Some(direction @ ("N" | "F" | "B")),
+                Some(_class),
+                Some(floor),
+                Some(ceiling),
+                Some(names),
+            ) = (
+                cols.next(),
+                cols.next(),
+                cols.next(),
+                cols.next(),
+                cols.next(),
+            )
             else {
                 continue;
             };
+            let (Ok(floor), Ok(ceiling)) = (floor.parse::<u16>(), ceiling.parse::<u16>()) else {
+                continue;
+            };
+            let (floor, ceiling) = (u32::from(floor) * 100, u32::from(ceiling) * 100);
             let nm = self.fixes[a].pos.distance(self.fixes[b].pos);
             if a == b {
                 continue;
@@ -169,11 +193,16 @@ impl Network {
                     self.airways.len() - 1
                 });
                 let mut add = |from: usize, to| {
-                    if !self.edges[from]
-                        .iter()
-                        .any(|e| e.to == to && e.airway == airway)
-                    {
-                        self.edges[from].push(Edge { to, airway, nm });
+                    if !self.edges[from].iter().any(|e| {
+                        e.to == to && e.airway == airway && e.floor == floor && e.ceiling == ceiling
+                    }) {
+                        self.edges[from].push(Edge {
+                            to,
+                            airway,
+                            nm,
+                            floor,
+                            ceiling,
+                        });
                     }
                 };
                 if direction != "B" {

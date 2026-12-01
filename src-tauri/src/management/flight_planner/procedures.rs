@@ -9,6 +9,8 @@ pub(super) struct Procedure {
     pub runway: String,
     pub transition: String,
     pub anchor: Option<usize>,
+    pub fixes: Vec<(usize, bool)>, // in flight order, with estimated inbound legs flagged
+    pub open_end: bool,
     cost: f64,
 }
 
@@ -24,6 +26,7 @@ struct Leg {
     fix: Option<usize>,
     fix_terminated: bool,
     vectors: bool,
+    estimated: bool,
 }
 
 type Branches<'a> = BTreeMap<&'a str, Vec<Leg>>;
@@ -139,6 +142,7 @@ impl Airport {
                         fix,
                         fix_terminated,
                         vectors: matches!(path_terminator, Some("VM" | "FM")),
+                        estimated: !matches!(path_terminator, Some("IF" | "TF" | "DF" | "CF")),
                     });
             }
         }
@@ -201,7 +205,19 @@ impl Airport {
                         length += previous.distance(current);
                         previous = current;
                     };
-                    let points = parts.into_iter().flatten().filter_map(|leg| leg.fix);
+                    let mut fixes = Vec::new();
+                    let mut gap = false;
+                    for leg in parts.into_iter().flatten() {
+                        if let Some(node) = leg.fix {
+                            if fixes.last().map(|&(i, _)| i) != Some(node) {
+                                fixes.push((node, gap || leg.estimated));
+                            }
+                            gap = !leg.fix_terminated;
+                        } else {
+                            gap = true;
+                        }
+                    }
+                    let points = fixes.iter().map(|&(node, _)| node);
                     if departure {
                         points.for_each(&mut measure);
                     } else {
@@ -212,6 +228,8 @@ impl Airport {
                         runway: runway.into(),
                         transition: transition.into(),
                         anchor,
+                        fixes,
+                        open_end: gap,
                         cost: length,
                     });
                 };

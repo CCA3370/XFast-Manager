@@ -64,6 +64,7 @@ pub(super) fn route(
     departure: (Position, Option<usize>),
     arrival: (Position, Option<usize>),
     preference: usize,
+    cruise_altitude: u32,
 ) -> Vec<Step> {
     let (origin, sid) = departure;
     let (destination, star) = arrival;
@@ -149,7 +150,7 @@ pub(super) fn route(
             }
         };
         if let Some(edges) = net.edges.get(node) {
-            for e in edges {
+            for e in edges.iter().filter(|e| e.allows(cruise_altitude)) {
                 relax(e.to, e.nm, Some(e.airway));
             }
         }
@@ -216,10 +217,9 @@ pub(super) fn route(
     // Prefer a continuous ATS designator on segments shared by several airways.
     for i in 1..path.len() {
         if let (Some(previous_airway), Some(_)) = (path[i - 1].airway, path[i].airway) {
-            if net.edges[path[i - 1].node]
-                .iter()
-                .any(|e| e.to == path[i].node && e.airway == previous_airway)
-            {
+            if net.edges[path[i - 1].node].iter().any(|e| {
+                e.to == path[i].node && e.airway == previous_airway && e.allows(cruise_altitude)
+            }) {
                 path[i].airway = Some(previous_airway);
             }
         }

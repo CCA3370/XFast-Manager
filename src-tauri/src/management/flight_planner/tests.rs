@@ -1,8 +1,12 @@
-use super::generate;
+use super::track::Section;
 use crate::flight_plans;
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
+
+fn generate(root: &str, from: &str, to: &str, preference: u8) -> Result<String, String> {
+    super::generate(root, from, to, preference, 35_000).map(|p| p.content)
+}
 
 fn data(base: &Path, file: &str, rows: &str) {
     fs::write(
@@ -61,9 +65,12 @@ fn slider_trades_detours_for_directs_between_published_transitions() {
     let root = sim.path().to_str().unwrap();
     let direct = generate(root, " kaaa ", "KBBB", 0).unwrap();
     let airway = generate(root, "KAAA", "kbbb", 4).unwrap();
-    assert!(direct.contains("NUMENR 4\n1 KAAA ADEP 100 0.000000 0.000000\n11 EXIT DRCT 0 0.000000 0.500000\n11 ENTRY DRCT"));
+    assert!(direct.contains(
+        "NUMENR 6\n1 KAAA ADEP 100 0.000000 0.000000\n11 EXIT DRCT 9106 0.000000 0.500000"
+    ));
+    assert!(direct.contains("28 TOC DRCT 35000") && direct.contains("28 TOD DRCT 35000"));
     assert!(airway.contains("NUMENR 5\n"));
-    assert!(airway.contains("11 BEND Q1 0 1.500000 2.000000\n11 ENTRY Q1"));
+    assert!(airway.contains("11 BEND Q1 35000 1.500000 2.000000\n11 ENTRY Q1"));
     for plan in [direct, airway] {
         assert!(plan.contains("CYCLE 2608\nADEP KAAA\nDEPRWY RW09\nSID DEPAR1\nSIDTRANS EXIT\nADES KBBB\nDESRWY RW09L\nSTAR ARRIV1\nSTARTRANS ENTRY\n"));
         assert!(plan.ends_with("1 KBBB ADES 200 0.000000 4.000000\n"));
@@ -158,7 +165,15 @@ fn handles_the_date_line_and_airports_without_procedures_or_aptmeta() {
         "1 9 0 0 PBBB B\n1302 datum_lat 5\n1302 datum_lon -179.5\n99\n"
     )).unwrap();
     let plan = generate(root, "PAAA", "PBBB", 4).unwrap();
-    assert!(plan.contains("NUMENR 2"));
+    assert!(plan.contains("NUMENR 3") && plan.contains("28 TOCTD DRCT"));
+    let peak = plan
+        .lines()
+        .find(|l| l.starts_with("28 "))
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    assert!((peak[3].parse::<f64>().unwrap() - 8980.0).abs() < 50.0);
+    assert!(peak[5].parse::<f64>().unwrap().abs() > 179.9);
     let west = super::navdata::Position::new(5.0, 179.5).unwrap();
     let east = super::navdata::Position::new(5.0, -179.5).unwrap();
     assert!((west.distance(east) - 59.81).abs() < 0.1);
@@ -177,8 +192,75 @@ fn user_overrides_invalidate_the_cached_graph_and_keep_terminal_fixes_separate()
         "1 2 BEND ENRT K1\n40 -100 BEND KAAA K1",
     );
     let updated = generate(root, "KAAA", "KBBB", 4).unwrap();
-    assert!(original.contains("11 BEND Q1 0 1.500000"));
-    assert!(updated.contains("11 BEND Q1 0 1.000000"));
+    assert!(original.contains("11 BEND Q1 35000 1.500000"));
+    assert!(updated.contains("11 BEND Q1 35000 1.000000"));
+}
+
+#[test]
+fn profile_uses_the_flown_procedure_geometry_and_keeps_native_airways_intact() {
+    let sim = fixture();
+    let root = sim.path().to_str().unwrap();
+    let plan = super::generate(root, "KAAA", "KBBB", 4, 30_000).unwrap();
+    let points: Vec<_> = plan
+        .track
+        .iter()
+        .map(|p| (p.fix.id.as_str(), p.section))
+        .collect();
+    assert_eq!(
+        points,
+        [
+            ("KAAA", Section::Enroute),
+            ("DEP01", Section::Sid),
+            ("EXIT", Section::Sid),
+            ("BEND", Section::Enroute),
+            ("ENTRY", Section::Enroute),
+            ("ARR01", Section::Star),
+            ("KBBB", Section::Star)
+        ]
+    );
+    assert_eq!(plan.profile.peak_altitude, 30_000.0);
+    assert!(plan.profile.climb_end_nm < plan.profile.descent_start_nm);
+    assert!(plan
+        .track
+        .iter()
+        .all(|p| p.fix.altitude.unwrap() <= 30_000.0));
+    assert!(!plan.content.contains("28 ") && !plan.content.contains("DEP01"));
+    let low = super::generate(root, "KAAA", "KBBB", 4, 12_000).unwrap();
+    assert!(!low.content.contains(" Q1 "));
+    assert_eq!(
+        super::generate(root, "KAAA", "KBBB", 2, 150).unwrap_err(),
+        "belowAirport:200"
+    );
+    assert_eq!(
+        super::generate(root, "KAAA", "KBBB", 2, 70_000).unwrap_err(),
+        "invalidAltitude"
+    );
+
+    let native = plan
+        .track
+        .iter()
+        .filter_map(|p| {
+            let mut fix = p.fix.clone();
+            fix.via = p.fms_via.clone()?;
+            Some(fix)
+        })
+        .collect::<Vec<_>>();
+    let fields = plan
+        .content
+        .lines()
+        .skip(2)
+        .take_while(|l| !l.starts_with("NUMENR"))
+        .filter_map(|l| l.split_once(' '))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let restored = super::expand_saved(root, &fields, native).unwrap();
+    assert_eq!(
+        points,
+        restored
+            .iter()
+            .map(|p| (p.fix.id.as_str(), p.section))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
