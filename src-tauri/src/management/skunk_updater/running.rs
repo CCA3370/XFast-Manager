@@ -2,7 +2,9 @@ use super::ensure_not_cancelled;
 use crate::task_control::TaskControl;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -11,6 +13,47 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 pub enum RunningAction {
     Wait,
     Force,
+}
+
+static ACTIVE: LazyLock<Mutex<HashMap<PathBuf, TaskControl>>> = LazyLock::new(Mutex::default);
+
+pub(super) struct Operation(PathBuf);
+
+impl Operation {
+    pub(super) fn begin(target: &Path, control: &TaskControl) -> Result<Self> {
+        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        if active.contains_key(target) {
+            anyhow::bail!("Another check or update is running for this add-on");
+        }
+        active.insert(target.into(), control.clone());
+        Ok(Self(target.into()))
+    }
+}
+impl Drop for Operation {
+    fn drop(&mut self) {
+        ACTIVE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+pub(crate) fn cancel_operation(root: &Path, kind: &str, folder: &str) -> Result<()> {
+    let target = super::resolve_target_path(root, kind, folder)?;
+    if let Some(control) = ACTIVE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&target)
+    {
+        control.request_cancel_all();
+    }
+    Ok(())
+}
+
+pub(super) async fn cancelled(control: &TaskControl) {
+    while !control.is_cancelled() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 fn in_installation(executable: &Path, root: &Path) -> bool {

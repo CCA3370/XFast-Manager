@@ -6,7 +6,10 @@ import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
 import { startupAdMessages } from './startupAds.ts'
 
+import { skunkCatalogMessages } from './skunkCatalog.ts'
+
 export default {
+  skunk: skunkCatalogMessages.ar,
   startupAd: startupAdMessages.ar,
   settingsPanels: settingsPanelMessages.ar,
   settingsSetup: directoryMessages.ar,

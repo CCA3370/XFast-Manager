@@ -668,7 +668,43 @@ export interface PluginInfo {
   scriptCount: number
 }
 
-export type AddonUpdatableItemType = 'aircraft' | 'plugin' | 'scenery' | 'livery'
+export type AddonUpdatableItemType =
+  | 'aircraft'
+  | 'plugin'
+  | 'scenery'
+  | 'livery'
+  | 'other'
+  | 'custom'
+
+export interface SkunkProduct {
+  itemType: Exclude<AddonUpdatableItemType, 'livery'>
+  folderName: string
+  displayName: string
+  version: string | null
+  disabled: boolean
+  channel: string
+  pack: string | null
+  member: string | null
+}
+
+export interface SkunkMember {
+  id: string
+  folder: string
+  depot: string
+}
+
+export interface SkunkPack {
+  id: string
+  name: string
+  missing: SkunkMember[]
+}
+
+export interface SkunkInventory {
+  addons: SkunkProduct[]
+  packs: SkunkPack[]
+  customFolders: string[]
+  warnings: string[]
+}
 
 export interface AddonUpdateDrawerTask {
   itemType: AddonUpdatableItemType
@@ -808,7 +844,7 @@ export interface ManagementData<T> {
   enabledCount: number
 }
 
-export type ManagementTab = 'aircraft' | 'plugin' | 'navdata' | 'scenery'
+export type ManagementTab = 'aircraft' | 'plugin' | 'navdata' | 'scenery' | 'skunkcrafts'
 
 export type ManagementItemType = 'aircraft' | 'plugin' | 'navdata'
 

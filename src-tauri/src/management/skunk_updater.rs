@@ -19,6 +19,7 @@ use crate::task_control::TaskControl;
 mod channels;
 #[path = "skunk_updater/running.rs"]
 mod running;
+pub(crate) use running::cancel_operation;
 pub use running::RunningAction;
 #[path = "skunk_updater/crc_cache.rs"]
 mod crc_cache;
@@ -323,16 +324,36 @@ impl RollbackState {
     }
 }
 
-pub async fn build_update_plan(
+#[cfg(test)]
+async fn build_update_plan(
+    xplane_path: &Path,
+    item_type: &str,
+    folder_name: &str,
+    options: SkunkUpdateOptions,
+) -> Result<SkunkUpdatePlan> {
+    check_product(xplane_path, item_type, folder_name, options, None).await
+}
+
+pub(crate) async fn check_product(
     xplane_path: &Path,
     item_type: &str,
     folder_name: &str,
     mut options: SkunkUpdateOptions,
+    control: Option<TaskControl>,
 ) -> Result<SkunkUpdatePlan> {
     options.parallel_downloads = None;
     let target_path = resolve_target_path(xplane_path, item_type, folder_name)?;
-    let prepared = prepare_update_context(&target_path, options.use_beta, None).await?;
-    build_plan_internal(&prepared, item_type, folder_name, &options)
+    let control = control.unwrap_or_else(TaskControl::new);
+    let _operation = running::Operation::begin(&target_path, &control)?;
+    let prepared = tokio::select! {
+        result = prepare_update_context(&target_path, options.use_beta, None) => result?,
+        _ = running::cancelled(&control) => anyhow::bail!("Addon update scan cancelled by user"),
+    };
+    let (kind, folder) = (item_type.to_owned(), folder_name.to_owned());
+    tokio::task::spawn_blocking(move || {
+        build_plan_internal(&prepared, &kind, &folder, &options, Some(&control))
+    })
+    .await?
 }
 
 pub async fn execute_update(
@@ -344,6 +365,9 @@ pub async fn execute_update(
     progress_callback: Option<SkunkUpdateProgressCallback>,
 ) -> Result<SkunkUpdateResult> {
     let target_path = resolve_target_path(xplane_path, item_type, folder_name)?;
+    let control = task_control.unwrap_or_else(TaskControl::new);
+    let _operation = running::Operation::begin(&target_path, &control)?;
+    let task_control = Some(control);
     let (prepared, plan) = loop {
         ensure_not_cancelled(task_control.as_ref(), "install")?;
         let prepared = prepare_update_context(
@@ -352,7 +376,13 @@ pub async fn execute_update(
             options.expected_skunk_module.as_deref(),
         )
         .await?;
-        let plan = build_plan_internal(&prepared, item_type, folder_name, &options)?;
+        let plan = build_plan_internal(
+            &prepared,
+            item_type,
+            folder_name,
+            &options,
+            task_control.as_ref(),
+        )?;
         if !plan.has_update
             || !running::wait_if_needed(xplane_path, options.running_action, task_control.as_ref())
                 .await?
@@ -675,6 +705,7 @@ fn build_plan_internal(
     item_type: &str,
     folder_name: &str,
     options: &SkunkUpdateOptions,
+    control: Option<&TaskControl>,
 ) -> Result<SkunkUpdatePlan> {
     let mut add_files: Vec<String> = Vec::new();
     let mut replace_files: Vec<String> = Vec::new();
@@ -706,6 +737,7 @@ fn build_plan_internal(
 
     for entry in &prepared.manifest.whitelist {
         let rel_path = &entry.path;
+        ensure_not_cancelled(control, "scan")?;
 
         if !include_liveries && is_livery_path(rel_path) {
             skip_files.push(rel_path.clone());
@@ -766,6 +798,7 @@ fn build_plan_internal(
         .map_init(
             || vec![0; CRC_READ_BUFFER_SIZE],
             |buffer, (rel, path, expected)| {
+                ensure_not_cancelled(control, "scan")?;
                 let entry = cache.check(rel, path, buffer, options.full_check)?;
                 Ok((rel.as_str(), entry, entry.crc as i64 != *expected))
             },
@@ -925,9 +958,10 @@ pub(crate) async fn check_local_version(
         apply_blacklist: preferences.apply_blacklist,
         ..Default::default()
     };
-    let plan =
-        tokio::task::spawn_blocking(move || build_plan_internal(&prepared, "addon", "", &options))
-            .await??;
+    let plan = tokio::task::spawn_blocking(move || {
+        build_plan_internal(&prepared, "addon", "", &options, None)
+    })
+    .await??;
     Ok(Some(CheckedVersion {
         name: plan.product_name,
         remote: plan.remote_version.unwrap_or_default(),
@@ -2619,7 +2653,7 @@ mod tests {
             .build()
             .unwrap();
         let plan = pool
-            .install(|| build_plan_internal(&prepared, "aircraft", "Demo", &options))
+            .install(|| build_plan_internal(&prepared, "aircraft", "Demo", &options, None))
             .unwrap();
         assert_eq!(plan.skip_files, ["good.bin"]);
         assert_eq!(plan.replace_files, ["changed.bin"]);

@@ -5,7 +5,10 @@ import { flightPlanDetailMessages } from './flightPlanDetails.ts'
 import { doctorCenterMessages } from './doctorCenter.ts'
 import { startupAdMessages } from './startupAds.ts'
 
+import { skunkCatalogMessages } from './skunkCatalog.ts'
+
 export default {
+  skunk: skunkCatalogMessages.en,
   startupAd: startupAdMessages.en,
   settingsPanels: settingsPanelMessages.en,
   settingsSetup: directoryMessages.en,

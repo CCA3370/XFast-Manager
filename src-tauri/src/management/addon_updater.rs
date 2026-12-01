@@ -493,11 +493,12 @@ pub async fn build_update_plan(
 
     if local_config_path(&target_path).is_some() {
         log_addon_info("Using the SkunkCrafts updater to plan the update");
-        return crate::skunk_updater::build_update_plan(
+        return crate::skunk_updater::check_product(
             xplane_path,
             item_type,
             folder_name,
             options,
+            task_control,
         )
         .await;
     }

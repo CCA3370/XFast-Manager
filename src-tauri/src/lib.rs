@@ -2887,6 +2887,16 @@ async fn check_scenery_updates(
 }
 
 #[tauri::command]
+fn cancel_skunk_operation(
+    xplane_path: String,
+    item_type: String,
+    folder_name: String,
+) -> Result<(), String> {
+    skunk_updater::cancel_operation(Path::new(&xplane_path), &item_type, &folder_name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn scan_skunk_addons(
     xplane_path: String,
 ) -> Result<skunk_updater::inventory::Inventory, String> {
@@ -4626,6 +4636,7 @@ pub fn run() {
             check_scenery_updates,
             build_addon_update_plan,
             scan_skunk_addons,
+            cancel_skunk_operation,
             create_skunk_pack_member,
             set_skunk_custom_folder,
             set_skunk_online,
