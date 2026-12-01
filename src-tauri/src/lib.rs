@@ -3658,17 +3658,10 @@ async fn generate_flight_plan(
     xplane_path: String,
     departure: String,
     arrival: String,
-    preference: u8,
     cruise_altitude: u32,
-) -> Result<flight_planner::GeneratedPlan, String> {
+) -> Result<[flight_planner::GeneratedPlan; 5], String> {
     tokio::task::spawn_blocking(move || {
-        flight_planner::generate(
-            &xplane_path,
-            &departure,
-            &arrival,
-            preference,
-            cruise_altitude,
-        )
+        flight_planner::generate(&xplane_path, &departure, &arrival, cruise_altitude)
     })
     .await
     .map_err(|e| e.to_string())?

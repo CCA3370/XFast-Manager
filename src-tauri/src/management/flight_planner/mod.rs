@@ -50,12 +50,11 @@ pub fn generate(
     root: &str,
     departure: &str,
     arrival: &str,
-    preference: u8,
     cruise_altitude: u32,
-) -> Result<GeneratedPlan, String> {
+) -> Result<[GeneratedPlan; 5], String> {
     let from = departure.trim().to_ascii_uppercase();
     let to = arrival.trim().to_ascii_uppercase();
-    if !valid_icao(&from) || !valid_icao(&to) || from == to || preference > 4 {
+    if !valid_icao(&from) || !valid_icao(&to) || from == to {
         return Err("invalidRequest".into());
     }
     if !(100..=60_000).contains(&cruise_altitude) {
@@ -70,59 +69,61 @@ pub fn generate(
         return Err(format!("belowAirport:{:.0}", higher_airport.ceil()));
     }
     let (sid, star) = procedures::select(&net, &departure, &arrival);
-    let route = routing::route(
+    let routes = routing::routes(
         &net,
         (departure.pos, sid.and_then(|p| p.anchor)),
         (arrival.pos, star.and_then(|p| p.anchor)),
-        preference.into(),
         cruise_altitude,
     );
-    let mut native = vec![Waypoint::new(
-        1,
-        &from,
-        "ADEP",
-        Some(departure.elevation),
-        departure.pos,
-    )];
-    for step in route {
-        let fix = &net.fixes[step.node];
-        let via = step.airway.map_or("DRCT", |i| net.airways[i].as_str());
-        native.push(Waypoint::new(fix.kind, &fix.id, via, None, fix.pos));
-    }
-    native.push(Waypoint::new(
-        1,
-        &to,
-        "ADES",
-        Some(arrival.elevation),
-        arrival.pos,
-    ));
-    let mut track = track::expand(native, &net, sid, star);
-    let profile = vertical::plan(&mut track, cruise_altitude);
-    let mut fms = format!("I\n1100 Version\nCYCLE {}\n", net.cycle);
-    airport_header(&mut fms, &departure, sid, true);
-    airport_header(&mut fms, &arrival, star, false);
-    let rows = track
-        .iter()
-        .filter_map(|p| p.fms_via.as_ref().map(|via| (&p.fix, via)));
-    writeln!(fms, "NUMENR {}", rows.clone().count()).unwrap();
-    for (fix, via) in rows {
-        writeln!(
-            fms,
-            "{} {} {} {:.0} {:.6} {:.6}",
-            fix.kind,
-            fix.id,
-            via,
-            fix.altitude.unwrap(),
-            fix.lat,
-            fix.lon
-        )
-        .unwrap();
-    }
-    Ok(GeneratedPlan {
-        content: fms,
-        track,
-        profile,
-    })
+    let mut header = format!("I\n1100 Version\nCYCLE {}\n", net.cycle);
+    airport_header(&mut header, &departure, sid, true);
+    airport_header(&mut header, &arrival, star, false);
+    Ok(routes.map(|route| {
+        let mut native = vec![Waypoint::new(
+            1,
+            &from,
+            "ADEP",
+            Some(departure.elevation),
+            departure.pos,
+        )];
+        for step in route {
+            let fix = &net.fixes[step.node];
+            let via = step.airway.map_or("DRCT", |i| net.airways[i].as_str());
+            native.push(Waypoint::new(fix.kind, &fix.id, via, None, fix.pos));
+        }
+        native.push(Waypoint::new(
+            1,
+            &to,
+            "ADES",
+            Some(arrival.elevation),
+            arrival.pos,
+        ));
+        let mut track = track::expand(native, &net, sid, star);
+        let profile = vertical::plan(&mut track, cruise_altitude);
+        let mut fms = header.clone();
+        let rows = track
+            .iter()
+            .filter_map(|p| p.fms_via.as_ref().map(|via| (&p.fix, via)));
+        writeln!(fms, "NUMENR {}", rows.clone().count()).unwrap();
+        for (fix, via) in rows {
+            writeln!(
+                fms,
+                "{} {} {} {:.0} {:.6} {:.6}",
+                fix.kind,
+                fix.id,
+                via,
+                fix.altitude.unwrap(),
+                fix.lat,
+                fix.lon
+            )
+            .unwrap();
+        }
+        GeneratedPlan {
+            content: fms,
+            track,
+            profile,
+        }
+    }))
 }
 
 /// Reopen a native FMS with its exact procedure/runway/transition from the same AIRAC.

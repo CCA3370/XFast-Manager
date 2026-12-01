@@ -267,19 +267,29 @@ pub(super) fn select<'a>(
                 *entry = (cost, Some(p), pos);
             }
         }
-        if best.is_empty() {
-            return vec![(0.0, None, airport.pos)];
-        }
-        best.into_values().collect::<Vec<_>>()
+        best.into_values()
+            .chain(std::iter::once((0.0, None, airport.pos)))
+            .collect::<Vec<_>>()
     };
     let departures = options(from, from.pos.bearing(to.pos));
     let arrivals = options(to, to.pos.bearing(from.pos) + std::f64::consts::PI);
+    // Nearby airports may publish transitions intended solely for long-haul traffic.
+    // Prefer both procedures when they fit the trip, then either one, then a direct join.
+    let direct = from.pos.distance(to.pos);
+    let length_limit = direct + (direct * 0.5).clamp(15.0, 120.0);
+    let mut selected_count = 0;
     let mut score = f64::INFINITY;
     let mut pair = (None, None);
     for (dep_cost, sid, exit) in departures {
         for (arr_cost, star, entry) in &arrivals {
-            let cost = dep_cost + arr_cost + 1.15 * exit.distance(*entry);
-            if cost < score {
+            let join = exit.distance(*entry);
+            if sid.map_or(0.0, |p| p.cost) + star.map_or(0.0, |p| p.cost) + join > length_limit {
+                continue;
+            }
+            let count = usize::from(sid.is_some()) + usize::from(star.is_some());
+            let cost = dep_cost + arr_cost + 1.15 * join;
+            if count > selected_count || (count == selected_count && cost < score) {
+                selected_count = count;
                 score = cost;
                 pair = (sid, *star);
             }

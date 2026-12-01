@@ -59,13 +59,12 @@ fn nearest(net: &Network, pos: Position) -> Vec<usize> {
         .collect()
 }
 
-pub(super) fn route(
+pub(super) fn routes(
     net: &Network,
     departure: (Position, Option<usize>),
     arrival: (Position, Option<usize>),
-    preference: usize,
     cruise_altitude: u32,
-) -> Vec<Step> {
+) -> [Vec<Step>; 5] {
     let (origin, sid) = departure;
     let (destination, star) = arrival;
     let n = net.fixes.len();
@@ -176,8 +175,17 @@ pub(super) fn route(
     });
     backbone.reverse();
 
-    // Shortest path on the ordered fixes with a potential direct shortcut across any detour.
-    let weight = DIRECT_WEIGHTS[preference];
+    DIRECT_WEIGHTS.map(|weight| shortcuts(net, &backbone, position, weight, cruise_altitude))
+}
+
+// Shortest path on the ordered fixes with a potential direct shortcut across any detour.
+fn shortcuts(
+    net: &Network,
+    backbone: &[Step],
+    position: impl Fn(usize) -> Position,
+    weight: f64,
+    cruise_altitude: u32,
+) -> Vec<Step> {
     let mut best = vec![0.0; backbone.len()];
     let mut via = vec![(0, None); backbone.len()];
     for j in 1..backbone.len() {
@@ -202,7 +210,7 @@ pub(super) fn route(
     let mut path = Vec::new();
     let mut i = backbone.len() - 1;
     loop {
-        if backbone[i].node < n {
+        if backbone[i].node < net.fixes.len() {
             path.push(Step {
                 node: backbone[i].node,
                 airway: via[i].1,

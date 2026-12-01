@@ -16,7 +16,9 @@ impl VerticalProfile {
         // A geometric 300 ft/NM slope on each side. If the airport elevation difference
         // alone needs a steeper slope, join the two elevations without an artificial jump.
         let gradient = 300.0_f64.max((to - from).abs() / total.max(f64::EPSILON));
-        let peak = f64::from(cruise).min((from + to + gradient * total) / 2.0);
+        let peak = ((from + to + gradient * total) / 2.0)
+            .max(from.max(to))
+            .min(f64::from(cruise));
         let top = ((peak - from) / gradient).clamp(0.0, total);
         Self {
             cruise_altitude: cruise,

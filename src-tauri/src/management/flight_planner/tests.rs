@@ -4,8 +4,9 @@ use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
 
-fn generate(root: &str, from: &str, to: &str, preference: u8) -> Result<String, String> {
-    super::generate(root, from, to, preference, 35_000).map(|p| p.content)
+fn generate(root: &str, from: &str, to: &str, preference: usize) -> Result<String, String> {
+    super::generate(root, from, to, 35_000)
+        .map(|plans| plans.into_iter().nth(preference).unwrap().content)
 }
 
 fn data(base: &Path, file: &str, rows: &str) {
@@ -118,10 +119,6 @@ fn missing_incompatible_and_unknown_data_are_reported_without_fabricating_a_plan
         "invalidRequest"
     );
     assert_eq!(
-        generate(root, "KAAA", "KBBB", 5).unwrap_err(),
-        "invalidRequest"
-    );
-    assert_eq!(
         generate(root, "KAAA", "ZZZZ", 2).unwrap_err(),
         "airportNotFound:ZZZZ"
     );
@@ -200,7 +197,11 @@ fn user_overrides_invalidate_the_cached_graph_and_keep_terminal_fixes_separate()
 fn profile_uses_the_flown_procedure_geometry_and_keeps_native_airways_intact() {
     let sim = fixture();
     let root = sim.path().to_str().unwrap();
-    let plan = super::generate(root, "KAAA", "KBBB", 4, 30_000).unwrap();
+    let variants = super::generate(root, "KAAA", "KBBB", 30_000).unwrap();
+    assert!(variants
+        .windows(2)
+        .all(|v| v[0].profile.total_nm <= v[1].profile.total_nm + 0.001));
+    let plan = &variants[4];
     let points: Vec<_> = plan
         .track
         .iter()
@@ -225,14 +226,14 @@ fn profile_uses_the_flown_procedure_geometry_and_keeps_native_airways_intact() {
         .iter()
         .all(|p| p.fix.altitude.unwrap() <= 30_000.0));
     assert!(!plan.content.contains("28 ") && !plan.content.contains("DEP01"));
-    let low = super::generate(root, "KAAA", "KBBB", 4, 12_000).unwrap();
-    assert!(!low.content.contains(" Q1 "));
+    let low = super::generate(root, "KAAA", "KBBB", 12_000).unwrap();
+    assert!(low.iter().all(|p| !p.content.contains(" Q1 ")));
     assert_eq!(
-        super::generate(root, "KAAA", "KBBB", 2, 150).unwrap_err(),
+        super::generate(root, "KAAA", "KBBB", 150).unwrap_err(),
         "belowAirport:200"
     );
     assert_eq!(
-        super::generate(root, "KAAA", "KBBB", 2, 70_000).unwrap_err(),
+        super::generate(root, "KAAA", "KBBB", 70_000).unwrap_err(),
         "invalidAltitude"
     );
 
@@ -261,6 +262,27 @@ fn profile_uses_the_flown_procedure_geometry_and_keeps_native_airways_intact() {
             .map(|p| (p.fix.id.as_str(), p.section))
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn a_short_hop_skips_remote_procedures_and_exports_its_reachable_peak() {
+    let sim = fixture();
+    let base = sim.path().join("Resources/default data");
+    data(
+        &base,
+        "earth_aptmeta.dat",
+        "KAAA K1 0 0 100\nKBBB K1 0 0.1 200",
+    );
+    let variants = super::generate(sim.path().to_str().unwrap(), "KAAA", "KBBB", 35_000).unwrap();
+    for plan in variants {
+        assert!(!plan.content.contains("\nSID ") && !plan.content.contains("\nSTAR "));
+        assert!((plan.profile.total_nm - 6.0).abs() < 0.1);
+        assert!((plan.profile.peak_altitude - 1050.0).abs() < 2.0);
+        assert!((plan.profile.climb_end_nm - plan.profile.descent_start_nm).abs() < 0.001);
+        assert!(plan
+            .content
+            .contains(&format!("28 TOCTD DRCT {:.0} ", plan.profile.peak_altitude)));
+    }
 }
 
 #[test]
