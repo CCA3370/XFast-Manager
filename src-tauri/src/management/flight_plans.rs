@@ -239,13 +239,7 @@ pub fn import(
         });
     }
 
-    let stem = source
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .ok_or("Invalid file name")?;
-    let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
-    temp.write_all(&bytes).map_err(|e| e.to_string())?;
-    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    let temp = prepare_plan_file(&dir, &bytes)?;
     if matches!(conflict_action, Some(ConflictAction::Replace)) && destination_meta.is_some() {
         temp.persist(&destination)
             .map_err(|e| e.error.to_string())?;
@@ -255,42 +249,86 @@ pub fn import(
             replaced: true,
         });
     }
+    match publish_new(
+        &dir,
+        name,
+        temp,
+        matches!(conflict_action, Some(ConflictAction::Rename)),
+    )? {
+        Some(candidate) => Ok(ImportResult::Imported {
+            renamed: candidate != name,
+            name: candidate,
+            replaced: false,
+        }),
+        None => {
+            let meta = fs::symlink_metadata(&destination).map_err(|e| e.to_string())?;
+            if !meta.file_type().is_file() {
+                return Err("Flight plan destination must be a regular file".into());
+            }
+            Ok(ImportResult::Conflict {
+                name: name.into(),
+                existing_size: meta.len(),
+                incoming_size: bytes.len() as u64,
+            })
+        }
+    }
+}
+
+fn prepare_plan_file(dir: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile, String> {
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    temp.write_all(bytes).map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    Ok(temp)
+}
+
+fn publish_new(
+    dir: &Path,
+    name: &str,
+    mut temp: tempfile::NamedTempFile,
+    number_conflicts: bool,
+) -> Result<Option<String>, String> {
+    let (stem, extension) = name.rsplit_once('.').ok_or("Invalid file name")?;
     for index in 0..10000 {
         let candidate = if index == 0 {
             name.to_owned()
         } else {
-            format!(
-                "{stem}.{index}.{}",
-                source.extension().and_then(|e| e.to_str()).unwrap_or("fms")
-            )
+            format!("{stem}.{index}.{extension}")
         };
         match temp.persist_noclobber(dir.join(&candidate)) {
-            Ok(_) => {
-                return Ok(ImportResult::Imported {
-                    name: candidate,
-                    renamed: index != 0,
-                    replaced: false,
-                })
-            }
+            Ok(_) => return Ok(Some(candidate)),
             Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
                 temp = e.file;
-                if !matches!(conflict_action, Some(ConflictAction::Rename)) {
-                    // A file appeared after inspection. Ask again rather than silently overwrite it.
-                    let meta = fs::symlink_metadata(&destination).map_err(|e| e.to_string())?;
-                    if !meta.file_type().is_file() {
-                        return Err("Flight plan destination must be a regular file".into());
-                    }
-                    return Ok(ImportResult::Conflict {
-                        name: name.into(),
-                        existing_size: meta.len(),
-                        incoming_size: bytes.len() as u64,
-                    });
+                if !number_conflicts {
+                    return Ok(None);
                 }
             }
             Err(e) => return Err(e.error.to_string()),
         }
     }
     Err("Too many flight plans with this name".into())
+}
+
+/// Save precisely the previewed FMS, even if the navigation cycle changes before export.
+pub fn export_generated(root: &str, content: &str) -> Result<String, String> {
+    if content.len() as u64 > MAX_PLAN_BYTES || !content.starts_with("I\n1100 Version\nCYCLE ") {
+        return Err("Invalid generated flight plan".into());
+    }
+    let mut header = content
+        .lines()
+        .take_while(|line| !line.starts_with("NUMENR "));
+    let mut airport = |prefix| {
+        header
+            .find_map(|line| line.strip_prefix(prefix))
+            .filter(|id| crate::flight_planner::valid_icao(id))
+            .ok_or("Invalid generated flight plan")
+    };
+    let departure = airport("ADEP ")?;
+    let arrival = airport("ADES ")?;
+    let name = format!("{departure}{arrival}.fms");
+    let _guard = IMPORT_LOCK.lock().map_err(|e| e.to_string())?;
+    let dir = directory(root, true)?;
+    let temp = prepare_plan_file(&dir, content.as_bytes())?;
+    publish_new(&dir, &name, temp, true)?.ok_or_else(|| "Cannot publish generated plan".into())
 }
 
 // Encoding markers and platform line endings do not make a different flight plan.

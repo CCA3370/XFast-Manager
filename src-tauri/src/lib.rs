@@ -77,6 +77,8 @@ mod addon_updater;
 mod airport_flatten;
 #[path = "management/csl_index.rs"]
 mod csl_index;
+#[path = "management/flight_planner/mod.rs"]
+mod flight_planner;
 #[path = "management/flight_plans.rs"]
 mod flight_plans;
 #[path = "management/gateway.rs"]
@@ -3652,6 +3654,30 @@ async fn delete_lua_script(
 }
 
 #[tauri::command]
+async fn generate_flight_plan(
+    xplane_path: String,
+    departure: String,
+    arrival: String,
+    preference: u8,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        flight_planner::generate(&xplane_path, &departure, &arrival, preference)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_generated_flight_plan(
+    xplane_path: String,
+    content: String,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || flight_plans::export_generated(&xplane_path, &content))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn list_flight_plans(xplane_path: String) -> Result<Vec<flight_plans::FlightPlan>, String> {
     tokio::task::spawn_blocking(move || flight_plans::list(&xplane_path))
         .await
@@ -4716,6 +4742,8 @@ pub fn run() {
             toggle_lua_script,
             delete_lua_script,
             list_flight_plans,
+            generate_flight_plan,
+            export_generated_flight_plan,
             read_flight_plan,
             lookup_flight_plan_navigation,
             import_flight_plan,

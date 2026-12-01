@@ -1,0 +1,217 @@
+use super::generate;
+use crate::flight_plans;
+use std::fs;
+use std::path::Path;
+use tempfile::TempDir;
+
+fn data(base: &Path, file: &str, rows: &str) {
+    fs::write(
+        base.join(file),
+        format!("I\n1100 Version - data cycle 2608, build 20260724\n\n{rows}\n99\n"),
+    )
+    .unwrap();
+}
+
+fn fixture() -> TempDir {
+    let sim = tempfile::tempdir().unwrap();
+    let base = sim.path().join("Resources/default data");
+    fs::create_dir_all(base.join("CIFP")).unwrap();
+    data(&base, "earth_fix.dat", "0 0.1 DEP01 KAAA K1\n0 0.5 EXIT ENRT K1\n1.5 2 BEND ENRT K1\n0 3.5 ENTRY ENRT K1\n0 3.9 ARR01 KBBB K1\n48 -120 EXIT ENRT K2");
+    data(
+        &base,
+        "earth_nav.dat",
+        "3 0 2 0 11500 50 0 VOR ENRT K1 Test VOR",
+    );
+    data(
+        &base,
+        "earth_awy.dat",
+        "EXIT K1 11 BEND K1 11 F 2 180 450 Q1-Q2\nENTRY K1 11 BEND K1 11 B 2 180 450 Q1",
+    );
+    data(
+        &base,
+        "earth_aptmeta.dat",
+        "KAAA K1 0 0 100\nKBBB K1 0 4 200",
+    );
+    fs::write(
+        base.join("CIFP/KAAA.dat"),
+        concat!(
+            "RWY:RW09, , ,00100;N00000000,E000000000,0000;\n",
+            "SID:010,4,DEPAR1,RW09,DEP01,K1,P,C, , , ,TF;\n",
+            "SID:010,6,DEPAR1,EXIT,DEP01,K1,P,C, , , ,IF;\n",
+            "SID:020,6,DEPAR1,EXIT,EXIT,K1,E,A, , , ,TF;\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        base.join("CIFP/KBBB.dat"),
+        concat!(
+            "RWY:RW09L, , ,00200;N00000000,E004000000,0000;\n",
+            "STAR:010,4,ARRIV1,ENTRY,ENTRY,K1,E,A, , , ,IF;\n",
+            "STAR:020,4,ARRIV1,ENTRY,ARR01,K1,P,C, , , ,TF;\n",
+            "STAR:010,6,ARRIV1,RW09B,ARR01,K1,P,C, , , ,TF;\n"
+        ),
+    )
+    .unwrap();
+    sim
+}
+
+#[test]
+fn slider_trades_detours_for_directs_between_published_transitions() {
+    let sim = fixture();
+    let root = sim.path().to_str().unwrap();
+    let direct = generate(root, " kaaa ", "KBBB", 0).unwrap();
+    let airway = generate(root, "KAAA", "kbbb", 4).unwrap();
+    assert!(direct.contains("NUMENR 4\n1 KAAA ADEP 100 0.000000 0.000000\n11 EXIT DRCT 0 0.000000 0.500000\n11 ENTRY DRCT"));
+    assert!(airway.contains("NUMENR 5\n"));
+    assert!(airway.contains("11 BEND Q1 0 1.500000 2.000000\n11 ENTRY Q1"));
+    for plan in [direct, airway] {
+        assert!(plan.contains("CYCLE 2608\nADEP KAAA\nDEPRWY RW09\nSID DEPAR1\nSIDTRANS EXIT\nADES KBBB\nDESRWY RW09L\nSTAR ARRIV1\nSTARTRANS ENTRY\n"));
+        assert!(plan.ends_with("1 KBBB ADES 200 0.000000 4.000000\n"));
+        assert!(!plan.contains("DEP01") && !plan.contains("ARR01"));
+    }
+    assert!(!sim.path().join("Output").exists());
+    let reverse = generate(root, "KBBB", "KAAA", 4).unwrap();
+    assert!(!reverse.contains(" Q1 ") && !reverse.contains(" Q2 "));
+    assert!(!reverse.contains("STAR") && !reverse.contains("SID"));
+}
+
+#[test]
+fn open_ocean_gaps_use_directs_and_vector_departures_keep_the_published_runway() {
+    let sim = fixture();
+    let root = sim.path().to_str().unwrap();
+    let base = sim.path().join("Resources/default data");
+    data(
+        &base,
+        "earth_aptmeta.dat",
+        "KAAA K1 40 -70 100\nKBBB K1 40 -10 200",
+    );
+    data(&base, "earth_fix.dat", "40 -69 NEARW ENRT K1\n40 -64 COAST ENRT K1\n10 -40 SOUTH ENRT K1\n40 -16 LAND ENRT K1\n40 -11 NEARE ENRT K1");
+    data(&base, "earth_awy.dat", "NEARW K1 11 COAST K1 11 N 2 180 450 A1\nCOAST K1 11 SOUTH K1 11 N 2 180 450 A2\nSOUTH K1 11 LAND K1 11 N 2 180 450 A3\nLAND K1 11 NEARE K1 11 N 2 180 450 A4");
+    fs::write(
+        base.join("CIFP/KAAA.dat"),
+        "RWY:RW09, , ,00100;N40000000,W070000000,0000;\nSID:010,2,VECT1,RW09, , , , , , , ,VM;\n",
+    )
+    .unwrap();
+    let plan = generate(root, "KAAA", "KBBB", 4).unwrap();
+    assert!(plan.contains("DEPRWY RW09\nSID VECT1\n"));
+    assert!(plan.contains("COAST A1") && plan.contains("LAND DRCT") && plan.contains("NEARE A4"));
+    assert!(!plan.contains("SOUTH"));
+}
+
+#[test]
+fn missing_incompatible_and_unknown_data_are_reported_without_fabricating_a_plan() {
+    let sim = fixture();
+    let root = sim.path().to_str().unwrap();
+    assert_eq!(
+        generate(root, "../A", "KBBB", 2).unwrap_err(),
+        "invalidRequest"
+    );
+    assert_eq!(
+        generate(root, "KAAA", "KAAA", 2).unwrap_err(),
+        "invalidRequest"
+    );
+    assert_eq!(
+        generate(root, "KAAA", "KBBB", 5).unwrap_err(),
+        "invalidRequest"
+    );
+    assert_eq!(
+        generate(root, "KAAA", "ZZZZ", 2).unwrap_err(),
+        "airportNotFound:ZZZZ"
+    );
+    let custom = sim.path().join("Custom Data");
+    fs::create_dir(&custom).unwrap();
+    data(&custom, "earth_fix.dat", "0 1 ONLY ENRT K1");
+    assert_eq!(generate(root, "KAAA", "KBBB", 2).unwrap_err(), "noNavdata");
+    for file in ["earth_nav.dat", "earth_awy.dat"] {
+        fs::copy(
+            sim.path().join("Resources/default data").join(file),
+            custom.join(file),
+        )
+        .unwrap();
+    }
+    fs::write(
+        custom.join("earth_awy.dat"),
+        "I\n1100 Version - data cycle 2609\n99\n",
+    )
+    .unwrap();
+    assert_eq!(
+        generate(root, "KAAA", "KBBB", 2).unwrap_err(),
+        "invalidCycle"
+    );
+    fs::write(custom.join("earth_424.dat"), "").unwrap();
+    assert_eq!(
+        generate(root, "KAAA", "KBBB", 2).unwrap_err(),
+        "arincOverride"
+    );
+}
+
+#[test]
+fn handles_the_date_line_and_airports_without_procedures_or_aptmeta() {
+    let sim = fixture();
+    let root = sim.path().to_str().unwrap();
+    let apt = sim
+        .path()
+        .join("Global Scenery/Global Airports/Earth nav data");
+    fs::create_dir_all(&apt).unwrap();
+    fs::write(apt.join("apt.dat"), concat!(
+        "I\n1200 Generated by test\n1 5 0 0 IDAAA A\n1302 datum_lat 5\n1302 datum_lon 179.5\n1302 icao_code PAAA\n",
+        "1 9 0 0 PBBB B\n1302 datum_lat 5\n1302 datum_lon -179.5\n99\n"
+    )).unwrap();
+    let plan = generate(root, "PAAA", "PBBB", 4).unwrap();
+    assert!(plan.contains("NUMENR 2"));
+    let west = super::navdata::Position::new(5.0, 179.5).unwrap();
+    let east = super::navdata::Position::new(5.0, -179.5).unwrap();
+    assert!((west.distance(east) - 59.81).abs() < 0.1);
+}
+
+#[test]
+fn user_overrides_invalidate_the_cached_graph_and_keep_terminal_fixes_separate() {
+    let sim = fixture();
+    let root = sim.path().to_str().unwrap();
+    let original = generate(root, "KAAA", "KBBB", 4).unwrap();
+    let custom = sim.path().join("Custom Data");
+    fs::create_dir(&custom).unwrap();
+    data(
+        &custom,
+        "user_fix.dat",
+        "1 2 BEND ENRT K1\n40 -100 BEND KAAA K1",
+    );
+    let updated = generate(root, "KAAA", "KBBB", 4).unwrap();
+    assert!(original.contains("11 BEND Q1 0 1.500000"));
+    assert!(updated.contains("11 BEND Q1 0 1.000000"));
+}
+
+#[test]
+fn concurrent_exports_preserve_existing_files_and_publish_the_previewed_bytes() {
+    let sim = fixture();
+    let root = sim.path().to_str().unwrap();
+    let raw = generate(root, "KAAA", "KBBB", 2).unwrap();
+    assert_eq!(
+        flight_plans::export_generated(root, &raw).unwrap(),
+        "KAAAKBBB.fms"
+    );
+    let folder = sim.path().join("Output/FMS plans");
+    fs::write(folder.join("KAAAKBBB.fms"), "existing plan").unwrap();
+    let mut names = std::thread::scope(|scope| {
+        let tasks: Vec<_> = (0..3)
+            .map(|_| scope.spawn(|| flight_plans::export_generated(root, &raw).unwrap()))
+            .collect();
+        tasks
+            .into_iter()
+            .map(|task| task.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    names.sort();
+    assert_eq!(
+        names,
+        ["KAAAKBBB.1.fms", "KAAAKBBB.2.fms", "KAAAKBBB.3.fms"]
+    );
+    for name in names {
+        assert_eq!(flight_plans::read(root, &name).unwrap(), raw);
+    }
+    assert_eq!(
+        fs::read_to_string(folder.join("KAAAKBBB.fms")).unwrap(),
+        "existing plan"
+    );
+    assert!(flight_plans::export_generated(root, &raw.replace("ADEP KAAA", "ADEP ../X")).is_err());
+}
