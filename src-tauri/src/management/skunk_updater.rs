@@ -22,8 +22,9 @@ use crate::task_control::TaskControl;
 #[path = "skunk_updater/channels.rs"]
 mod channels;
 
-pub(crate) use channels::local_config_path;
+pub use channels::SkunkChannelChoices;
 use channels::{is_protected_path, public_channels, read_local_config, same_depot, LocalConfig};
+pub(crate) use channels::{local_channel_choices, local_config_path, select_channel};
 
 const LOCAL_CFG_FILE: &str = "skunkcrafts_updater.cfg";
 const LOCAL_IGNORE_FILE: &str = "skunkcrafts_updater_ignore.txt";
@@ -111,6 +112,8 @@ pub struct SkunkUpdatePlan {
     pub has_beta_config: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_channel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skunk_channels: Option<SkunkChannelChoices>,
     #[serde(default)]
     pub legacy_beta_enabled: bool,
 }
@@ -908,6 +911,7 @@ fn build_plan_internal(
         warnings,
         has_beta_config: prepared.local.has_legacy_beta,
         active_channel: prepared.active_channel.clone(),
+        skunk_channels: prepared.local.choices(Some(&prepared.remote)),
         legacy_beta_enabled: prepared.local.has_legacy_beta && prepared.local.selected.is_some(),
     })
 }
@@ -1144,13 +1148,17 @@ async fn resolve_remote_depot(
     // The publishing guide permits fallback to the first public channel only
     // when Main returns 404. Private selections and other errors stay on their depot.
     if !local.has_legacy_beta {
-        if let Some((channel, url)) = local.public_channels.first_key_value() {
+        if let Some(channel) = local.channels.values().find(|channel| channel.public) {
+            let url = &channel.url;
             let config = fetch_remote_config(client, url).await?.with_context(|| {
-                format!("SkunkCrafts public channel '{channel}' depot was not found")
+                format!(
+                    "SkunkCrafts public channel '{}' depot was not found",
+                    channel.name
+                )
             })?;
             return Ok(Some(RemoteDepot {
                 url: url.clone(),
-                channel: Some(channel.clone()),
+                channel: Some(channel.name.clone()),
                 config,
             }));
         }
@@ -2879,6 +2887,14 @@ mod tests {
         assert_eq!(preview.remote_version.as_deref(), Some("2.8.23.1"));
         assert!(!preview.has_update);
         assert!(!preview.has_beta_config);
+        assert_eq!(
+            serde_json::to_value(&preview).unwrap()["skunkChannels"],
+            serde_json::json!({
+                "selected": "Beta candidate / test?",
+                "mainLabel": "Main",
+                "channels": ["Beta candidate / test?"]
+            })
+        );
 
         beta_revision.store(2, Ordering::SeqCst);
         let preview = build_update_plan(xp.path(), "plugin", "FlyWithLua", options.clone())
@@ -2953,6 +2969,132 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("no longer available"));
+    }
+
+    #[tokio::test]
+    async fn switching_an_up_to_date_v4_aircraft_persists_the_choice_and_invalidates_its_plan() {
+        let server = TestHttpServer::start(Arc::new(|request| {
+            let url = request.split_whitespace().nth(1).unwrap();
+            Some(match url.split('?').next().unwrap() {
+                "/main/skunkcrafts_updater.cfg" => test_response(200, "version|1.0"),
+                "/beta/skunkcrafts_updater.cfg" => test_response(200, "version|2.0"),
+                path if path.ends_with(REMOTE_WHITELIST_FILE) => test_response(200, "prefs.ini|-1"),
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let root = xp.path();
+        let target = root.join("Aircraft/Felis");
+        let base = &server.base_url;
+        let cfg = format!("module|{base}/main\nmain_name|Release\nversion|2.0\n");
+        write_fixture(&target, LOCAL_CFG_FILE, &cfg);
+        write_fixture(
+            &target,
+            "skunkcrafts/channel.cfg",
+            "channel|beta\nextra|keep\n",
+        );
+        write_fixture(
+            &target,
+            "skunkcrafts/channels/beta.cfg",
+            &format!("channel|beta\nmodule|{base}/beta"),
+        );
+        write_fixture(&target, "prefs.ini", "pilot preference");
+
+        let options = update_options();
+        let plan = || build_update_plan(root, "aircraft", "Felis", options.clone());
+        let select = |name| select_channel(root, "aircraft", "Felis", name);
+        let beta = plan().await.unwrap();
+        assert!(!beta.has_update);
+        let choices = beta.skunk_channels.unwrap();
+        assert_eq!(choices.channels, ["beta"]);
+        assert_eq!(choices.main_label, "Release");
+        assert_eq!(choices.selected.as_deref(), Some("beta"));
+
+        select("stable").await.unwrap();
+        let main = plan().await.unwrap();
+        assert_eq!(main.remote_version.as_deref(), Some("1.0"));
+        assert_eq!(
+            main.skunk_channels.unwrap().selected.as_deref(),
+            Some("stable")
+        );
+        assert!(main.has_update);
+        let mut stale = options.clone();
+        stale.expected_skunk_module = beta.remote_module;
+        assert_eq!(
+            execute_update(root, "aircraft", "Felis", stale, None, None)
+                .await
+                .unwrap_err()
+                .to_string(),
+            CHANNEL_CHANGED
+        );
+        assert_eq!(
+            fs::read_to_string(target.join(LOCAL_CFG_FILE)).unwrap(),
+            cfg
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("prefs.ini")).unwrap(),
+            "pilot preference"
+        );
+        assert!(fs::read_to_string(target.join("skunkcrafts/channel.cfg"))
+            .unwrap()
+            .contains("extra|keep"));
+
+        select("beta").await.unwrap();
+        assert_eq!(plan().await.unwrap().remote_version.as_deref(), Some("2.0"));
+    }
+
+    #[tokio::test]
+    async fn remote_public_choices_survive_reopening_and_local_recovery_needs_no_depot() {
+        let server = TestHttpServer::start(Arc::new(|request| {
+            let host = request_header(request, "host").unwrap();
+            let url = request.split_whitespace().nth(1).unwrap();
+            Some(match url.split('?').next().unwrap() {
+                "/main/skunkcrafts_updater.cfg" => test_response(200, format!(
+                    "version|1\nchannel.Release candidate|http://{host}/rc\nchannel.Retired|http://{host}/old"
+                )),
+                path if path.ends_with(REMOTE_WHITELIST_FILE) => test_response(200, "file|-1"),
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let root = xp.path();
+        let target = root.join("Aircraft/Demo");
+        write_fixture(
+            &target,
+            LOCAL_CFG_FILE,
+            &format!("module|{}/main\nversion|1", server.base_url),
+        );
+        write_fixture(
+            &target,
+            "skunkcrafts/channels/old.cfg.removed",
+            "channel|Retired",
+        );
+        let choices = build_update_plan(root, "aircraft", "Demo", update_options())
+            .await
+            .unwrap()
+            .skunk_channels
+            .unwrap();
+        assert_eq!(choices.channels, ["Release candidate"]);
+        assert_eq!(choices.selected.as_deref(), Some("stable"));
+        let select = |name| select_channel(root, "aircraft", "Demo", name);
+        assert!(select("Retired").await.is_err());
+        assert!(select("Unknown").await.is_err());
+        assert!(!target.join("skunkcrafts/channel.cfg").exists());
+        select("Release candidate").await.unwrap();
+        drop(server);
+        let choices = local_channel_choices(root, "aircraft", "Demo")
+            .unwrap()
+            .unwrap();
+        assert_eq!(choices.selected.as_deref(), Some("Release candidate"));
+        assert_eq!(choices.channels, ["Release candidate"]);
+        write_fixture(&target, "skunkcrafts/channel.cfg", "channel|Retired");
+        assert!(local_channel_choices(root, "aircraft", "Demo")
+            .unwrap()
+            .unwrap()
+            .selected
+            .is_none());
+        select("stable").await.unwrap();
+        assert!(read_local_config(&target, None).unwrap().selected.is_none());
     }
 
     #[test]

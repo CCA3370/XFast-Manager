@@ -2901,6 +2901,28 @@ async fn check_scenery_updates(
 }
 
 #[tauri::command]
+async fn get_skunk_channel_choices(
+    xplane_path: String,
+    item_type: String,
+    folder_name: String,
+) -> Result<Option<skunk_updater::SkunkChannelChoices>, String> {
+    skunk_updater::local_channel_choices(Path::new(&xplane_path), &item_type, &folder_name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_skunk_channel(
+    xplane_path: String,
+    item_type: String,
+    folder_name: String,
+    channel: String,
+) -> Result<(), String> {
+    skunk_updater::select_channel(Path::new(&xplane_path), &item_type, &folder_name, &channel)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn build_addon_update_plan(
     app_handle: tauri::AppHandle,
     task_control: State<'_, TaskControl>,
@@ -4554,6 +4576,8 @@ pub fn run() {
             check_plugins_updates,
             check_scenery_updates,
             build_addon_update_plan,
+            get_skunk_channel_choices,
+            set_skunk_channel,
             fetch_addon_update_preview,
             execute_addon_update,
             set_addon_updater_credentials,

@@ -2196,6 +2196,7 @@ pub async fn build_update_plan(
         warnings: context.warnings,
         has_beta_config: false,
         active_channel: None,
+        skunk_channels: None,
         legacy_beta_enabled: false,
     };
 

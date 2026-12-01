@@ -1102,6 +1102,7 @@ fn build_xupdater_plan(
         warnings: context.warnings.clone(),
         has_beta_config: false,
         active_channel: None,
+        skunk_channels: None,
         legacy_beta_enabled: false,
     })
 }
