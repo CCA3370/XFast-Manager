@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DoctorNavdataReport } from '@/types'
 import { createDoctorCheckDefinitions, type DoctorCheckContext } from './doctorChecks'
+import { addonDownloadStorageKey } from './addonDownloadPreferences'
+import { getItem } from './storage'
 
 const tauri = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: tauri.invoke }))
@@ -92,6 +94,48 @@ describe('add-on update diagnostics', () => {
       mode: 'full',
     } as DoctorCheckContext).find((item) => item.id === 'addon_updates')!
   }
+
+  it('uses each installation’s saved download options for the matching diagnostic item', async () => {
+    vi.mocked(getItem).mockImplementation(async (key) =>
+      key === addonDownloadStorageKey('/xplane')
+        ? {
+            defaults: {
+              includeLiveries: true,
+              applyBlacklist: true,
+              preserveInstalledPatches: true,
+            },
+            items: {
+              'aircraft:Demo': { applyBlacklist: false },
+              'plugin:Demo': { preserveInstalledPatches: false },
+            },
+          }
+        : null,
+    )
+    const entry = { folderName: 'Demo', updateUrl: 'https://example.test', version: '1' }
+    tauri.invoke
+      .mockClear()
+      .mockImplementation(async (command: string) =>
+        command.startsWith('check_')
+          ? [{ ...entry, latestVersion: '1', hasUpdate: false }]
+          : { entries: [entry] },
+      )
+    try {
+      await check().run()
+      const args = (command: string) =>
+        tauri.invoke.mock.calls.find(([name]) => name === command)?.[1]
+      expect(args('check_aircraft_updates').itemCheckOptions.Demo).toMatchObject({
+        applyBlacklist: false,
+        preserveInstalledPatches: true,
+      })
+      expect(args('check_plugins_updates').itemCheckOptions.Demo).toMatchObject({
+        applyBlacklist: true,
+        preserveInstalledPatches: false,
+      })
+      expect(args('check_scenery_updates').itemCheckOptions).toEqual({})
+    } finally {
+      vi.mocked(getItem).mockResolvedValue(null)
+    }
+  })
 
   it('does not query external updaters or report them as up to date', async () => {
     tauri.invoke.mockReset().mockResolvedValue({

@@ -53,6 +53,9 @@ vi.mock('@/services/storage', () => ({
   saveSettings: mocks.saveSettings,
   STORAGE_KEYS: {
     ADDON_UPDATE_ITEM_BETA_PREFERENCES: 'betaItems',
+    ADDON_UPDATE_ITEM_DOWNLOAD_PREFERENCES: 'downloadItems',
+    ADDON_UPDATE_INCLUDE_LIVERIES: 'includeLiveries',
+    ADDON_UPDATE_APPLY_BLACKLIST: 'applyBlacklist',
     ADDON_UPDATE_PRESERVE_INSTALLED_PATCHES: 'preservePatches',
   },
 }))
@@ -192,52 +195,81 @@ describe('installation-bound store operations', () => {
     })
   })
 
-  it('persists patch protection globally and passes it to batch checks, previews and fresh installs', async () => {
-    let saved: unknown = 'invalid'
-    mocks.getItem.mockImplementation(async (key) => (key === 'preservePatches' ? saved : null))
+  it('keeps download choices across restarts separately for each root, type and full folder', async () => {
+    const disk = new Map<string, unknown>([['applyBlacklist', false]])
+    mocks.getItem.mockImplementation(async (key) => disk.get(key) ?? null)
     mocks.saveSettings.mockImplementation(async (values) => {
-      saved = values.preservePatches
+      for (const [key, value] of Object.entries(values)) disk.set(key, value)
     })
     mocks.invoke.mockResolvedValue({})
     const store = useManagementStore()
     await store.loadAddonUpdateOptions()
-    expect(store.addonUpdateOptions.preserveInstalledPatches).toBe(true)
-    await store.setAddonUpdateOptions({ preserveInstalledPatches: false })
-    expect(mocks.saveSettings).toHaveBeenCalledExactlyOnceWith({ preservePatches: false })
+    const initial = { includeLiveries: true, applyBlacklist: false, preserveInstalledPatches: true }
+    const changed = {
+      includeLiveries: false,
+      applyBlacklist: true,
+      preserveInstalledPatches: false,
+    }
+    expect(store.getAddonDownloadOptions('aircraft', 'Fleet/Demo')).toEqual(initial)
+    await Promise.all([
+      store.setAddonDownloadOption('aircraft', 'Fleet/Demo', 'preserveInstalledPatches', false),
+      store.setAddonDownloadOption('aircraft', 'Fleet/Demo', 'applyBlacklist', true),
+      store.setAddonDownloadOption('aircraft', 'Fleet/Demo', 'includeLiveries', false),
+      store.setAddonDownloadOption('plugin', 'Other', 'preserveInstalledPatches', false),
+    ])
 
-    app.xplanePath = '/B'
     setActivePinia(createPinia())
     const restarted = useManagementStore()
-    const item = { folderName: 'Demo', updateUrl: 'https://example.test/depot', hasUpdate: false }
-    mocks.invoke.mockResolvedValueOnce([item])
+    await restarted.loadAddonUpdateOptions()
+    expect(restarted.getAddonDownloadOptions('aircraft', 'Fleet/Demo')).toEqual(changed)
+    expect(restarted.getAddonDownloadOptions('plugin', 'Fleet/Demo')).toEqual(initial)
+    expect(restarted.getAddonDownloadOptions('aircraft', 'Copy/Demo')).toEqual(initial)
+    expect(restarted.getAddonDownloadOptions('plugin', 'Other').preserveInstalledPatches).toBe(
+      false,
+    )
+    const items = ['Fleet/Demo', 'Copy/Demo'].map((folderName) => ({
+      folderName,
+      updateUrl: 'https://example.test/depot',
+      hasUpdate: false,
+    }))
+    mocks.invoke.mockResolvedValueOnce(items)
     await restarted.checkItemUpdates({
-      itemsRef: ref([item]),
+      itemsRef: ref(items),
       checkCommand: 'check_aircraft_updates',
       checkParamName: 'aircraft',
       itemType: 'aircraft',
       logName: 'aircraft',
     })
-    expect(mocks.invoke.mock.lastCall?.[1].checkOptions.preserveInstalledPatches).toBe(false)
-    await restarted.buildAddonUpdatePlan('aircraft', 'Demo', { fullCheck: true })
+    const { itemCheckOptions, checkOptions } = mocks.invoke.mock.lastCall![1]
+    expect(itemCheckOptions['Fleet/Demo']).toMatchObject({ ...changed, itemLiveries: false })
+    expect(itemCheckOptions['Copy/Demo'] ?? checkOptions).toMatchObject(initial)
+    expect((itemCheckOptions['Copy/Demo'] ?? checkOptions).itemLiveries).toBeUndefined()
+    await restarted.fetchAddonUpdatePreview('aircraft', 'Fleet/Demo')
     expect(mocks.invoke.mock.lastCall?.[1].options).toMatchObject({
-      preserveInstalledPatches: false,
-      fullCheck: true,
+      ...changed,
+      itemLiveries: false,
     })
-    await restarted.executeAddonUpdate('aircraft', 'Demo', { freshInstall: true }, false)
+    await restarted.buildAddonUpdatePlan('aircraft', 'Copy/Demo', { fullCheck: true })
+    expect(mocks.invoke.mock.lastCall?.[1].options).toMatchObject({ ...initial, fullCheck: true })
+    await restarted.executeAddonUpdate('aircraft', 'Fleet/Demo', { freshInstall: true }, false)
     expect(mocks.invoke.mock.lastCall?.[1].options).toMatchObject({
-      preserveInstalledPatches: false,
+      ...changed,
       freshInstall: true,
     })
+    app.xplanePath = '/B'
+    await restarted.loadAddonUpdateOptions()
+    expect(restarted.getAddonDownloadOptions('aircraft', 'Fleet/Demo')).toEqual(initial)
+    expect(disk.get('applyBlacklist')).toBe(false)
   })
 
   it('keeps protection on when saving fails and retries a preview superseded by a successful change', async () => {
     const store = useManagementStore()
     mocks.saveSettings.mockRejectedValueOnce(new Error('disk full'))
-    await expect(store.setAddonUpdateOptions({ preserveInstalledPatches: false })).rejects.toThrow(
-      'disk full',
-    )
-    expect(store.addonUpdateOptions.preserveInstalledPatches).toBe(true)
-    expect(store.lastAircraftPatchChange).toBeUndefined()
+    await expect(
+      store.setAddonDownloadOption('aircraft', 'Demo', 'preserveInstalledPatches', false),
+    ).rejects.toThrow('disk full')
+    expect(store.getAddonDownloadOptions('aircraft', 'Demo').preserveInstalledPatches).toBe(true)
+    expect(store.lastAddonDownloadChange).toBeUndefined()
 
     const pending = deferred<unknown>()
     mocks.invoke
@@ -246,12 +278,78 @@ describe('installation-bound store operations', () => {
     const preview = store.buildAddonUpdatePlan('aircraft', 'Demo')
     await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1))
     expect(mocks.invoke.mock.lastCall?.[1].options.preserveInstalledPatches).toBe(true)
-    await store.setAddonUpdateOptions({ preserveInstalledPatches: false })
+    await store.setAddonDownloadOption('aircraft', 'Demo', 'preserveInstalledPatches', false)
     pending.resolve({ provider: 'manifest', hasUpdate: false })
     expect((await preview).hasUpdate).toBe(true)
     expect(mocks.invoke).toHaveBeenCalledTimes(2)
     expect(mocks.invoke.mock.lastCall?.[1].options.preserveInstalledPatches).toBe(false)
     expect(store.lastSkunkOperation?.result.status).toBe('ready')
+  })
+
+  it('rechecks only the item edited during a batch and keeps the other results', async () => {
+    const item = (folderName: string) => ({
+      folderName,
+      updateUrl: 'https://example.test/depot',
+      hasUpdate: false,
+    })
+    const items = ref([item('A'), item('B')])
+    const first = deferred<unknown>()
+    mocks.invoke
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce([{ ...item('A'), latestVersion: '2', hasUpdate: false }])
+    const store = useManagementStore()
+    const check = store.checkItemUpdates({
+      itemsRef: items,
+      itemType: 'plugin',
+      logName: 'plugins',
+      checkCommand: 'check_plugins_updates',
+      checkParamName: 'plugins',
+    })
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1))
+    await store.setAddonDownloadOption('plugin', 'A', 'applyBlacklist', false)
+    first.resolve(items.value.map((entry) => ({ ...entry, hasUpdate: true, latestVersion: '2' })))
+    await check
+    expect(
+      mocks.invoke.mock.calls[1][1].plugins.map(
+        (entry: { folderName: string }) => entry.folderName,
+      ),
+    ).toEqual(['A'])
+    expect(mocks.invoke.mock.calls[1][1].itemCheckOptions.A.applyBlacklist).toBe(false)
+    expect(items.value.map((entry) => entry.hasUpdate)).toEqual([false, true])
+  })
+
+  it('lets other items change preferences while an update is running', async () => {
+    const pending = deferred<unknown>()
+    mocks.invoke.mockReturnValueOnce(pending.promise)
+    const store = useManagementStore()
+    const update = store.executeAddonUpdate('aircraft', 'Fleet/A', undefined, false)
+    await vi.waitFor(() => expect(store.isExecutingAddonUpdate('aircraft', 'Fleet/A')).toBe(true))
+    await store.setAddonDownloadOption('plugin', 'Fleet/A', 'applyBlacklist', false)
+    await expect(
+      store.setAddonDownloadOption('aircraft', 'Fleet/A', 'applyBlacklist', false),
+    ).rejects.toThrow('running')
+    pending.resolve({ provider: 'manifest' })
+    await update
+    expect(store.isExecutingUpdate).toBe(false)
+    await store.setAddonDownloadOption('aircraft', 'Fleet/A', 'includeLiveries', false)
+    expect(store.getAddonDownloadOptions('aircraft', 'Fleet/A').includeLiveries).toBe(false)
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_skunk_liveries', expect.anything())
+    expect(mocks.saveSettings).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not publish a saved choice into a different installation after a root switch', async () => {
+    const first = deferred<void>()
+    mocks.saveSettings.mockReturnValueOnce(first.promise)
+    const store = useManagementStore()
+    const save = store.setAddonDownloadOption('plugin', 'Demo', 'applyBlacklist', false)
+    const failed = expect(save).rejects.toThrow('directory changed')
+    await vi.waitFor(() => expect(mocks.saveSettings).toHaveBeenCalledTimes(1))
+    app.xplanePath = '/B'
+    first.resolve()
+    await failed
+    await store.loadAddonUpdateOptions()
+    expect(store.getAddonDownloadOptions('plugin', 'Demo').applyBlacklist).toBe(true)
+    expect(store.lastAddonDownloadChange).toBeUndefined()
   })
 
   it('rechecks SkunkCrafts replicas that share a Main URL and follow different channels', async () => {

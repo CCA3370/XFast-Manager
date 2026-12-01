@@ -30,6 +30,16 @@ import { validateXPlanePath } from '@/utils/validation'
 import { rootStorageKey, xplanePathKey } from '@/utils/xplaneStorage'
 import { getItem, saveSettings, setItem, STORAGE_KEYS } from '@/services/storage'
 import {
+  addonDownloadStorageKey,
+  batchDownloadOptions,
+  defaultAddonDownloads,
+  itemDownloadPlanOptions,
+  readAddonDownloadPreferences,
+  type AddonDownloadOptions,
+  type AddonDownloadPreferences,
+} from '@/services/addonDownloadPreferences'
+import {
+  addonDownloadItemKey,
   addonUpdateItemKey,
   getAddonUpdateBetaPreference,
   getAddonUpdateChannelOverrides,
@@ -46,10 +56,9 @@ const UPDATE_CACHE_DURATION = 60 * 60 * 1000
 // Maximum number of entries in update cache to prevent unbounded memory growth
 const MAX_UPDATE_CACHE_SIZE = 500
 
-const DEFAULT_ADDON_UPDATE_OPTIONS: AddonUpdateOptions = {
-  includeLiveries: true,
-  applyBlacklist: true,
-  preserveInstalledPatches: true,
+type SharedUpdateOptions = Omit<AddonUpdateOptions, keyof AddonDownloadOptions | 'itemLiveries'>
+
+const DEFAULT_ADDON_UPDATE_OPTIONS: SharedUpdateOptions = {
   rollbackOnFailure: false,
   parallelDownloads: 4,
   channel: 'stable',
@@ -60,9 +69,6 @@ const DEFAULT_ADDON_UPDATE_OPTIONS: AddonUpdateOptions = {
 }
 
 const ADDON_UPDATE_STORAGE_KEYS = {
-  includeLiveries: STORAGE_KEYS.ADDON_UPDATE_INCLUDE_LIVERIES,
-  applyBlacklist: STORAGE_KEYS.ADDON_UPDATE_APPLY_BLACKLIST,
-  preserveInstalledPatches: STORAGE_KEYS.ADDON_UPDATE_PRESERVE_INSTALLED_PATCHES,
   rollbackOnFailure: STORAGE_KEYS.ADDON_UPDATE_ROLLBACK_ON_FAILURE,
   parallelDownloads: STORAGE_KEYS.ADDON_UPDATE_PARALLEL_DOWNLOADS,
   crcWorkers: STORAGE_KEYS.ADDON_UPDATE_CRC_WORKERS,
@@ -193,13 +199,20 @@ export const useManagementStore = defineStore('management', () => {
   const isRestoringBackup = ref(false)
   const isBuildingUpdatePlan = ref(false)
   const lastAircraftPatchChange = ref<{ folderName?: string }>()
+  const lastAddonDownloadChange = ref<{ itemType: AddonUpdatableItemType; folderName: string }>()
+  const downloadRevisions = new Map<string, number>()
   const lastSkunkOperation = ref<{
-    key: string
+    itemType: AddonUpdatableItemType
+    folderName: string
     result: ReturnType<typeof summarizeSkunkPlan> | { status: 'updated' }
   }>()
-  const executingUpdateCount = ref(0)
+  const executingUpdates = ref(new Map<string, number>())
   const error = ref<string | null>(null)
-  const addonUpdateOptions = ref<AddonUpdateOptions>({ ...DEFAULT_ADDON_UPDATE_OPTIONS })
+  const addonUpdateOptions = ref<SharedUpdateOptions>({ ...DEFAULT_ADDON_UPDATE_OPTIONS })
+  const downloadPreferences = ref<AddonDownloadPreferences>({
+    defaults: defaultAddonDownloads,
+    items: {},
+  })
   const addonUpdateItemBetaPreferences = ref<AddonUpdateItemBetaPreferences>({})
   let addonUpdateOptionsLoad: Promise<void> | undefined
   let addonUpdatePreferenceWrite = Promise.resolve()
@@ -213,7 +226,12 @@ export const useManagementStore = defineStore('management', () => {
   const navdataEnabledCount = ref(0)
 
   // Computed properties
-  const isExecutingUpdate = computed(() => executingUpdateCount.value > 0)
+  const isExecutingUpdate = computed(() => executingUpdates.value.size > 0)
+  function isExecutingAddonUpdate(itemType: AddonUpdatableItemType, folderName: string) {
+    return executingUpdates.value.has(
+      addonDownloadItemKey(appStore.xplanePath, itemType, folderName),
+    )
+  }
   const sortedAircraft = computed(() => {
     return [...aircraft.value].sort((a, b) =>
       a.displayName.toLowerCase().localeCompare(b.displayName.toLowerCase()),
@@ -335,6 +353,39 @@ export const useManagementStore = defineStore('management', () => {
     assertCurrent()
   }
 
+  function getAddonDownloadOptions(itemType: AddonUpdatableItemType, folderName: string) {
+    const key = addonDownloadItemKey(appStore.xplanePath, itemType, folderName)
+    return { ...downloadPreferences.value.defaults, ...downloadPreferences.value.items[key] }
+  }
+
+  async function setAddonDownloadOption(
+    itemType: AddonUpdatableItemType,
+    folderName: string,
+    option: keyof AddonDownloadOptions,
+    enabled: boolean,
+  ) {
+    const { operationRoot, assertCurrent } = captureOperation()
+    await loadAddonUpdateOptions()
+    const key = addonDownloadItemKey(operationRoot, itemType, folderName)
+    const write = addonUpdatePreferenceWrite.then(async () => {
+      assertCurrent()
+      if (executingUpdates.value.has(key)) throw new Error('An update is running for this item')
+      const current = downloadPreferences.value
+      if (current.items[key]?.[option] === enabled) return
+      const next = {
+        ...current,
+        items: { ...current.items, [key]: { ...current.items[key], [option]: enabled } },
+      }
+      await saveSettings({ [addonDownloadStorageKey(operationRoot)]: next })
+      assertCurrent()
+      downloadPreferences.value = next
+      downloadRevisions.set(key, (downloadRevisions.get(key) ?? 0) + 1)
+      lastAddonDownloadChange.value = { itemType, folderName }
+    })
+    addonUpdatePreferenceWrite = write.catch(() => {})
+    await write
+  }
+
   function buildAddonUpdateOptionsForItem(
     itemType: AddonUpdatableItemType,
     folderName: string,
@@ -345,6 +396,10 @@ export const useManagementStore = defineStore('management', () => {
       getAddonUpdateBetaPreference(addonUpdateItemBetaPreferences.value, itemType, folderName)
     return {
       ...addonUpdateOptions.value,
+      ...itemDownloadPlanOptions(
+        downloadPreferences.value,
+        addonDownloadItemKey(appStore.xplanePath, itemType, folderName),
+      ),
       ...optionsOverride,
       useBeta,
     }
@@ -367,9 +422,7 @@ export const useManagementStore = defineStore('management', () => {
 
     const [
       itemBetaPreferences,
-      includeLiveries,
-      applyBlacklist,
-      preserveInstalledPatches,
+      downloads,
       parallelDownloads,
       crcWorkers,
       channel,
@@ -381,9 +434,7 @@ export const useManagementStore = defineStore('management', () => {
       getItem<AddonUpdateItemBetaPreferences>(
         rootStorageKey(STORAGE_KEYS.ADDON_UPDATE_ITEM_BETA_PREFERENCES, operationRoot),
       ),
-      getItem<boolean>(STORAGE_KEYS.ADDON_UPDATE_INCLUDE_LIVERIES),
-      getItem<boolean>(STORAGE_KEYS.ADDON_UPDATE_APPLY_BLACKLIST),
-      getItem<boolean>(STORAGE_KEYS.ADDON_UPDATE_PRESERVE_INSTALLED_PATCHES),
+      readAddonDownloadPreferences(operationRoot),
       getItem<number>(STORAGE_KEYS.ADDON_UPDATE_PARALLEL_DOWNLOADS),
       getItem<number>(STORAGE_KEYS.ADDON_UPDATE_CRC_WORKERS),
       getItem<string>(STORAGE_KEYS.ADDON_UPDATE_CHANNEL),
@@ -396,20 +447,9 @@ export const useManagementStore = defineStore('management', () => {
     if (!isCurrent()) return
     addonUpdateItemBetaPreferences.value =
       normalizeAddonUpdateItemBetaPreferences(itemBetaPreferences)
+    downloadPreferences.value = downloads
 
     addonUpdateOptions.value = {
-      includeLiveries:
-        typeof includeLiveries === 'boolean'
-          ? includeLiveries
-          : DEFAULT_ADDON_UPDATE_OPTIONS.includeLiveries,
-      applyBlacklist:
-        typeof applyBlacklist === 'boolean'
-          ? applyBlacklist
-          : DEFAULT_ADDON_UPDATE_OPTIONS.applyBlacklist,
-      preserveInstalledPatches:
-        typeof preserveInstalledPatches === 'boolean'
-          ? preserveInstalledPatches
-          : DEFAULT_ADDON_UPDATE_OPTIONS.preserveInstalledPatches,
       // UI no longer exposes this toggle; keep backend capability but default to no rollback.
       rollbackOnFailure: DEFAULT_ADDON_UPDATE_OPTIONS.rollbackOnFailure,
       parallelDownloads:
@@ -443,7 +483,7 @@ export const useManagementStore = defineStore('management', () => {
     }
   }
 
-  async function setAddonUpdateOptions(next: Partial<AddonUpdateOptions>) {
+  async function setAddonUpdateOptions(next: Partial<SharedUpdateOptions>) {
     const { assertCurrent } = captureOperation()
     await loadAddonUpdateOptions()
     const write = addonUpdatePreferenceWrite.then(async () => {
@@ -461,10 +501,7 @@ export const useManagementStore = defineStore('management', () => {
       }
       if (Object.keys(values).length) await saveSettings(values)
       assertCurrent()
-      const protectionChanged =
-        options.preserveInstalledPatches !== addonUpdateOptions.value.preserveInstalledPatches
       addonUpdateOptions.value = options
-      if (protectionChanged) invalidateAircraftPatchPlans()
     })
     addonUpdatePreferenceWrite = write.catch(() => {})
     await write
@@ -640,7 +677,7 @@ export const useManagementStore = defineStore('management', () => {
   async function checkItemUpdates<T extends UpdatableItem>(
     config: UpdateCheckConfig<T>,
   ): Promise<UpdateCheckResult> {
-    const { isCurrent, invoke } = captureOperation()
+    const { operationRoot, isCurrent, invoke } = captureOperation()
     if (config.itemsRef.value.length === 0) {
       return skippedUpdateCheck()
     }
@@ -666,26 +703,39 @@ export const useManagementStore = defineStore('management', () => {
         return { checked: false, updateCount, failed: false }
       }
 
-      // Send only items needing check to backend
-      const updated = await invoke<T[]>(config.checkCommand, {
-        ...(config.extraArgs || {}),
-        checkOptions: {
-          includeLiveries: addonUpdateOptions.value.includeLiveries,
-          applyBlacklist: addonUpdateOptions.value.applyBlacklist,
-          preserveInstalledPatches: addonUpdateOptions.value.preserveInstalledPatches,
-          crcWorkers: addonUpdateOptions.value.crcWorkers,
-        },
-        ...getAddonUpdateChannelOverrides(
-          addonUpdateItemBetaPreferences.value,
-          config.itemType,
-          itemsToCheck,
-        ),
-        [config.checkParamName]: itemsToCheck,
-      })
-      if (!isLatestCheck()) return skippedUpdateCheck()
+      const updatedMap = new Map<string, T>()
+      let batch = itemsToCheck
+      const revision = (item: T) =>
+        downloadRevisions.get(addonDownloadItemKey(operationRoot, config.itemType, item.folderName))
+      while (batch.length) {
+        const before = batch.map(revision)
+        const updated = await invoke<T[]>(config.checkCommand, {
+          ...config.extraArgs,
+          ...batchDownloadOptions(
+            downloadPreferences.value,
+            operationRoot,
+            config.itemType,
+            batch,
+            addonUpdateOptions.value.crcWorkers,
+          ),
+          ...getAddonUpdateChannelOverrides(
+            addonUpdateItemBetaPreferences.value,
+            config.itemType,
+            batch,
+          ),
+          [config.checkParamName]: batch,
+        })
+        await addonUpdatePreferenceWrite
+        if (!isLatestCheck()) return skippedUpdateCheck()
+        for (const item of updated) updatedMap.set(item.folderName, item)
+        // Another card may have changed while this batch was checking. Only
+        // recheck the affected items, retaining other results from the batch.
+        batch = batch.filter((item, i) => revision(item) !== before[i])
+        for (const item of batch) updatedMap.delete(item.folderName)
+      }
 
       // Update cache with results (only store latestVersion, not hasUpdate)
-      for (const item of updated) {
+      for (const item of updatedMap.values()) {
         const key = getUpdateCacheKey(item)
         if (key) {
           setCacheEntry(key, {
@@ -696,7 +746,6 @@ export const useManagementStore = defineStore('management', () => {
       }
 
       // Merge updated items back into list
-      const updatedMap = new Map(updated.map((item) => [item.folderName, item]))
       config.itemsRef.value = config.itemsRef.value.map((item) => {
         const updatedItem = updatedMap.get(item.folderName)
         if (updatedItem) {
@@ -900,11 +949,6 @@ export const useManagementStore = defineStore('management', () => {
     })
   }
 
-  function setSkunkLiveries(folderName: string, enabled: boolean) {
-    const { operationRoot, invoke } = captureOperation()
-    return invoke<void>('set_skunk_liveries', { xplanePath: operationRoot, folderName, enabled })
-  }
-
   async function buildAddonUpdatePlan(
     itemType: AddonUpdatableItemType,
     folderName: string,
@@ -912,6 +956,7 @@ export const useManagementStore = defineStore('management', () => {
   ): Promise<AddonUpdatePlan> {
     const { operationRoot, isCurrent, invoke, assertCurrent } = captureOperation()
     const rootGeneration = appStore.xplaneGeneration
+    const itemKey = addonDownloadItemKey(operationRoot, itemType, folderName)
     if (!validateXPlanePath(error)) {
       throw new Error(error.value!)
     }
@@ -924,9 +969,11 @@ export const useManagementStore = defineStore('management', () => {
         await addonUpdatePreferenceWrite
         assertCurrent()
         const change = lastAircraftPatchChange.value
+        const revision = downloadRevisions.get(itemKey)
         const stale = () =>
-          change !== lastAircraftPatchChange.value &&
-          patchChangeAffectsProduct(itemType, folderName)
+          revision !== downloadRevisions.get(itemKey) ||
+          (change !== lastAircraftPatchChange.value &&
+            patchChangeAffectsProduct(itemType, folderName))
         const options = buildAddonUpdateOptionsForItem(itemType, folderName, optionsOverride)
         let plan: AddonUpdatePlan
         try {
@@ -944,7 +991,8 @@ export const useManagementStore = defineStore('management', () => {
         if (stale()) continue
         if (plan.provider === 'manifest' && !options.freshInstall) {
           lastSkunkOperation.value = {
-            key: addonUpdateItemKey(itemType, folderName),
+            itemType,
+            folderName,
             result: summarizeSkunkPlan(plan),
           }
         }
@@ -978,7 +1026,8 @@ export const useManagementStore = defineStore('management', () => {
     assertCurrent()
     const options = buildAddonUpdateOptionsForItem(itemType, folderName, optionsOverride)
 
-    executingUpdateCount.value += 1
+    const itemKey = addonDownloadItemKey(operationRoot, itemType, folderName)
+    executingUpdates.value.set(itemKey, (executingUpdates.value.get(itemKey) ?? 0) + 1)
     try {
       const result = await invoke<AddonUpdateResult>('execute_addon_update', {
         xplanePath: operationRoot,
@@ -991,7 +1040,8 @@ export const useManagementStore = defineStore('management', () => {
 
       if (result.provider === 'manifest') {
         lastSkunkOperation.value = {
-          key: addonUpdateItemKey(itemType, folderName),
+          itemType,
+          folderName,
           result: { status: 'updated' },
         }
       }
@@ -1007,7 +1057,11 @@ export const useManagementStore = defineStore('management', () => {
         logError(`Failed to execute addon update for ${itemType}:${folderName}: ${e}`, 'management')
       throw e
     } finally {
-      if (isCurrent()) executingUpdateCount.value = Math.max(0, executingUpdateCount.value - 1)
+      if (isCurrent()) {
+        const remaining = (executingUpdates.value.get(itemKey) ?? 1) - 1
+        if (remaining) executingUpdates.value.set(itemKey, remaining)
+        else executingUpdates.value.delete(itemKey)
+      }
     }
   }
 
@@ -1502,13 +1556,16 @@ export const useManagementStore = defineStore('management', () => {
     updateCache.clear()
     activeUpdateChecks.clear()
     addonUpdateOptionsLoad = undefined
+    downloadPreferences.value = { defaults: defaultAddonDownloads, items: {} }
+    downloadRevisions.clear()
+    lastAddonDownloadChange.value = undefined
     addonUpdateItemBetaPreferences.value = {}
     aircraftTotalCount.value = aircraftEnabledCount.value = 0
     pluginsTotalCount.value = pluginsEnabledCount.value = 0
     navdataTotalCount.value = navdataEnabledCount.value = 0
     isLoading.value = isCheckingUpdates.value = isRestoringBackup.value = false
     isBuildingUpdatePlan.value = false
-    executingUpdateCount.value = 0
+    executingUpdates.value.clear()
     aircraft.value = []
     plugins.value = []
     navdata.value = []
@@ -1528,8 +1585,10 @@ export const useManagementStore = defineStore('management', () => {
     isRestoringBackup,
     isBuildingUpdatePlan,
     lastAircraftPatchChange,
+    lastAddonDownloadChange,
     lastSkunkOperation,
     isExecutingUpdate,
+    isExecutingAddonUpdate,
     error,
     addonUpdateOptions,
 
@@ -1560,10 +1619,11 @@ export const useManagementStore = defineStore('management', () => {
     checkItemUpdates,
     loadAddonUpdateOptions,
     setAddonUpdateOptions,
+    getAddonDownloadOptions,
+    setAddonDownloadOption,
     setAddonUpdateItemBetaPreference,
     getSkunkChannelChoices,
     setSkunkChannel,
-    setSkunkLiveries,
     fetchAddonUpdatePreview,
     buildAddonUpdatePlan,
     executeAddonUpdate,

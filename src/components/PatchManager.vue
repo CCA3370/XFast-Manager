@@ -16,7 +16,7 @@ const props = defineProps<{
   xplanePath: string
   aircraftFolder: string
   aircraftName: string
-  masterEnabled: boolean
+  aircraftProtectionEnabled: boolean
 }>()
 type Action = 'restore' | 'forget'
 const emit = defineEmits<{ close: []; changed: [action: Action | 'protection' | 'cleanup'] }>()
@@ -403,7 +403,7 @@ async function confirm() {
                       class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400"
                     >
                       {{
-                        masterEnabled
+                        aircraftProtectionEnabled
                           ? t('patch.preserveHint')
                           : t('patch.protectionOff', {
                               option: t('skunk.preserveInstalledPatches'),

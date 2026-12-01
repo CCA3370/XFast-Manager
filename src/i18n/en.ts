@@ -199,9 +199,9 @@ export default {
     recordUnavailable: 'The patch record could not be read.',
     protectPatch: 'Keep this patch during updates',
     preserveHint:
-      'SkunkCrafts skips this patch’s files when protection is on. Shared files stay protected if another patch also protects them.',
+      'Patch protection is on for this aircraft’s update. Shared files are kept if any patch protects them. Other update items use their own protection settings.',
     protectionOff:
-      'Global patch protection is off. This choice takes effect when you turn on “{option}” in SkunkCrafts.',
+      '“{option}” is off for this aircraft’s update. Your choice for this patch is saved and still applies to other update items that have patch protection on.',
     overwrittenFiles: 'Overwritten files ({count})',
     noOriginals:
       'No original copies were saved. Files overwritten by this patch cannot be restored.',
@@ -217,7 +217,7 @@ export default {
       'After verification, the patch record, its backups and its update protection will be removed.',
     forgetPatch: 'Remove record',
     forgetHelp:
-      'This deletes the record and its backups of the original files. You can no longer restore files from this record. Your current aircraft files stay in place. SkunkCrafts may later update this patch’s files unless another patch still protects them.',
+      'This deletes the record and its backups of the original files. You can no longer restore files from this record. Your current aircraft files stay in place. Future updates may change them. An update item with patch protection on still skips files protected by another patch.',
     forgetConfirm:
       'Permanently remove the record for {name} and delete its backups? The files on the aircraft stay as they are. This patch will stop protecting them during updates.',
     recordRemoved: 'Removed the patch record for {name}',

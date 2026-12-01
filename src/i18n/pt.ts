@@ -201,9 +201,9 @@ export default {
     recordUnavailable: 'Não foi possível ler o registro do patch.',
     protectPatch: 'Preservar este patch nas atualizações',
     preserveHint:
-      'Com a proteção ativa, o SkunkCrafts ignora os arquivos deste patch. Arquivos compartilhados continuam protegidos se outro patch os proteger.',
+      'A proteção de patches está ativa para a atualização desta aeronave. Um arquivo compartilhado é mantido se algum patch o proteger. Os demais itens têm ajustes de proteção próprios.',
     protectionOff:
-      'A proteção global está desativada. Esta escolha terá efeito quando você ativar “{option}” no SkunkCrafts.',
+      'A opção “{option}” está desativada para a atualização desta aeronave. A escolha para este patch fica salva e continua valendo para outros itens com a proteção ativa.',
     overwrittenFiles: 'Arquivos sobrescritos ({count})',
     noOriginals:
       'Os originais não foram salvos. Os arquivos sobrescritos não podem ser restaurados.',
@@ -220,7 +220,7 @@ export default {
       'Após a verificação, o registro, os backups e a proteção deste patch serão removidos.',
     forgetPatch: 'Remover registro',
     forgetHelp:
-      'O registro e as cópias dos arquivos originais salvas nele serão excluídos. Não será mais possível restaurar arquivos a partir desse registro. Os arquivos atuais da aeronave serão mantidos. O SkunkCrafts poderá atualizar os arquivos deste patch, exceto os que ainda estiverem protegidos por outro patch.',
+      'O registro e as cópias dos arquivos originais salvas nele serão excluídos. Não será mais possível restaurar arquivos a partir desse registro. Os arquivos atuais da aeronave serão mantidos. Atualizações futuras poderão alterá-los. Itens com a proteção ativa continuarão ignorando arquivos protegidos por outro patch.',
     forgetConfirm:
       'Remover permanentemente o registro e os backups de {name}? Os arquivos da aeronave serão mantidos como estão. Este patch deixará de protegê-los nas atualizações.',
     recordRemoved: 'Registro de {name} removido',

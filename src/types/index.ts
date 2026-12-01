@@ -727,6 +727,8 @@ export interface AddonUpdateDrawerTask {
 export interface AddonUpdateOptions {
   useBeta?: boolean
   includeLiveries: boolean
+  /** Explicit choice for this item. Otherwise SkunkCrafts can use its aircraft cfg. */
+  itemLiveries?: boolean
   applyBlacklist: boolean
   preserveInstalledPatches: boolean
   rollbackOnFailure: boolean

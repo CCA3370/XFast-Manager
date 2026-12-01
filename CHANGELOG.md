@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Aircraft Patch Management** - Right-click an aircraft to see its installed patches and affected files, restore saved originals, or remove a patch record. SkunkCrafts updates keep patched files by default, with a global switch and a choice for each patch.
+- **Aircraft Patch Management** - Right-click an aircraft to see its installed patches and affected files, restore saved originals, or remove a patch record. You can choose which patches to protect. Each SkunkCrafts update item remembers whether to keep installed patches, include liveries, and delete files retired by the publisher.
 - **SkunkCrafts Add-on Management** - Check and repair multi-folder packs together, review and install missing members, and manage Python plugins, FlyWithLua scripts and add-ons in custom folders. You can read installed notes and file reports, and choose what happens on startup for each X-Plane installation.
 - **Aircraft and Plugin Names** - SkunkCrafts products show their saved publisher names as soon as the management list opens, including offline.
 - **SkunkCrafts Update Channels** - Choose Main or a named channel, read its release notes and preview its file changes. Channels can be removed from the SkunkCrafts add-on list.

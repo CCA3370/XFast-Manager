@@ -6,6 +6,16 @@ export function addonUpdateItemKey(itemType: AddonUpdatableItemType, folderName:
   return `${itemType}:${folderName}`
 }
 
+export function addonDownloadItemKey(
+  root: string,
+  itemType: AddonUpdatableItemType,
+  folderName: string,
+): string {
+  const folder = folderName.replaceAll('\\', '/').replace(/\/+$/, '')
+  const windowsRoot = /^[a-z]:|^[/\\]{2}/i.test(root)
+  return addonUpdateItemKey(itemType, windowsRoot ? folder.toLowerCase() : folder)
+}
+
 export function patchChangeAffectsProduct(
   itemType: AddonUpdatableItemType,
   folderName: string,

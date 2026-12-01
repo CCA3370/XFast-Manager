@@ -203,9 +203,9 @@ export default {
     recordUnavailable: 'Impossible de lire la fiche du correctif.',
     protectPatch: 'Conserver ce correctif lors des mises à jour',
     preserveHint:
-      'Lorsque la protection est active, SkunkCrafts ignore les fichiers de ce correctif. Un fichier partagé reste protégé si un autre correctif le protège.',
+      'La protection des correctifs est active pour la mise à jour de cet avion. Un fichier partagé est conservé si au moins un correctif le protège. Chaque autre élément a son propre réglage de protection.',
     protectionOff:
-      'La protection globale est désactivée. Ce choix prendra effet lorsque vous activerez « {option} » dans SkunkCrafts.',
+      'L’option « {option} » est désactivée pour la mise à jour de cet avion. Votre choix pour ce correctif est enregistré et reste valable pour les autres éléments dont la protection est active.',
     overwrittenFiles: 'Fichiers remplacés ({count})',
     noOriginals:
       'Les originaux n’ont pas été sauvegardés. Les fichiers remplacés ne peuvent pas être restaurés.',
@@ -222,7 +222,7 @@ export default {
       'Après vérification, la fiche, les sauvegardes et la protection de ce correctif seront supprimées.',
     forgetPatch: 'Supprimer la fiche',
     forgetHelp:
-      'Supprimer cette fiche efface aussi les copies des fichiers d’origine qu’elle contient. Vous ne pourrez plus restaurer de fichiers depuis cette fiche. Les fichiers actuels de l’avion seront conservés. SkunkCrafts pourra mettre à jour les fichiers de ce correctif, sauf ceux qu’un autre correctif protège encore.',
+      'Supprimer cette fiche efface aussi les copies des fichiers d’origine qu’elle contient. Vous ne pourrez plus restaurer de fichiers depuis cette fiche. Les fichiers actuels de l’avion sont conservés. Les prochaines mises à jour pourront les modifier. Les éléments dont la protection est active continueront d’ignorer les fichiers protégés par un autre correctif.',
     forgetConfirm:
       'Supprimer définitivement la fiche et les sauvegardes de {name} ? Les fichiers de l’avion resteront tels quels. Ce correctif cessera de les protéger lors des mises à jour.',
     recordRemoved: 'La fiche de {name} a été supprimée',

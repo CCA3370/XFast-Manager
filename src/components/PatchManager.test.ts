@@ -51,7 +51,7 @@ function temporaryCopies() {
 let wrapper: VueWrapper
 let mountTarget: HTMLDivElement
 let view: DOMWrapper<HTMLDialogElement>
-async function open(records: PatchBackupSession[], masterEnabled = true) {
+async function open(records: PatchBackupSession[], aircraftProtectionEnabled = true) {
   api.listPatchBackups.mockResolvedValueOnce(records)
   const i18n = createI18n({ legacy: false, locale: 'en', messages: { en, zh } })
   wrapper = mount(PatchManager, {
@@ -60,7 +60,7 @@ async function open(records: PatchBackupSession[], masterEnabled = true) {
       xplanePath: '/xp',
       aircraftFolder: 'Vendor/Jet',
       aircraftName: 'Jet',
-      masterEnabled,
+      aircraftProtectionEnabled,
     },
     global: {
       plugins: [i18n],
@@ -109,7 +109,7 @@ afterEach(() => {
 })
 
 describe('aircraft patch management', () => {
-  it('lists recorded files without backups and remembers a per-patch choice while the master is off', async () => {
+  it('lists recorded files without backups and remembers a patch choice while this aircraft’s updater protection is off', async () => {
     await open([record({ hasBackup: false, addedFiles: [] })], false)
     expect(api.listPatchBackups).toHaveBeenCalledWith('/xp', 'Vendor/Jet')
     expect(view.text()).toContain('objects/panel.obj')
@@ -124,6 +124,10 @@ describe('aircraft patch management', () => {
     expect(api.setPatchPreservation).toHaveBeenCalledWith('/xp', 'Vendor/Jet', 'lights-1', false)
     expect(view.get('[role=switch]').attributes('aria-checked')).toBe('false')
     expect(wrapper.emitted('changed')).toEqual([['protection']])
+    await wrapper.setProps({ aircraftProtectionEnabled: true })
+    expect(view.text()).toContain(en.patch.preserveHint)
+    expect(view.get('[role=switch]').attributes('aria-checked')).toBe('false')
+    expect(api.setPatchPreservation).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the saved switch state after a write error and prevents duplicate submissions', async () => {

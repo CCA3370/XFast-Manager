@@ -4,11 +4,20 @@ import { invoke } from '@tauri-apps/api/core'
 import { useAppStore } from './app'
 import { useLockStore } from './lock'
 import { useManagementStore } from './management'
-import { addonUpdateItemKey, patchChangeAffectsProduct } from '@/utils/addonUpdatePreferences'
+import {
+  addonDownloadItemKey,
+  addonUpdateItemKey,
+  patchChangeAffectsProduct,
+} from '@/utils/addonUpdatePreferences'
 import { summarizeSkunkPlan, type SkunkPlanStatus } from '@/utils/skunkPlan'
 import { getItem, saveSettings } from '@/services/storage'
 import { rootStorageKey, xplanePathKey } from '@/utils/xplaneStorage'
-import type { AddonUpdateOptions, SkunkInventory, SkunkProduct } from '@/types'
+import type {
+  AddonUpdatableItemType,
+  AddonUpdateOptions,
+  SkunkInventory,
+  SkunkProduct,
+} from '@/types'
 
 export type SkunkStatus =
   | 'unchecked'
@@ -45,6 +54,27 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
   let scanNumber = 0
   let active: { root: string; product?: SkunkProduct; stopped: boolean } | undefined
 
+  function idleProductKey(item: { itemType: AddonUpdatableItemType; folderName: string }) {
+    const root = app.captureXplaneContext().path
+    const key = addonDownloadItemKey(root, item.itemType, item.folderName)
+    const running = active?.product
+    if (running && addonDownloadItemKey(root, running.itemType, running.folderName) === key) return
+    const product = inventory.value.addons.find(
+      (p) => addonDownloadItemKey(root, p.itemType, p.folderName) === key,
+    )
+    return product && productKey(product)
+  }
+
+  watch(
+    () => manager.lastAddonDownloadChange,
+    (change) => {
+      if (!change) return
+      const key = idleProductKey(change)
+      if (key) delete results.value[key]
+    },
+    { flush: 'sync' },
+  )
+
   watch(
     () => manager.lastAircraftPatchChange,
     (change) => {
@@ -64,9 +94,9 @@ export const useSkunkCatalogStore = defineStore('skunkCatalog', () => {
   watch(
     () => manager.lastSkunkOperation,
     (operation) => {
-      if (operation && (!active?.product || productKey(active.product) !== operation.key)) {
-        results.value[operation.key] = operation.result
-      }
+      if (!operation) return
+      const key = idleProductKey(operation)
+      if (key) results.value[key] = operation.result
     },
     { flush: 'sync' },
   )

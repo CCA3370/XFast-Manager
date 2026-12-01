@@ -22,6 +22,10 @@ import type {
   DoctorSystemSnapshot,
 } from '@/types/doctor'
 import { getItem, STORAGE_KEYS } from '@/services/storage'
+import {
+  batchDownloadOptions,
+  readAddonDownloadPreferences,
+} from '@/services/addonDownloadPreferences'
 import { rootStorageKey } from '@/utils/xplaneStorage'
 import {
   getAddonUpdateChannelOverrides,
@@ -1266,11 +1270,13 @@ function createAddonUpdateCheck(context: DoctorCheckContext): DoctorCheckDefinit
     timeoutMs: 60_000,
     async run() {
       const xplanePath = context.xplanePath
-      const betaPreferences = normalizeAddonUpdateItemBetaPreferences(
-        await getItem<unknown>(
+      const [storedBeta, downloads] = await Promise.all([
+        getItem<unknown>(
           rootStorageKey(STORAGE_KEYS.ADDON_UPDATE_ITEM_BETA_PREFERENCES, xplanePath),
         ),
-      )
+        readAddonDownloadPreferences(xplanePath),
+      ])
+      const betaPreferences = normalizeAddonUpdateItemBetaPreferences(storedBeta)
       const sources = [
         {
           type: 'aircraft',
@@ -1318,6 +1324,7 @@ function createAddonUpdateCheck(context: DoctorCheckContext): DoctorCheckDefinit
               xplanePath,
               [argument]: candidates,
               ...getAddonUpdateChannelOverrides(betaPreferences, type, candidates),
+              ...batchDownloadOptions(downloads, xplanePath, type, candidates),
               ...(type !== 'aircraft' ? { checkMigrations: true } : {}),
             })
           } catch (error) {

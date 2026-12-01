@@ -1370,7 +1370,10 @@ const isLoading = computed(() => {
       :xplane-path="patchManagerTarget.xplanePath"
       :aircraft-folder="patchManagerTarget.folderName"
       :aircraft-name="patchManagerTarget.displayName"
-      :master-enabled="managementStore.addonUpdateOptions.preserveInstalledPatches"
+      :aircraft-protection-enabled="
+        managementStore.getAddonDownloadOptions('aircraft', patchManagerTarget.folderName)
+          .preserveInstalledPatches
+      "
       @close="patchManagerTarget = null"
       @changed="handlePatchChanged"
     />

@@ -17,7 +17,15 @@ let app: {
   path: string
   captureXplaneContext: () => { path: string; isCurrent: () => boolean }
 }
-let manager: { lastAircraftPatchChange?: { folderName?: string } }
+let manager: {
+  lastAircraftPatchChange?: { folderName?: string }
+  lastAddonDownloadChange?: { itemType: SkunkProduct['itemType']; folderName: string }
+  lastSkunkOperation?: {
+    itemType: SkunkProduct['itemType']
+    folderName: string
+    result: { status: 'updated' }
+  }
+}
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
 vi.mock('./app', () => ({ useAppStore: () => app }))
 vi.mock('./lock', () => ({ useLockStore: () => ({ isLocked: mocks.locked }) }))
@@ -62,6 +70,28 @@ beforeEach(() => {
 })
 
 describe('SkunkCrafts catalog', () => {
+  it('invalidates only the selected update item when a download option changes', async () => {
+    const products = [
+      { ...addon('Fleet/A'), itemType: 'aircraft' as const },
+      { ...addon('Fleet/A/Extra'), itemType: 'aircraft' as const },
+      addon('Fleet/A'),
+      addon('/custom'),
+    ]
+    mocks.invoke.mockResolvedValue({ ...inventory, addons: products })
+    mocks.check.mockResolvedValue({ hasUpdate: false })
+    const store = useSkunkCatalogStore()
+    await store.reload()
+    await store.run(products, false)
+    manager.lastAddonDownloadChange = { itemType: 'aircraft', folderName: 'Fleet\\A' }
+    expect(products.map(store.status)).toEqual(['unchecked', 'current', 'current', 'current'])
+    manager.lastSkunkOperation = {
+      itemType: 'aircraft',
+      folderName: 'Fleet\\A',
+      result: { status: 'updated' },
+    }
+    expect(products.map(store.status)).toEqual(['updated', 'current', 'current', 'current'])
+  })
+
   it('makes affected products eligible for a new check after patch protection changes', async () => {
     const fleet = { ...addon('Fleet'), itemType: 'aircraft' as const }
     const plane = { ...fleet, folderName: 'Fleet/A' }

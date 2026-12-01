@@ -202,9 +202,9 @@ export default {
     recordUnavailable: 'Der Patch-Eintrag kann nicht gelesen werden.',
     protectPatch: 'Diesen Patch bei Updates behalten',
     preserveHint:
-      'Bei aktivem Schutz überspringt SkunkCrafts die Dateien dieses Patches. Gemeinsam genutzte Dateien bleiben geschützt, wenn ein anderer Patch sie schützt.',
+      'Für das Update dieses Flugzeugs ist der Patch-Schutz aktiv. Gemeinsam genutzte Dateien bleiben erhalten, wenn mindestens ein Patch sie schützt. Andere Updates haben eigene Schutzeinstellungen.',
     protectionOff:
-      'Der globale Patch-Schutz ist aus. Diese Wahl gilt, sobald du in SkunkCrafts „{option}“ aktivierst.',
+      '„{option}“ ist für das Update dieses Flugzeugs deaktiviert. Die Auswahl für diesen Patch bleibt gespeichert und gilt weiterhin für andere Updates mit aktivem Patch-Schutz.',
     overwrittenFiles: 'Überschriebene Dateien ({count})',
     noOriginals:
       'Es wurden keine Originale gesichert. Überschriebene Dateien lassen sich nicht wiederherstellen.',
@@ -220,7 +220,7 @@ export default {
       'Nach der Prüfung werden der Patch-Eintrag, seine Sicherungen und sein Update-Schutz entfernt.',
     forgetPatch: 'Eintrag entfernen',
     forgetHelp:
-      'Der Eintrag und seine Sicherungskopien der Originaldateien werden gelöscht. Eine Wiederherstellung über diesen Eintrag ist dann nicht mehr möglich. Die aktuellen Flugzeugdateien bleiben erhalten. SkunkCrafts kann später alle Dateien dieses Patches aktualisieren, die kein anderer Patch schützt.',
+      'Der Eintrag und seine Sicherungskopien der Originaldateien werden gelöscht. Eine Wiederherstellung über diesen Eintrag ist dann nicht mehr möglich. Die aktuellen Flugzeugdateien bleiben erhalten. Spätere Updates können sie ändern. Updates mit aktivem Patch-Schutz überspringen weiterhin Dateien, die ein anderer Patch schützt.',
     forgetConfirm:
       '{name} dauerhaft aus der Liste entfernen und die Sicherungen löschen? Die aktuellen Flugzeugdateien bleiben erhalten. Der Update-Schutz durch diesen Patch endet.',
     recordRemoved: 'Patch-Eintrag für {name} entfernt',

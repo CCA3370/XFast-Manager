@@ -202,9 +202,9 @@ export default {
     recordUnavailable: 'No se pudo leer el registro del parche.',
     protectPatch: 'Conservar este parche al actualizar',
     preserveHint:
-      'Con la protección activa, SkunkCrafts omite los archivos de este parche. Los archivos compartidos siguen protegidos si otro parche los protege.',
+      'La protección de parches está activa para la actualización de este avión. Un archivo compartido se conserva si algún parche lo protege. Cada elemento tiene su propio ajuste de protección.',
     protectionOff:
-      'La protección global está desactivada. Esta elección se aplicará cuando actives «{option}» en SkunkCrafts.',
+      '«{option}» está desactivado para la actualización de este avión. Tu elección para este parche se guarda y sigue aplicándose a otros elementos con la protección activa.',
     overwrittenFiles: 'Archivos sobrescritos ({count})',
     noOriginals:
       'No se guardaron copias de los originales. No se pueden restaurar los archivos sobrescritos.',
@@ -221,7 +221,7 @@ export default {
       'Tras la verificación se eliminarán el registro, las copias de seguridad y la protección de este parche.',
     forgetPatch: 'Eliminar registro',
     forgetHelp:
-      'Se eliminan el registro y las copias de los originales guardadas en él. Ya no podrás restaurar archivos desde este registro. Los archivos actuales del avión se conservan. SkunkCrafts podrá actualizar los archivos de este parche salvo que otro parche los proteja.',
+      'Se eliminan el registro y las copias de los originales guardadas en él. Ya no podrás restaurar archivos desde este registro. Los archivos actuales del avión se conservan. Las actualizaciones posteriores pueden modificarlos. Los elementos con la protección activa seguirán omitiendo los archivos que proteja otro parche.',
     forgetConfirm:
       '¿Quieres eliminar definitivamente el registro y las copias de {name}? Los archivos del avión seguirán como están y este parche dejará de protegerlos al actualizar.',
     recordRemoved: 'Se eliminó el registro de {name}',

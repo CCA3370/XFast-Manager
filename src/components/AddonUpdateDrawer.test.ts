@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { reactive } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AddonUpdatePlan } from '@/types'
+import type { AddonDownloadOptions } from '@/services/addonDownloadPreferences'
+import type { AddonUpdatableItemType, AddonUpdatePlan } from '@/types'
 import AddonUpdateDrawer from './AddonUpdateDrawer.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -11,9 +13,31 @@ const mocks = vi.hoisted(() => ({
   setChannel: vi.fn(),
   getChannels: vi.fn(),
   execute: vi.fn(),
-  setLiveries: vi.fn(),
+  getPreferences: vi.fn(),
   setPreferences: vi.fn(),
+  executing: vi.fn(),
+  rootPath: vi.fn(),
 }))
+
+type DownloadChange = { itemType: AddonUpdatableItemType; folderName: string }
+const defaults: AddonDownloadOptions = {
+  includeLiveries: true,
+  applyBlacklist: true,
+  preserveInstalledPatches: true,
+}
+const preferences = reactive<Record<string, AddonDownloadOptions>>({})
+const changes = reactive<{ download?: DownloadChange }>({})
+
+function saveOption(
+  itemType: AddonUpdatableItemType,
+  folderName: string,
+  key: keyof AddonDownloadOptions,
+  enabled: boolean,
+) {
+  const id = itemType + ':' + folderName
+  preferences[id] = { ...defaults, ...preferences[id], [key]: enabled }
+  changes.download = { itemType, folderName }
+}
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
@@ -21,7 +45,7 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }))
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     xplaneGeneration: 1,
-    captureXplaneContext: () => ({ path: '/sim', isCurrent: () => true }),
+    captureXplaneContext: () => ({ path: mocks.rootPath(), isCurrent: () => true }),
   }),
 }))
 vi.mock('@/stores/modal', () => ({ useModalStore: () => ({}) }))
@@ -32,15 +56,14 @@ vi.mock('@/stores/management', () => ({
     setAddonUpdateItemBetaPreference: mocks.setBeta,
     setSkunkChannel: mocks.setChannel,
     getSkunkChannelChoices: mocks.getChannels,
-    setSkunkLiveries: mocks.setLiveries,
-    setAddonUpdateOptions: mocks.setPreferences,
+    getAddonDownloadOptions: mocks.getPreferences,
+    setAddonDownloadOption: mocks.setPreferences,
+    isExecutingAddonUpdate: mocks.executing,
+    get lastAddonDownloadChange() {
+      return changes.download
+    },
     executeAddonUpdate: mocks.execute,
     aircraft: [],
-    addonUpdateOptions: {
-      includeLiveries: true,
-      applyBlacklist: true,
-      preserveInstalledPatches: true,
-    },
   }),
 }))
 
@@ -62,7 +85,18 @@ const stablePlan: AddonUpdatePlan = {
   legacyBetaEnabled: false,
 }
 
-beforeEach(() => vi.resetAllMocks())
+beforeEach(() => {
+  vi.resetAllMocks()
+  mocks.rootPath.mockReturnValue('/sim')
+  for (const id of Object.keys(preferences)) delete preferences[id]
+  changes.download = undefined
+  mocks.getPreferences.mockImplementation(
+    (itemType: string, folderName: string) => preferences[itemType + ':' + folderName] ?? defaults,
+  )
+  mocks.setPreferences.mockImplementation(saveOption)
+  mocks.executing.mockReturnValue(false)
+  mocks.getChannels.mockResolvedValue(null)
+})
 
 const felis = { itemType: 'aircraft', folderName: '747 Felis', displayName: '747 Felis' } as const
 const betaPlan = {
@@ -89,7 +123,7 @@ async function chooseChannel(drawer: VueWrapper, label: string) {
 }
 
 describe('SkunkCrafts v4 channel selection', () => {
-  it('shows one aircraft livery switch and a matching blacklist switch on a named channel', async () => {
+  it('shows the plan’s effective livery value and saves the choice for this update item', async () => {
     mocks.buildPlan
       .mockResolvedValueOnce({ ...betaPlan, liveryUpdates: false })
       .mockResolvedValue({ ...betaPlan, liveryUpdates: true })
@@ -110,10 +144,20 @@ describe('SkunkCrafts v4 channel selection', () => {
       expect(drawer.text()).not.toContain('management.removeChannel')
       await switches[0].trigger('click')
       await flushPromises()
-      expect(mocks.setLiveries).toHaveBeenCalledWith(felis.folderName, true)
-      expect(mocks.setPreferences).not.toHaveBeenCalled()
+      expect(mocks.setPreferences).toHaveBeenCalledWith(
+        'aircraft',
+        felis.folderName,
+        'includeLiveries',
+        true,
+      )
+      expect(drawer.findAll('[role="switch"]')[0].attributes('aria-checked')).toBe('true')
       await drawer.findAll('[role="switch"]')[1].trigger('click')
-      expect(mocks.setPreferences).toHaveBeenCalledWith({ applyBlacklist: false })
+      expect(mocks.setPreferences).toHaveBeenCalledWith(
+        'aircraft',
+        felis.folderName,
+        'applyBlacklist',
+        false,
+      )
     } finally {
       drawer.unmount()
     }
@@ -255,7 +299,7 @@ it('shows patch protection for a registered aircraft folder with a separate depo
   }
 })
 
-it('explains and changes the global patch preference from an aircraft with a failed check', async () => {
+it('explains and changes this item’s patch preference after a failed aircraft check', async () => {
   mocks.buildPlan.mockRejectedValue(new Error('Unreadable patch record'))
   mocks.getChannels.mockResolvedValue(null)
   const drawer = mount(AddonUpdateDrawer, {
@@ -282,10 +326,223 @@ it('explains and changes the global patch preference from an aircraft with a fai
     expect(mocks.setPreferences).not.toHaveBeenCalled()
     expect(control.attributes('aria-checked')).toBe('true')
     await control.trigger('click')
-    expect(mocks.setPreferences).toHaveBeenCalledWith({ preserveInstalledPatches: false })
+    expect(mocks.setPreferences).toHaveBeenCalledWith(
+      'aircraft',
+      felis.folderName,
+      'preserveInstalledPatches',
+      false,
+    )
   } finally {
     drawer.unmount()
   }
+})
+
+describe('per-item download options', () => {
+  const aircraft = { ...felis, folderName: 'Shared', displayName: 'Aircraft' }
+  const custom = { ...aircraft, itemType: 'custom' as const, displayName: 'Separate depot' }
+
+  async function openPair() {
+    const drawer = mount(AddonUpdateDrawer, {
+      props: { show: true, tasks: [aircraft, custom], activeTaskKey: 'aircraft:Shared' },
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+    return drawer
+  }
+  function toggle(drawer: VueWrapper, label: string) {
+    return drawer.get<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)
+  }
+
+  it('identifies cards with identical product titles by their full folder and item type', async () => {
+    mocks.buildPlan.mockImplementation(async (itemType, folderName) => ({
+      ...stablePlan,
+      itemType,
+      folderName,
+      productName: folderName === 'Unique' ? 'Unique plane' : 'Same model',
+    }))
+    const drawer = mount(AddonUpdateDrawer, {
+      props: {
+        show: true,
+        tasks: [
+          { ...aircraft, folderName: 'Fleet/One', displayName: 'One' },
+          { ...aircraft, folderName: 'Fleet/Two', displayName: 'Two' },
+          { ...custom, folderName: 'Fleet/Two', displayName: 'Two custom' },
+          { ...aircraft, folderName: 'Unique', displayName: 'Unique plane' },
+        ],
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    try {
+      await flushPromises()
+      expect(drawer.get('[title="Fleet/One"]').text()).toBe('addonType.Aircraft · Fleet/One')
+      expect(drawer.findAll('[title="Fleet/Two"]').map((path) => path.text())).toEqual([
+        'addonType.Aircraft · Fleet/Two',
+        'csl.custom · Fleet/Two',
+      ])
+      expect(drawer.find('[title="Unique"]').exists()).toBe(false)
+    } finally {
+      drawer.unmount()
+    }
+  })
+
+  it('uses this aircraft’s saved livery choice for a non-Skunk updater', async () => {
+    preferences['aircraft:Shared'] = { ...defaults, includeLiveries: false }
+    mocks.buildPlan.mockResolvedValue({ ...stablePlan, provider: 'x-updater' })
+    const drawer = await openPair()
+    try {
+      const control = toggle(drawer, 'management.includeLiveries')
+      expect(control.attributes('aria-checked')).toBe('false')
+      expect(drawer.find('[aria-label="skunk.preserveInstalledPatches"]').exists()).toBe(false)
+      await control.trigger('click')
+      await flushPromises()
+      expect(mocks.setPreferences).toHaveBeenCalledWith(
+        'aircraft',
+        'Shared',
+        'includeLiveries',
+        true,
+      )
+      expect(toggle(drawer, 'management.includeLiveries').attributes('aria-checked')).toBe('true')
+    } finally {
+      drawer.unmount()
+    }
+  })
+
+  it('lets another card save independently while the first item is saving', async () => {
+    mocks.buildPlan.mockImplementation(async (itemType, folderName) => ({
+      ...stablePlan,
+      itemType,
+      folderName,
+    }))
+    preferences['custom:Shared'] = { ...defaults, preserveInstalledPatches: false }
+    let finishAircraftSave!: () => void
+    mocks.setPreferences.mockImplementationOnce(
+      (itemType, folderName, key, enabled) =>
+        new Promise<void>((resolve) => {
+          finishAircraftSave = () => {
+            saveOption(itemType, folderName, key, enabled)
+            resolve()
+          }
+        }),
+    )
+    const drawer = await openPair()
+    try {
+      await toggle(drawer, 'skunk.preserveInstalledPatches').trigger('click')
+      expect(toggle(drawer, 'management.applyBlacklist').element.disabled).toBe(true)
+      await drawer.setProps({ activeTaskKey: 'custom:Shared' })
+      expect(toggle(drawer, 'skunk.preserveInstalledPatches').attributes('aria-checked')).toBe(
+        'false',
+      )
+      expect(toggle(drawer, 'management.applyBlacklist').element.disabled).toBe(false)
+      await toggle(drawer, 'management.applyBlacklist').trigger('click')
+      await flushPromises()
+      expect(mocks.setPreferences.mock.calls).toEqual([
+        ['aircraft', 'Shared', 'preserveInstalledPatches', false],
+        ['custom', 'Shared', 'applyBlacklist', false],
+      ])
+      expect(mocks.buildPlan.mock.calls.map(([type]) => type)).toEqual([
+        'aircraft',
+        'custom',
+        'custom',
+      ])
+      finishAircraftSave()
+      await flushPromises()
+      expect(mocks.buildPlan.mock.calls.map(([type]) => type)).toEqual([
+        'aircraft',
+        'custom',
+        'custom',
+        'aircraft',
+      ])
+      expect(toggle(drawer, 'management.applyBlacklist').attributes('aria-checked')).toBe('false')
+      await drawer.setProps({ activeTaskKey: 'aircraft:Shared' })
+      expect(toggle(drawer, 'management.applyBlacklist').attributes('aria-checked')).toBe('true')
+      expect(toggle(drawer, 'skunk.preserveInstalledPatches').attributes('aria-checked')).toBe(
+        'false',
+      )
+    } finally {
+      drawer.unmount()
+    }
+  })
+
+  it('discards a late preview and coalesces changes without rechecking the other card', async () => {
+    let oldPlan!: (plan: AddonUpdatePlan) => void
+    mocks.buildPlan
+      .mockImplementationOnce(() => new Promise<AddonUpdatePlan>((resolve) => (oldPlan = resolve)))
+      .mockResolvedValueOnce({ ...stablePlan, itemType: 'custom' })
+      .mockResolvedValue({ ...stablePlan, remoteVersion: 'latest-preview' })
+    const drawer = await openPair()
+    try {
+      saveOption('aircraft', 'Shared', 'applyBlacklist', false)
+      saveOption('aircraft', 'Shared', 'preserveInstalledPatches', false)
+      expect(mocks.buildPlan).toHaveBeenCalledTimes(2)
+      oldPlan({ ...stablePlan, remoteVersion: 'outdated-preview' })
+      await flushPromises()
+      expect(mocks.buildPlan.mock.calls.map(([type]) => type)).toEqual([
+        'aircraft',
+        'custom',
+        'aircraft',
+      ])
+      expect(drawer.text()).toContain('latest-preview')
+      expect(drawer.text()).not.toContain('outdated-preview')
+      expect(toggle(drawer, 'management.applyBlacklist').attributes('aria-checked')).toBe('false')
+      await drawer.setProps({ show: false })
+      saveOption('custom', 'Shared', 'applyBlacklist', false)
+      expect(mocks.buildPlan).toHaveBeenCalledTimes(3)
+      await drawer.setProps({ show: true, activeTaskKey: 'custom:Shared' })
+      await flushPromises()
+      expect(mocks.buildPlan.mock.calls.map(([type]) => type)).toEqual([
+        'aircraft',
+        'custom',
+        'aircraft',
+        'custom',
+      ])
+    } finally {
+      drawer.unmount()
+    }
+  })
+
+  it('keeps saved choices on write failure and locks only the executing item', async () => {
+    mocks.buildPlan.mockResolvedValue(stablePlan)
+    mocks.executing.mockImplementation((itemType) => itemType === 'custom')
+    mocks.setPreferences.mockRejectedValueOnce(new Error('Cannot save this preference'))
+    const drawer = await openPair()
+    try {
+      await toggle(drawer, 'management.applyBlacklist').trigger('click')
+      await flushPromises()
+      expect(toggle(drawer, 'management.applyBlacklist').attributes('aria-checked')).toBe('true')
+      expect(toggle(drawer, 'management.applyBlacklist').element.disabled).toBe(false)
+      expect(mocks.buildPlan).toHaveBeenCalledTimes(2)
+      await drawer.setProps({ activeTaskKey: 'custom:Shared' })
+      expect(toggle(drawer, 'management.applyBlacklist').element.disabled).toBe(true)
+      expect(toggle(drawer, 'skunk.preserveInstalledPatches').element.disabled).toBe(true)
+    } finally {
+      drawer.unmount()
+    }
+  })
+
+  it.each([
+    { root: 'C:/X-Plane', changedFolder: 'vendor\\demo/', expectedChecks: 2 },
+    { root: '/sim', changedFolder: 'vendor\\demo/', expectedChecks: 1 },
+    { root: '/sim', changedFolder: 'Vendor\\Demo/', expectedChecks: 2 },
+  ])(
+    'matches equivalent item paths for $root and $changedFolder',
+    async ({ root, changedFolder, expectedChecks }) => {
+      mocks.rootPath.mockReturnValue(root)
+      mocks.buildPlan.mockResolvedValue(stablePlan)
+      const drawer = mount(AddonUpdateDrawer, {
+        props: { show: true, tasks: [{ ...task, folderName: 'Vendor/Demo' }] },
+        global: { stubs: { Teleport: true } },
+      })
+      try {
+        await flushPromises()
+        changes.download = { itemType: 'plugin', folderName: changedFolder }
+        await flushPromises()
+        expect(mocks.buildPlan).toHaveBeenCalledTimes(expectedChecks)
+        expect(mocks.buildPlan).toHaveBeenLastCalledWith('plugin', 'Vendor/Demo', undefined)
+      } finally {
+        drawer.unmount()
+      }
+    },
+  )
 })
 
 describe('SkunkCrafts legacy beta control', () => {
