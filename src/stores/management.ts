@@ -65,8 +65,8 @@ const PROTECTED_AIRCRAFT_NAMES = new Set([
   'stinson l-5 sentinel',
 ])
 
-export function isProtectedAircraft(displayName: string): boolean {
-  return PROTECTED_AIRCRAFT_NAMES.has(displayName.toLowerCase())
+export function isProtectedAircraft(folderName: string): boolean {
+  return PROTECTED_AIRCRAFT_NAMES.has(folderName.split(/[\\/]/).pop()?.toLowerCase() ?? '')
 }
 
 // Cache structure for update check results
@@ -878,20 +878,6 @@ export const useManagementStore = defineStore('management', () => {
     return invoke<void>('set_skunk_liveries', { xplanePath: operationRoot, folderName, enabled })
   }
 
-  function removeSkunkChannel(
-    itemType: AddonUpdatableItemType,
-    folderName: string,
-    channel: string,
-  ) {
-    const { operationRoot, invoke } = captureOperation()
-    return invoke<void>('remove_skunk_channel', {
-      xplanePath: operationRoot,
-      itemType,
-      folderName,
-      channel,
-    })
-  }
-
   async function buildAddonUpdatePlan(
     itemType: AddonUpdatableItemType,
     folderName: string,
@@ -1191,7 +1177,7 @@ export const useManagementStore = defineStore('management', () => {
     // Prevent disabling protected aircraft
     if (itemType === 'aircraft') {
       const item = findAircraftEntry(folderName)
-      if (item && item.enabled && isProtectedAircraft(item.displayName)) {
+      if (item && item.enabled && isProtectedAircraft(item.folderName)) {
         toast.warning(t('management.protectedAircraft'))
         return
       }
@@ -1400,7 +1386,7 @@ export const useManagementStore = defineStore('management', () => {
     if (itemType === 'aircraft' && !enabled) {
       toChange = toChange.filter((fn) => {
         const item = aircraft.value.find((a) => a.folderName === fn)
-        return !item || !isProtectedAircraft(item.displayName)
+        return !item || !isProtectedAircraft(item.folderName)
       })
     }
 
@@ -1533,7 +1519,6 @@ export const useManagementStore = defineStore('management', () => {
     setAddonUpdateItemBetaPreference,
     getSkunkChannelChoices,
     setSkunkChannel,
-    removeSkunkChannel,
     setSkunkLiveries,
     fetchAddonUpdatePreview,
     buildAddonUpdatePlan,

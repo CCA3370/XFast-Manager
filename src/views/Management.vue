@@ -1283,7 +1283,7 @@ const isLoading = computed(() => {
                   :is-toggling="togglingItems.has(`aircraft:${item.folderName}`)"
                   :selected="selectedAircraft.has(item.folderName)"
                   :show-checkbox="selectionMode"
-                  :is-protected="isProtectedAircraft(item.displayName)"
+                  :is-protected="isProtectedAircraft(item.folderName)"
                   @toggle-enabled="(fn) => handleToggleEnabled('aircraft', fn)"
                   @delete="(fn) => handleDelete('aircraft', fn)"
                   @open-folder="(fn) => handleOpenFolder('aircraft', fn)"

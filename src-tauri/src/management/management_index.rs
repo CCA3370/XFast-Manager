@@ -722,30 +722,29 @@ fn scan_single_aircraft_folder(
         .unwrap_or_default();
 
     let is_zibo = zibo_updater::is_zibo_aircraft(folder_name, &acf_name);
-    let (version, update_url, update_provider, cfg_disabled) = if is_zibo {
+    let (info, update_provider) = if is_zibo {
         (
-            zibo_updater::read_local_version_for_scan(folder),
-            Some(zibo_updater::ZIBO_RSS_URL.to_string()),
+            LocalUpdateMetadata {
+                version: zibo_updater::read_local_version_for_scan(folder),
+                update_url: Some(zibo_updater::ZIBO_RSS_URL.to_string()),
+                ..Default::default()
+            },
             Some(zibo_updater::ZIBO_PROVIDER.to_string()),
-            None,
         )
     } else {
-        // Read version info (priority: skunkcrafts_updater.cfg > version files)
-        let (mut version, mut update_url, cfg_disabled) =
-            read_version_from_paths(updater_cfg_path.as_deref(), &version_file_paths);
-        if update_url.is_none() && has_xupdater_hints {
+        let mut info = local_update_metadata(updater_cfg_path.as_deref(), &version_file_paths);
+        if info.update_url.is_none() && has_xupdater_hints {
             if let Some(profile) = find_profile_in_folder(folder) {
-                update_url = Some(tag_host_as_update_url(&profile.host));
-                if version.is_none() {
-                    version = profile.version_label.clone();
-                }
+                info.update_url = Some(tag_host_as_update_url(&profile.host));
+                info.version = info.version.or(profile.version_label);
             }
         }
-        let update_provider = update_url
+        let provider = info
+            .update_url
             .as_deref()
             .map(detect_update_provider)
             .map(str::to_string);
-        (version, update_url, update_provider, cfg_disabled)
+        (info, provider)
     };
 
     let relative_path = folder
@@ -756,19 +755,19 @@ fn scan_single_aircraft_folder(
 
     Some(AircraftInfo {
         folder_name: relative_path,
-        display_name: folder_name.to_string(),
+        display_name: info.name.unwrap_or_else(|| folder_name.to_string()),
         acf_file: acf_name,
         acf_files,
         enabled,
         has_mixed_acf_states,
         has_liveries,
         livery_count,
-        version,
-        update_url,
+        version: info.version,
+        update_url: info.update_url,
         update_provider,
         latest_version: None, // Will be populated by check_aircraft_updates
         has_update: false,    // Will be set by check_aircraft_updates
-        cfg_disabled,
+        cfg_disabled: info.cfg_disabled,
     })
 }
 
@@ -796,47 +795,50 @@ pub fn get_aircraft_folder_state(xplane_path: &Path, folder_name: &str) -> Resul
     rescan_aircraft_folder_entry(xplane_path, folder_name)
 }
 
-/// Read version from already-discovered paths (avoids extra directory reads)
-/// Returns (version, update_url, cfg_disabled) tuple
+#[derive(Default)]
+struct LocalUpdateMetadata {
+    name: Option<String>,
+    version: Option<String>,
+    update_url: Option<String>,
+    cfg_disabled: Option<bool>,
+}
+
+impl LocalUpdateMetadata {
+    fn version_info(self) -> (Option<String>, Option<String>, Option<bool>) {
+        (self.version, self.update_url, self.cfg_disabled)
+    }
+}
+
 pub fn read_version_from_paths(
     updater_cfg: Option<&Path>,
-    version_files: &[std::path::PathBuf],
+    version_files: &[PathBuf],
 ) -> (Option<String>, Option<String>, Option<bool>) {
-    let mut update_url: Option<String> = None;
-    let mut cfg_disabled: Option<bool> = None;
+    local_update_metadata(updater_cfg, version_files).version_info()
+}
 
-    // First, try skunkcrafts_updater.cfg (higher priority)
-    if let Some(cfg_path) = updater_cfg {
-        if let Ok(content) = fs::read_to_string(cfg_path) {
-            let mut cfg_version: Option<String> = None;
-
-            for line in content.lines() {
-                let line = line.trim();
-                if line.is_empty() {
-                    continue;
-                }
-                if let Some((key, value_raw)) = line.split_once('|') {
-                    let value = value_raw.trim();
-                    if key.eq_ignore_ascii_case("version") {
-                        if !value.is_empty() {
-                            cfg_version = Some(value.to_string());
-                        }
-                    } else if key.eq_ignore_ascii_case("module") {
-                        if !value.is_empty() {
-                            update_url = Some(value.to_string());
-                        }
-                    } else if key.eq_ignore_ascii_case("disabled") {
-                        cfg_disabled = Some(value.eq_ignore_ascii_case("true") || value == "1");
-                    }
-                }
-            }
-
-            if cfg_version.is_some() {
-                return (cfg_version, update_url, cfg_disabled);
-            }
-        }
+fn local_update_metadata(
+    updater_cfg: Option<&Path>,
+    version_files: &[PathBuf],
+) -> LocalUpdateMetadata {
+    let mut info = LocalUpdateMetadata::default();
+    if let Some(text) = updater_cfg.and_then(|path| fs::read_to_string(path).ok()) {
+        let mut fields = skunk_updater::parse_cfg_lines(&text);
+        // Reconciliation persists the publisher's name in the product cfg. Read it
+        // before the list is sorted, including during offline and single-item scans.
+        info.name = fields.remove("name").filter(|s| !s.is_empty());
+        info.version = fields.remove("version").filter(|s| !s.is_empty());
+        info.update_url = fields.remove("module").filter(|s| !s.is_empty());
+        info.cfg_disabled = fields
+            .get("disabled")
+            .map(|s| s.eq_ignore_ascii_case("true") || s == "1");
     }
+    if info.version.is_none() {
+        info.version = version_from_files(version_files);
+    }
+    info
+}
 
+fn version_from_files(version_files: &[PathBuf]) -> Option<String> {
     // Fall back to version files
     let mut version_tokens: Vec<String> = Vec::new();
     let mut seen_tokens: HashSet<String> = HashSet::new();
@@ -870,19 +872,19 @@ pub fn read_version_from_paths(
         }
     }
     if !version_tokens.is_empty() {
-        return (Some(version_tokens.join("/")), update_url, cfg_disabled);
+        return Some(version_tokens.join("/"));
     }
 
     // Fallback: try to parse pure digit string (e.g., "020310" -> "2.3.10")
     if let Some(ref first_line) = first_line_fallback {
         if let Some(parsed) = try_parse_digit_version(first_line) {
-            return (Some(parsed), update_url, cfg_disabled);
+            return Some(parsed);
         }
         // Last resort: return the first line as-is
-        return (first_line_fallback, update_url, cfg_disabled);
+        return first_line_fallback;
     }
 
-    (None, update_url, cfg_disabled)
+    None
 }
 
 fn detect_update_provider(update_url: &str) -> &'static str {
@@ -896,9 +898,12 @@ fn detect_update_provider(update_url: &str) -> &'static str {
 /// Read version information from a folder (used by plugins where we don't have pre-collected paths)
 /// Returns (version, update_url, cfg_disabled) tuple
 pub fn read_version_info_with_url(folder: &Path) -> (Option<String>, Option<String>, Option<bool>) {
-    let read_dir = match fs::read_dir(folder) {
-        Ok(rd) => rd,
-        Err(_) => return (None, None, None),
+    folder_update_metadata(folder).version_info()
+}
+
+fn folder_update_metadata(folder: &Path) -> LocalUpdateMetadata {
+    let Ok(read_dir) = fs::read_dir(folder) else {
+        return LocalUpdateMetadata::default();
     };
 
     let mut updater_cfg_path: Option<std::path::PathBuf> = None;
@@ -940,19 +945,18 @@ pub fn read_version_info_with_url(folder: &Path) -> (Option<String>, Option<Stri
     }
 
     let updater_cfg_path = updater_cfg_path.or_else(|| skunk_updater::local_config_path(folder));
-    let (mut version, mut update_url, cfg_disabled) =
-        read_version_from_paths(updater_cfg_path.as_deref(), &version_file_paths);
+    let mut info = local_update_metadata(updater_cfg_path.as_deref(), &version_file_paths);
 
-    if update_url.is_none() && has_xupdater_hints {
+    if info.update_url.is_none() && has_xupdater_hints {
         if let Some(profile) = find_profile_in_folder(folder) {
-            update_url = Some(tag_host_as_update_url(&profile.host));
-            if version.is_none() {
-                version = profile.version_label.clone();
+            info.update_url = Some(tag_host_as_update_url(&profile.host));
+            if info.version.is_none() {
+                info.version = profile.version_label.clone();
             }
         }
     }
 
-    (version, update_url, cfg_disabled)
+    info
 }
 
 /// Check if a string contains a version-like pattern (digit(s).digit(s))
@@ -1110,12 +1114,13 @@ fn scan_single_plugin_folder(path: &Path, folder_name: &str) -> Option<PluginInf
     };
 
     // Read version info with update URL
-    let (version, update_url, cfg_disabled) = if shared {
-        (None, None, None)
+    let info = if shared {
+        LocalUpdateMetadata::default()
     } else {
-        read_version_info_with_url(path)
+        folder_update_metadata(path)
     };
-    let update_provider = update_url
+    let update_provider = info
+        .update_url
         .as_deref()
         .map(detect_update_provider)
         .map(str::to_string);
@@ -1152,17 +1157,17 @@ fn scan_single_plugin_folder(path: &Path, folder_name: &str) -> Option<PluginInf
 
     Some(PluginInfo {
         folder_name: folder_name.to_string(),
-        display_name: folder_name.to_string(),
+        display_name: info.name.unwrap_or_else(|| folder_name.to_string()),
         xpl_files: all_files,
         enabled,
         platform,
-        version,
-        update_url,
+        version: info.version,
+        update_url: info.update_url,
         update_provider,
         latest_version: None, // Will be populated by check_plugins_updates
         manual_update_url: None,
         has_update: false, // Will be set by check_plugins_updates
-        cfg_disabled,
+        cfg_disabled: info.cfg_disabled,
         has_scripts,
         script_count,
     })
@@ -2677,8 +2682,9 @@ pub fn delete_lua_script(xplane_path: &Path, file_name: &str) -> Result<()> {
 mod tests {
     use super::{
         check_aircraft_updates, delete_management_item, migrated_opensam_module,
-        remove_dir_all_with_permission_fix, resolve_management_path, scan_aircraft, scan_navdata,
-        scan_plugins, toggle_aircraft_acf_file, toggle_aircraft_folder, toggle_management_item,
+        remove_dir_all_with_permission_fix, rescan_aircraft_folder_entry, resolve_management_path,
+        scan_aircraft, scan_navdata, scan_plugins, toggle_aircraft_acf_file,
+        toggle_aircraft_folder, toggle_management_item,
     };
     use std::collections::HashMap;
     use std::fs;
@@ -2723,7 +2729,7 @@ mod tests {
         let server = format!("http://{}", listener.local_addr().unwrap());
         fs::write(
             folder.join("skunkcrafts_updater.cfg"),
-            format!("name|Candidate aircraft\nmodule|{server}/main/\nversion|2.0b3\n"),
+            format!("name|Previous product name\nmodule|{server}/main/\nversion|2.0b3\n"),
         )
         .unwrap();
         fs::write(
@@ -2775,6 +2781,7 @@ mod tests {
         });
 
         let mut aircraft = scan_aircraft(root.path()).unwrap().entries;
+        assert_eq!(aircraft[0].display_name, "Previous product name");
         aircraft[0].version = Some("2.0b2".into());
         aircraft[0].latest_version = Some("1.0r2".into());
         aircraft[0].has_update = true;
@@ -2788,6 +2795,18 @@ mod tests {
             .iter()
             .all(|path| path.contains("/candidate/")));
         assert_eq!(aircraft[0].display_name, "Candidate aircraft");
+        // The mock depot has stopped. A full scan and a per-aircraft refresh
+        // must both render the same name before any subsequent network check.
+        assert_eq!(
+            scan_aircraft(root.path()).unwrap().entries[0].display_name,
+            "Candidate aircraft"
+        );
+        assert_eq!(
+            rescan_aircraft_folder_entry(root.path(), "DemoPlane")
+                .unwrap()
+                .display_name,
+            "Candidate aircraft"
+        );
 
         fs::remove_file(selected_channel).unwrap();
         aircraft[0].latest_version = Some("1.0r2".into());
