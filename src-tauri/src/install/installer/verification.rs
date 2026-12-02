@@ -718,6 +718,7 @@ impl Installer {
             .find(|(_, path)| path == &member)
             .map(|(index, _)| *index)
             .with_context(|| format!("7z member not found for retry: {relative_path}"))?;
+        let target = prepare_install_directory(target)?;
         let destination = target
             .join(sanitize_path(Path::new(relative_path)).context("Unsafe path in 7z retry")?);
         let parent = destination.parent().context("Missing 7z retry directory")?;
@@ -727,7 +728,7 @@ impl Installer {
             check_archive_cancelled(&self.task_control)
         })?;
         package.check_source()?;
-        output.persist(&destination)?;
+        persist_install_file(output, &destination)?;
         Ok(())
     }
 

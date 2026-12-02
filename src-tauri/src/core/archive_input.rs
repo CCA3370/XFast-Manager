@@ -760,8 +760,11 @@ pub(crate) fn extract_rar_member(
             let parent = destination
                 .parent()
                 .context("Missing RAR extraction directory")?;
-            archive_workspace_space(parent, entry.size)?;
-            let mut output = NamedTempFile::new_in(parent)?;
+            let parent = crate::path_utils::prepare_install_directory(parent)?;
+            let destination =
+                parent.join(destination.file_name().context("Missing RAR output name")?);
+            archive_workspace_space(&parent, entry.size)?;
+            let mut output = NamedTempFile::new_in(&parent)?;
             let mut remaining = entry.size;
             archive.read(|bytes| {
                 check()?;
@@ -771,7 +774,7 @@ pub(crate) fn extract_rar_member(
                 output.write_all(bytes)
             })?;
             anyhow::ensure!(remaining == 0, "RAR member was truncated");
-            output.persist(destination)?;
+            crate::path_utils::persist_install_file(output, &destination)?;
             return Ok(());
         }
         archive.skip()?;
@@ -890,6 +893,29 @@ mod tests {
     use std::fs;
     use std::io::Read;
     use tempfile::tempdir;
+
+    #[cfg(windows)]
+    #[test]
+    fn rar_member_replaces_a_file_beyond_the_legacy_windows_path_limit() {
+        use crate::rar_test_fixtures::{stored_rar, RarVersion};
+
+        let dir = tempdir().unwrap();
+        let archive = dir.path().join("aircraft.rar");
+        fs::write(
+            &archive,
+            stored_rar(RarVersion::Rar5, &[("panel.png", b"new")]).bytes,
+        )
+        .unwrap();
+        let parent = dir.path().join("a".repeat(125)).join("b".repeat(125));
+        fs::create_dir_all(&parent).unwrap();
+        let destination = parent.join("panel.png");
+        fs::write(&destination, b"original").unwrap();
+        assert!(destination.as_os_str().len() > 260);
+
+        super::extract_rar_member(&archive, "panel.png", &destination, None, || Ok(())).unwrap();
+        assert_eq!(fs::read(destination).unwrap(), b"new");
+        assert_eq!(fs::read_dir(parent).unwrap().count(), 1);
+    }
 
     #[test]
     fn rar_listing_validates_all_headers_and_accepts_valid_empty_archives() {

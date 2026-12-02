@@ -16,6 +16,7 @@ use crate::models::{
     AddonType, FileHash, HashAlgorithm, InstallPhase, InstallProgress, InstallResult, InstallTask,
     ParallelTaskProgress, TaskResult,
 };
+use crate::path_utils::{persist_install_file, prepare_install_directory};
 use crate::sevenz_package::SevenzPackage;
 use crate::task_control::TaskControl;
 use crate::zip_package::{FileSnapshot, ZipEntry, ZipPackage};
