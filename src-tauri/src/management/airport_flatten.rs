@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
@@ -24,7 +24,8 @@ use crate::models::{
 };
 use crate::scenery_index::SceneryIndexManager;
 
-const FLATTEN_LINE: &str = "1302 flatten 1";
+#[path = "airport_flatten/apt.rs"]
+mod apt;
 
 static PARSED_APT_CACHE: LazyLock<RwLock<HashMap<String, ParsedAptCacheEntry>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
@@ -33,7 +34,7 @@ static AIRPORT_FLATTEN_INDEX_CACHE: LazyLock<RwLock<HashMap<String, AirportFlatt
 static AIRPORT_FLATTEN_INDEX_BUILD_LOCK: LazyLock<TokioMutex<()>> =
     LazyLock::new(|| TokioMutex::new(()));
 
-const AIRPORT_FLATTEN_INDEX_VERSION: u32 = 2;
+const AIRPORT_FLATTEN_INDEX_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct FileStamp {
@@ -44,7 +45,7 @@ struct FileStamp {
 #[derive(Debug, Clone)]
 struct ParsedAptCacheEntry {
     stamp: FileStamp,
-    airports: Vec<AptAirportBlock>,
+    airports: Vec<CachedAirportRecord>,
 }
 
 #[derive(Debug, Clone)]
@@ -71,8 +72,18 @@ struct CachedAirportRecord {
     icao: String,
     airport_name: String,
     flattened: bool,
-    byte_start: u64,
-    byte_end: u64,
+    any_flattened: bool,
+}
+
+impl CachedAirportRecord {
+    // An override is in sync only when all blocks sharing the airport ID match it.
+    fn current_state_for(&self, desired: bool) -> bool {
+        if desired {
+            self.flattened
+        } else {
+            self.any_flattened
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +94,16 @@ struct SourceFileIndexEntry {
     folder_name: Option<String>,
     stamp: FileStamp,
     airports: Vec<CachedAirportRecord>,
+}
+
+impl SourceFileIndexEntry {
+    fn airport(&self, icao: &str) -> Option<&CachedAirportRecord> {
+        let index = self
+            .airports
+            .binary_search_by(|airport| airport.icao.as_str().cmp(icao))
+            .ok()?;
+        Some(&self.airports[index])
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -98,15 +119,6 @@ struct CandidateSourceFile {
     source_label: String,
     source_path: String,
     folder_name: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct AptAirportBlock {
-    icao: String,
-    name: String,
-    flattened: bool,
-    start: usize,
-    end: usize,
 }
 
 fn read_file_stamp(path: &Path) -> io::Result<FileStamp> {
@@ -125,8 +137,8 @@ fn read_optional_file_stamp(path: &Path) -> Option<FileStamp> {
     read_file_stamp(path).ok()
 }
 
-fn parsed_apt_blocks(path: &Path) -> io::Result<Vec<AptAirportBlock>> {
-    let key = path.to_string_lossy().to_string();
+fn parsed_apt_blocks(path: &Path) -> io::Result<Vec<CachedAirportRecord>> {
+    let key = canonical_source_path(path);
     let stamp = read_file_stamp(path)?;
 
     if let Some(cached) = PARSED_APT_CACHE
@@ -139,8 +151,7 @@ fn parsed_apt_blocks(path: &Path) -> io::Result<Vec<AptAirportBlock>> {
         }
     }
 
-    let text = fs::read_to_string(path)?;
-    let airports = summarize_apt_text(&text);
+    let airports = apt::read_airports(path)?;
 
     if let Ok(mut cache) = PARSED_APT_CACHE.write() {
         cache.insert(
@@ -163,141 +174,6 @@ fn global_airports_apt_path(xplane_root: &Path) -> PathBuf {
         .join("apt.dat")
 }
 
-fn is_airport_header(line: &str) -> bool {
-    line.starts_with("1 ") || line.starts_with("16 ") || line.starts_with("17 ")
-}
-
-fn is_flatten_line(line: &str) -> bool {
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    parts.len() == 3 && parts[0] == "1302" && parts[1] == "flatten" && parts[2] == "1"
-}
-
-fn parse_airport_header(line: &str) -> Option<(String, String)> {
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 5 {
-        return None;
-    }
-
-    let icao = parts[4].trim().to_uppercase();
-    if icao.is_empty() {
-        return None;
-    }
-
-    let name = if parts.len() > 5 {
-        parts[5..].join(" ")
-    } else {
-        icao.clone()
-    };
-
-    Some((icao, name))
-}
-
-fn split_text_into_lines(text: &str) -> Vec<String> {
-    text.lines().map(|line| line.to_string()).collect()
-}
-
-fn parse_airport_blocks(lines: &[String]) -> Vec<AptAirportBlock> {
-    let mut blocks = Vec::new();
-    let mut current: Option<AptAirportBlock> = None;
-
-    for (index, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
-
-        if is_airport_header(trimmed) {
-            if let Some(mut block) = current.take() {
-                block.end = index;
-                blocks.push(block);
-            }
-
-            current = parse_airport_header(trimmed).map(|(icao, name)| AptAirportBlock {
-                icao,
-                name,
-                flattened: false,
-                start: index,
-                end: lines.len(),
-            });
-            continue;
-        }
-
-        if let Some(block) = current.as_mut() {
-            if is_flatten_line(trimmed) {
-                block.flattened = true;
-            }
-        }
-    }
-
-    if let Some(mut block) = current.take() {
-        block.end = lines.len();
-        blocks.push(block);
-    }
-
-    blocks
-}
-
-fn summarize_apt_text(text: &str) -> Vec<AptAirportBlock> {
-    let lines = split_text_into_lines(text);
-    parse_airport_blocks(&lines)
-}
-
-fn trim_line_bytes(line: &[u8]) -> &[u8] {
-    let mut end = line.len();
-    while end > 0 && (line[end - 1] == b'\n' || line[end - 1] == b'\r') {
-        end -= 1;
-    }
-    &line[..end]
-}
-
-fn scan_apt_file_for_cache(path: &Path) -> io::Result<Vec<CachedAirportRecord>> {
-    use std::fs::File;
-    use std::io::{BufRead, BufReader};
-
-    let file = File::open(path)?;
-    let mut reader = BufReader::new(file);
-    let mut airports = Vec::new();
-    let mut current: Option<CachedAirportRecord> = None;
-    let mut raw_line = Vec::<u8>::new();
-    let mut byte_offset = 0u64;
-
-    loop {
-        raw_line.clear();
-        let bytes_read = reader.read_until(b'\n', &mut raw_line)?;
-        if bytes_read == 0 {
-            break;
-        }
-
-        let trimmed = String::from_utf8_lossy(trim_line_bytes(&raw_line));
-        let trimmed = trimmed.trim();
-
-        if is_airport_header(trimmed) {
-            if let Some(mut airport) = current.take() {
-                airport.byte_end = byte_offset;
-                airports.push(airport);
-            }
-
-            current = parse_airport_header(trimmed).map(|(icao, name)| CachedAirportRecord {
-                icao,
-                airport_name: name,
-                flattened: false,
-                byte_start: byte_offset,
-                byte_end: byte_offset,
-            });
-        } else if let Some(airport) = current.as_mut() {
-            if is_flatten_line(trimmed) {
-                airport.flattened = true;
-            }
-        }
-
-        byte_offset += bytes_read as u64;
-    }
-
-    if let Some(mut airport) = current.take() {
-        airport.byte_end = byte_offset;
-        airports.push(airport);
-    }
-
-    Ok(airports)
-}
-
 fn summarize_single_scenery_target(
     scenery_dir: &Path,
     folder_name: &str,
@@ -315,7 +191,7 @@ fn summarize_single_scenery_target(
     let airport = &airports[0];
     Ok(Some(AirportFlattenTarget {
         icao: airport.icao.clone(),
-        airport_name: airport.name.clone(),
+        airport_name: airport.airport_name.clone(),
         source_kind: AirportFlattenSourceKind::Custom,
         source_label: folder_name.to_string(),
         source_path: canonical_source_path(&apt_path),
@@ -372,82 +248,6 @@ pub fn inspect_scenery_flatten_target(
         .flatten()
 }
 
-fn upsert_flatten_in_block(block: &[String], enabled: bool) -> Vec<String> {
-    if block.is_empty() {
-        return Vec::new();
-    }
-
-    let header = block[0].clone();
-    let mut body: Vec<String> = block[1..]
-        .iter()
-        .filter(|line| !is_flatten_line(line.trim()))
-        .cloned()
-        .collect();
-
-    if enabled {
-        let insert_at = body
-            .iter()
-            .rposition(|line| line.trim().starts_with("1302 "))
-            .map(|index| index + 1)
-            .unwrap_or(0);
-        body.insert(insert_at, FLATTEN_LINE.to_string());
-    }
-
-    let mut updated = Vec::with_capacity(body.len() + 1);
-    updated.push(header);
-    updated.extend(body);
-    updated
-}
-
-fn rebuild_text(lines: &[String], original: &str) -> String {
-    let line_ending = if original.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut rebuilt = lines.join(line_ending);
-    if original.ends_with('\n') {
-        rebuilt.push_str(line_ending);
-    }
-    rebuilt
-}
-
-fn set_flatten_state_in_text(
-    original: &str,
-    icao: &str,
-    enabled: bool,
-) -> Result<(String, String), String> {
-    let mut lines = split_text_into_lines(original);
-    let blocks = parse_airport_blocks(&lines);
-    let matching_blocks: Vec<AptAirportBlock> = blocks
-        .into_iter()
-        .filter(|block| block.icao.eq_ignore_ascii_case(icao))
-        .collect();
-
-    if matching_blocks.is_empty() {
-        return Err(format!("Airport {} was not found in apt.dat", icao));
-    }
-
-    let airport_name = matching_blocks[0].name.clone();
-
-    for block in matching_blocks.iter().rev() {
-        let replacement = upsert_flatten_in_block(&lines[block.start..block.end], enabled);
-        lines.splice(block.start..block.end, replacement);
-    }
-
-    Ok((rebuild_text(&lines, original), airport_name))
-}
-
-fn backup_apt_file_if_needed(apt_path: &Path) -> io::Result<()> {
-    let backup_path = apt_path.with_file_name("apt.dat.xfast.bak");
-    if backup_path.exists() {
-        return Ok(());
-    }
-
-    fs::copy(apt_path, backup_path)?;
-    Ok(())
-}
-
 #[cfg(target_os = "windows")]
 #[allow(clippy::permissions_set_readonly_false)]
 fn clear_readonly_attribute(path: &Path) -> io::Result<()> {
@@ -481,198 +281,6 @@ fn clear_readonly_attribute(path: &Path) -> io::Result<()> {
 #[cfg(not(any(target_os = "windows", unix)))]
 fn clear_readonly_attribute(_path: &Path) -> io::Result<()> {
     Ok(())
-}
-
-#[cfg(target_os = "windows")]
-fn replace_file_atomically(source: &Path, destination: &Path) -> io::Result<()> {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-    use winapi::um::winbase::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
-
-    fn wide(path: &OsStr) -> Vec<u16> {
-        path.encode_wide().chain(std::iter::once(0)).collect()
-    }
-
-    let source_wide = wide(source.as_os_str());
-    let destination_wide = wide(destination.as_os_str());
-
-    let result = unsafe {
-        MoveFileExW(
-            source_wide.as_ptr(),
-            destination_wide.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-
-    if result == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn replace_file_atomically(source: &Path, destination: &Path) -> io::Result<()> {
-    fs::rename(source, destination)
-}
-
-fn write_updated_apt_file(apt_path: &Path, contents: &str) -> io::Result<()> {
-    let parent = apt_path.parent().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::NotFound, "apt.dat parent directory missing")
-    })?;
-    let temp_path = parent.join(format!("apt.dat.xfast.tmp.{}", std::process::id()));
-
-    fs::write(&temp_path, contents.as_bytes())?;
-    let _ = clear_readonly_attribute(apt_path);
-
-    if let Err(error) = replace_file_atomically(&temp_path, apt_path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error);
-    }
-
-    Ok(())
-}
-
-fn store_parsed_apt_cache(apt_path: &Path, contents: &str) -> io::Result<()> {
-    let key = apt_path.to_string_lossy().to_string();
-    let stamp = read_file_stamp(apt_path)?;
-    let airports = summarize_apt_text(contents);
-
-    if let Ok(mut cache) = PARSED_APT_CACHE.write() {
-        cache.insert(key, ParsedAptCacheEntry { stamp, airports });
-    }
-
-    Ok(())
-}
-
-fn update_apt_flatten_state(apt_path: &Path, icao: &str, enabled: bool) -> Result<String, String> {
-    let original = fs::read_to_string(apt_path)
-        .map_err(|error| format!("Failed to read {}: {}", apt_path.display(), error))?;
-    let (updated, airport_name) = set_flatten_state_in_text(&original, icao, enabled)?;
-
-    if updated != original {
-        backup_apt_file_if_needed(apt_path)
-            .map_err(|error| format!("Failed to back up {}: {}", apt_path.display(), error))?;
-        write_updated_apt_file(apt_path, &updated)
-            .map_err(|error| format!("Failed to write {}: {}", apt_path.display(), error))?;
-        store_parsed_apt_cache(apt_path, &updated).map_err(|error| {
-            format!(
-                "Failed to refresh apt cache for {}: {}",
-                apt_path.display(),
-                error
-            )
-        })?;
-    }
-
-    Ok(airport_name)
-}
-
-fn update_cached_parsed_apt_state(apt_path: &Path, icao: &str, flattened: bool) {
-    let key = apt_path.to_string_lossy().to_string();
-    let new_stamp = read_optional_file_stamp(apt_path);
-
-    if let Ok(mut cache) = PARSED_APT_CACHE.write() {
-        if let Some(entry) = cache.get_mut(&key) {
-            for airport in entry.airports.iter_mut() {
-                if airport.icao.eq_ignore_ascii_case(icao) {
-                    airport.flattened = flattened;
-                }
-            }
-            if let Some(stamp) = new_stamp {
-                entry.stamp = stamp;
-            }
-        }
-    }
-}
-
-fn rewrite_airport_block_by_offsets(
-    apt_path: &Path,
-    airport: &CachedAirportRecord,
-    enabled: bool,
-) -> Result<(String, i64), String> {
-    use std::fs::File;
-    use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
-
-    let mut source = File::open(apt_path)
-        .map_err(|error| format!("Failed to read {}: {}", apt_path.display(), error))?;
-
-    let block_len = airport.byte_end.saturating_sub(airport.byte_start);
-    source
-        .seek(SeekFrom::Start(airport.byte_start))
-        .map_err(|error| format!("Failed to seek {}: {}", apt_path.display(), error))?;
-
-    let mut original_block = vec![0u8; block_len as usize];
-    source.read_exact(&mut original_block).map_err(|error| {
-        format!(
-            "Failed to read airport block from {}: {}",
-            apt_path.display(),
-            error
-        )
-    })?;
-
-    let original_block_text = String::from_utf8_lossy(&original_block).into_owned();
-    let (updated_block_text, airport_name) =
-        set_flatten_state_in_text(&original_block_text, &airport.icao, enabled)?;
-
-    if updated_block_text == original_block_text {
-        return Ok((airport_name, 0));
-    }
-
-    backup_apt_file_if_needed(apt_path)
-        .map_err(|error| format!("Failed to back up {}: {}", apt_path.display(), error))?;
-
-    let parent = apt_path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "apt.dat parent directory missing"))
-        .map_err(|error| error.to_string())?;
-    let temp_path = parent.join(format!("apt.dat.xfast.tmp.{}", std::process::id()));
-    let temp_file = File::create(&temp_path)
-        .map_err(|error| format!("Failed to create {}: {}", temp_path.display(), error))?;
-    let mut writer = BufWriter::new(temp_file);
-
-    source
-        .seek(SeekFrom::Start(0))
-        .map_err(|error| format!("Failed to seek {}: {}", apt_path.display(), error))?;
-    io::copy(
-        &mut std::io::Read::by_ref(&mut source).take(airport.byte_start),
-        &mut writer,
-    )
-    .map_err(|error| {
-        format!(
-            "Failed to copy prelude for {}: {}",
-            apt_path.display(),
-            error
-        )
-    })?;
-
-    writer
-        .write_all(updated_block_text.as_bytes())
-        .map_err(|error| {
-            format!(
-                "Failed to write updated block for {}: {}",
-                apt_path.display(),
-                error
-            )
-        })?;
-
-    source
-        .seek(SeekFrom::Start(airport.byte_end))
-        .map_err(|error| format!("Failed to seek {}: {}", apt_path.display(), error))?;
-    io::copy(&mut source, &mut writer)
-        .map_err(|error| format!("Failed to copy tail for {}: {}", apt_path.display(), error))?;
-    writer
-        .flush()
-        .map_err(|error| format!("Failed to flush {}: {}", temp_path.display(), error))?;
-    drop(writer);
-    drop(source);
-
-    let _ = clear_readonly_attribute(apt_path);
-
-    replace_file_atomically(&temp_path, apt_path)
-        .map_err(|error| format!("Failed to replace {}: {}", apt_path.display(), error))?;
-
-    let delta = updated_block_text.len() as i64 - original_block.len() as i64;
-    Ok((airport_name, delta))
 }
 
 fn build_target_from_source_ref(
@@ -868,25 +476,6 @@ fn candidate_source_files(
     files
 }
 
-fn compress_airports_for_cache(airports: Vec<CachedAirportRecord>) -> Vec<CachedAirportRecord> {
-    let mut unique = HashMap::<String, CachedAirportRecord>::new();
-
-    for airport in airports {
-        unique
-            .entry(airport.icao.clone())
-            .and_modify(|entry| {
-                entry.flattened &= airport.flattened;
-                entry.byte_start = entry.byte_start.min(airport.byte_start);
-                entry.byte_end = entry.byte_end.max(airport.byte_end);
-            })
-            .or_insert(airport);
-    }
-
-    let mut rows: Vec<CachedAirportRecord> = unique.into_values().collect();
-    rows.sort_by(|left, right| left.icao.cmp(&right.icao));
-    rows
-}
-
 fn derive_airport_flatten_index(
     source_files: HashMap<String, SourceFileIndexEntry>,
 ) -> AirportFlattenIndex {
@@ -1009,7 +598,7 @@ async fn refresh_airport_flatten_source_files(
             }
         }
 
-        let airports = scan_apt_file_for_cache(&path)
+        let airports = apt::read_airports(&path)
             .map_err(|error| format!("Failed to inspect {}: {}", path.display(), error))?;
         if airports.is_empty() {
             continue;
@@ -1023,7 +612,7 @@ async fn refresh_airport_flatten_source_files(
                 source_path: candidate.source_path,
                 folder_name: candidate.folder_name,
                 stamp,
-                airports: compress_airports_for_cache(airports),
+                airports,
             },
         );
     }
@@ -1079,26 +668,28 @@ async fn get_or_build_airport_flatten_index(
     db: DatabaseConnection,
     xplane_root: &Path,
 ) -> Result<AirportFlattenIndex, String> {
-    let key = airport_flatten_cache_key(xplane_root);
-
-    if let Some(cached) = AIRPORT_FLATTEN_INDEX_CACHE
-        .read()
-        .ok()
-        .and_then(|cache| cache.get(&key).cloned())
-    {
-        return Ok(cached);
+    if let Some(index) = cached_airport_flatten_index(xplane_root) {
+        return Ok(index);
     }
+    let _guard = AIRPORT_FLATTEN_INDEX_BUILD_LOCK.lock().await;
+    get_or_build_airport_flatten_index_locked(db, xplane_root).await
+}
 
-    let _build_guard = AIRPORT_FLATTEN_INDEX_BUILD_LOCK.lock().await;
-
-    if let Some(cached) = AIRPORT_FLATTEN_INDEX_CACHE
+fn cached_airport_flatten_index(xplane_root: &Path) -> Option<AirportFlattenIndex> {
+    AIRPORT_FLATTEN_INDEX_CACHE
         .read()
-        .ok()
-        .and_then(|cache| cache.get(&key).cloned())
-    {
-        return Ok(cached);
-    }
+        .ok()?
+        .get(&airport_flatten_cache_key(xplane_root))
+        .cloned()
+}
 
+async fn get_or_build_airport_flatten_index_locked(
+    db: DatabaseConnection,
+    xplane_root: &Path,
+) -> Result<AirportFlattenIndex, String> {
+    if let Some(index) = cached_airport_flatten_index(xplane_root) {
+        return Ok(index);
+    }
     rebuild_airport_flatten_index(db, xplane_root).await
 }
 
@@ -1149,12 +740,6 @@ fn find_flatten_source_ref_in_index(
                     })
                     .cloned()
             })
-            .or_else(|| {
-                index
-                    .single_custom_sources_by_folder
-                    .get(folder_name)
-                    .cloned()
-            })
         }
     }
 }
@@ -1181,94 +766,28 @@ fn missing_flatten_source_message(
     }
 }
 
-fn update_cached_flatten_state(
-    xplane_root: &Path,
-    icao: &str,
-    source_path: &str,
-    flattened: bool,
-    airport_name: &str,
-    block_delta: i64,
-) {
-    let key = airport_flatten_cache_key(xplane_root);
-    let mut source_files_to_persist: Option<HashMap<String, SourceFileIndexEntry>> = None;
-
-    if let Ok(mut cache) = AIRPORT_FLATTEN_INDEX_CACHE.write() {
-        if let Some(entry) = cache.get_mut(&key) {
-            let mut persisted_changed = false;
-
-            if let Some(source_refs) = entry.sources_by_icao.get_mut(icao) {
-                for source_ref in source_refs.iter_mut() {
-                    if source_ref.source_path == source_path {
-                        source_ref.flattened = flattened;
-                        source_ref.airport_name = airport_name.to_string();
-                        persisted_changed = true;
-                    }
-                }
-            }
-
-            if let Some(source_file) = entry.source_files.get_mut(source_path) {
-                let mut target_end_before = None::<u64>;
-                for airport in source_file.airports.iter_mut() {
-                    if airport.icao.eq_ignore_ascii_case(icao) {
-                        target_end_before = Some(airport.byte_end);
-                        airport.flattened = flattened;
-                        airport.airport_name = airport_name.to_string();
-                        airport.byte_end = ((airport.byte_end as i64) + block_delta) as u64;
-                        persisted_changed = true;
-                    }
-                }
-
-                if block_delta != 0 {
-                    if let Some(old_end) = target_end_before {
-                        for airport in source_file.airports.iter_mut() {
-                            if airport.byte_start >= old_end {
-                                airport.byte_start =
-                                    ((airport.byte_start as i64) + block_delta) as u64;
-                                airport.byte_end = ((airport.byte_end as i64) + block_delta) as u64;
-                            }
-                        }
-                    }
-                }
-
-                if let Some(stamp) = read_optional_file_stamp(Path::new(&source_file.source_path)) {
-                    source_file.stamp = stamp;
-                }
-            }
-
-            if let Some(source_file) = entry.source_files.get(source_path) {
-                if let Some(folder_name) = source_file.folder_name.as_deref() {
-                    if let Some(source_ref) =
-                        entry.single_custom_sources_by_folder.get_mut(folder_name)
-                    {
-                        source_ref.flattened = flattened;
-                        source_ref.airport_name = airport_name.to_string();
-                        persisted_changed = true;
-                    }
-                }
-            }
-
-            if let Some(source_refs) = entry.sources_by_icao.get_mut(icao) {
-                source_refs.sort_by(|left, right| left.source_label.cmp(&right.source_label));
-            }
-
-            if let Some(source_file) = entry.source_files.get_mut(source_path) {
-                source_file.airports.sort_by_key(|left| left.byte_start);
-            }
-
-            if persisted_changed {
-                source_files_to_persist = Some(entry.source_files.clone());
-            }
-        }
+fn store_updated_sources(xplane_root: &Path, sources: HashMap<String, SourceFileIndexEntry>) {
+    let updated_index = derive_airport_flatten_index(sources);
+    if let Err(error) = store_airport_flatten_index(xplane_root, &updated_index) {
+        logger::log_info(&error, Some("airport_flatten"));
     }
+}
 
-    if let Some(source_files) = source_files_to_persist {
-        if let Err(error) = persist_airport_flatten_source_files(xplane_root, &source_files) {
-            logger::log_info(
-                &format!("Failed to persist airport flatten index: {}", error),
-                Some("airport_flatten"),
-            );
-        }
+async fn apply_to_source(
+    source: &mut SourceFileIndexEntry,
+    desired: HashMap<String, bool>,
+) -> Result<HashSet<String>, String> {
+    let path = PathBuf::from(&source.source_path);
+    let update = tokio::task::spawn_blocking(move || apt::apply(&path, &desired))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("Failed to update {}: {}", source.source_path, error))?;
+    source.airports = update.airports;
+    source.stamp = update.stamp;
+    if let Ok(mut cache) = PARSED_APT_CACHE.write() {
+        cache.remove(&source.source_path);
     }
+    Ok(update.changed)
 }
 
 #[tauri::command]
@@ -1439,93 +958,37 @@ async fn apply_flatten_state_inner(
         return Err("ICAO is required".to_string());
     }
 
-    let cache_key = airport_flatten_cache_key(xplane_root);
-    let mut index = get_or_build_airport_flatten_index(db.clone(), xplane_root).await?;
-    let mut source_ref = find_flatten_source_ref_in_index(&index, &normalized_icao, &request)
-        .or_else(|| {
-            AIRPORT_FLATTEN_INDEX_CACHE
-                .read()
-                .ok()
-                .and_then(|cache| cache.get(&cache_key).cloned())
-                .and_then(|cached| {
-                    find_flatten_source_ref_in_index(&cached, &normalized_icao, &request)
-                })
-        });
-
-    if source_ref.is_none() {
+    let _guard = AIRPORT_FLATTEN_INDEX_BUILD_LOCK.lock().await;
+    let mut index = get_or_build_airport_flatten_index_locked(db.clone(), xplane_root).await?;
+    let mut source_ref = find_flatten_source_ref_in_index(&index, &normalized_icao, &request);
+    if !source_ref
+        .as_ref()
+        .is_some_and(|source| Path::new(&source.source_path).is_file())
+    {
         index = rebuild_airport_flatten_index(db.clone(), xplane_root).await?;
         source_ref = find_flatten_source_ref_in_index(&index, &normalized_icao, &request);
     }
-
-    let mut source_ref =
+    let source_ref =
         source_ref.ok_or_else(|| missing_flatten_source_message(&normalized_icao, &request))?;
-    let mut apt_path = PathBuf::from(&source_ref.source_path);
-
-    if !apt_path.is_file() {
-        index = rebuild_airport_flatten_index(db.clone(), xplane_root).await?;
-        if let Some(refreshed_source_ref) =
-            find_flatten_source_ref_in_index(&index, &normalized_icao, &request)
-        {
-            apt_path = PathBuf::from(&refreshed_source_ref.source_path);
-            source_ref = refreshed_source_ref;
-        }
-    }
-
-    if !apt_path.is_file() {
-        return Err(missing_flatten_source_message(&normalized_icao, &request));
-    }
-
-    let target = if source_ref.flattened == request.enabled {
-        AirportFlattenTarget {
-            icao: normalized_icao.clone(),
-            airport_name: source_ref.airport_name.clone(),
-            source_kind: source_ref.source_kind.clone(),
-            source_label: source_ref.source_label.clone(),
-            source_path: source_ref.source_path.clone(),
-            folder_name: source_ref.folder_name.clone(),
-            flattened: request.enabled,
-        }
-    } else {
-        let cached_airport = AIRPORT_FLATTEN_INDEX_CACHE
-            .read()
-            .ok()
-            .and_then(|cache| cache.get(&cache_key).cloned())
-            .and_then(|index| index.source_files.get(&source_ref.source_path).cloned())
-            .and_then(|source_file| {
-                source_file
-                    .airports
-                    .into_iter()
-                    .find(|airport| airport.icao.eq_ignore_ascii_case(&normalized_icao))
-            });
-
-        let (airport_name, block_delta) = if let Some(cached_airport) = cached_airport {
-            rewrite_airport_block_by_offsets(&apt_path, &cached_airport, request.enabled)?
-        } else {
-            (
-                update_apt_flatten_state(&apt_path, &normalized_icao, request.enabled)?,
-                0,
-            )
-        };
-        update_cached_parsed_apt_state(&apt_path, &normalized_icao, request.enabled);
-        update_cached_flatten_state(
-            xplane_root,
-            &normalized_icao,
-            &source_ref.source_path,
-            request.enabled,
-            &airport_name,
-            block_delta,
-        );
-
-        AirportFlattenTarget {
-            icao: normalized_icao.clone(),
-            airport_name,
-            source_kind: source_ref.source_kind.clone(),
-            source_label: source_ref.source_label.clone(),
-            source_path: source_ref.source_path.clone(),
-            folder_name: source_ref.folder_name.clone(),
-            flattened: request.enabled,
-        }
-    };
+    let source = index
+        .source_files
+        .get_mut(&source_ref.source_path)
+        .ok_or_else(|| missing_flatten_source_message(&normalized_icao, &request))?;
+    let desired = HashMap::from([(source_ref.icao.clone(), request.enabled)]);
+    apply_to_source(source, desired).await?;
+    let airport = source.airport(&source_ref.icao);
+    let target = airport.map(|airport| AirportFlattenTarget {
+        icao: airport.icao.clone(),
+        airport_name: airport.airport_name.clone(),
+        source_kind: source.source_kind.clone(),
+        source_label: source.source_label.clone(),
+        source_path: source.source_path.clone(),
+        folder_name: source.folder_name.clone(),
+        flattened: request.enabled,
+    });
+    store_updated_sources(xplane_root, index.source_files);
+    let target =
+        target.ok_or_else(|| missing_flatten_source_message(&normalized_icao, &request))?;
 
     if let Err(error) = upsert_override(db, xplane_root, &target).await {
         logger::log_info(
@@ -1618,17 +1081,13 @@ fn current_flattened_for(
     index: &AirportFlattenIndex,
     source_path: &str,
     icao: &str,
+    desired: bool,
 ) -> Option<bool> {
     index
         .source_files
         .get(source_path)
-        .and_then(|source_file| {
-            source_file
-                .airports
-                .iter()
-                .find(|airport| airport.icao.eq_ignore_ascii_case(icao))
-        })
-        .map(|airport| airport.flattened)
+        .and_then(|source_file| source_file.airport(icao))
+        .map(|airport| airport.current_state_for(desired))
 }
 
 #[tauri::command]
@@ -1655,12 +1114,20 @@ pub async fn airport_flatten_list_overrides(
         return Ok(Vec::new());
     }
 
-    let index = get_or_build_airport_flatten_index(conn, &xplane_root).await?;
+    let mut index = get_or_build_airport_flatten_index(conn.clone(), &xplane_root).await?;
+    let paths: HashSet<_> = rows.iter().map(|row| row.source_path.as_str()).collect();
+    if paths.iter().any(|path| {
+        read_optional_file_stamp(Path::new(path)).as_ref()
+            != index.source_files.get(*path).map(|source| &source.stamp)
+    }) {
+        index = get_airport_flatten_index_for_request(conn, &xplane_root, true).await?;
+    }
 
     let mut results: Vec<AirportFlattenOverride> = rows
         .into_iter()
         .map(|row| {
-            let current_flattened = current_flattened_for(&index, &row.source_path, &row.icao);
+            let current_flattened =
+                current_flattened_for(&index, &row.source_path, &row.icao, row.desired_flattened);
             let status = classify_override_status(current_flattened, row.desired_flattened);
             let source_kind = source_kind_from_db_str(&row.source_kind);
             AirportFlattenOverride {
@@ -1731,99 +1198,119 @@ pub async fn airport_flatten_apply_all_drifted(
         .get_for_root(&xplane_path)
         .await
         .map_err(|e| e.to_string())?;
-    let xplane_key = normalize_xplane_root_key(&xplane_root);
+    apply_all_drifted(&conn, &xplane_root).await
+}
 
+async fn apply_all_drifted(
+    conn: &DatabaseConnection,
+    xplane_root: &Path,
+) -> Result<AirportFlattenApplyAllResult, String> {
+    let _guard = AIRPORT_FLATTEN_INDEX_BUILD_LOCK.lock().await;
     let rows = override_entity::Entity::find()
-        .filter(override_entity::Column::XplanePath.eq(xplane_key))
-        .all(&conn)
+        .filter(override_entity::Column::XplanePath.eq(normalize_xplane_root_key(xplane_root)))
+        .all(conn)
         .await
         .map_err(|error| format!("Failed to load airport flatten overrides: {}", error))?;
-
-    let mut applied = 0usize;
-    let mut skipped = 0usize;
-    let mut failed: Vec<AirportFlattenApplyFailure> = Vec::new();
-
+    let mut result = AirportFlattenApplyAllResult {
+        applied: 0,
+        skipped: 0,
+        failed: Vec::new(),
+    };
     if rows.is_empty() {
-        return Ok(AirportFlattenApplyAllResult {
-            applied,
-            skipped,
-            failed,
-        });
+        return Ok(result);
+    }
+    let mut index = get_or_build_airport_flatten_index_locked(conn.clone(), xplane_root).await?;
+    let mut by_source: HashMap<String, Vec<override_entity::Model>> = HashMap::new();
+    for row in rows {
+        by_source
+            .entry(row.source_path.clone())
+            .or_default()
+            .push(row);
     }
 
-    let index = get_or_build_airport_flatten_index(conn.clone(), &xplane_root).await?;
-
-    for row in rows {
-        let current = current_flattened_for(&index, &row.source_path, &row.icao);
-
-        let current_flattened = match current {
-            Some(value) => value,
-            None => {
-                skipped += 1;
-                continue;
-            }
+    for (path, rows) in by_source {
+        let Some(source) = index.source_files.get_mut(&path) else {
+            result.skipped += rows.len();
+            continue;
         };
-
-        if current_flattened == row.desired_flattened {
+        if !Path::new(&path).is_file() {
+            result.skipped += rows.len();
+            index.source_files.remove(&path);
             continue;
         }
-
-        let source_kind = source_kind_from_db_str(&row.source_kind);
-        let request = SetAirportFlattenRequest {
-            xplane_path: xplane_path.clone(),
-            icao: row.icao.clone(),
-            source_kind,
-            folder_name: row.folder_name.clone(),
-            source_path: Some(row.source_path.clone()),
-            enabled: row.desired_flattened,
-        };
-
-        let operation = if row.desired_flattened {
-            "enable"
-        } else {
-            "disable"
-        };
-
-        match apply_flatten_state_inner(&conn, &xplane_root, request).await {
-            Ok(target) => {
-                applied += 1;
-                activity::log_activity(
-                    &conn,
-                    operation,
-                    "airport_flatten",
-                    &target.icao,
-                    Some(format!(
-                        "applyAll; sourceLabel={}; enabled={}",
-                        target.source_label, target.flattened
-                    )),
-                    true,
-                )
-                .await;
-            }
-            Err(error) => {
-                activity::log_activity(
-                    &conn,
-                    operation,
-                    "airport_flatten",
-                    &row.icao,
-                    Some(format!("applyAll: {}", error)),
-                    false,
-                )
-                .await;
-                failed.push(AirportFlattenApplyFailure {
-                    icao: row.icao.clone(),
-                    source_path: row.source_path.clone(),
-                    error,
-                });
+        let desired = rows
+            .iter()
+            .map(|row| (row.icao.clone(), row.desired_flattened))
+            .collect();
+        let changed = apply_to_source(source, desired).await;
+        // A failed replacement leaves the original intact. If we can still read it,
+        // report failures only for overrides that actually needed that write.
+        let mut state_known = changed.is_ok();
+        if !state_known {
+            let apt = PathBuf::from(&path);
+            if let Ok(Ok((stamp, airports))) = tokio::task::spawn_blocking(move || {
+                Ok::<_, io::Error>((read_file_stamp(&apt)?, apt::read_airports(&apt)?))
+            })
+            .await
+            {
+                source.stamp = stamp;
+                source.airports = airports;
+                state_known = true;
             }
         }
+        for row in rows {
+            if state_known {
+                match source.airport(&row.icao) {
+                    None => {
+                        result.skipped += 1;
+                        continue;
+                    }
+                    Some(airport)
+                        if changed.is_err()
+                            && airport.current_state_for(row.desired_flattened)
+                                == row.desired_flattened =>
+                    {
+                        continue
+                    }
+                    _ => {}
+                }
+            }
+            let operation = if row.desired_flattened {
+                "enable"
+            } else {
+                "disable"
+            };
+            let details = match &changed {
+                Ok(ids) if ids.contains(&row.icao) => {
+                    result.applied += 1;
+                    format!(
+                        "applyAll; sourceLabel={}; enabled={}",
+                        source.source_label, row.desired_flattened
+                    )
+                }
+                Ok(_) => continue,
+                Err(error) => {
+                    result.failed.push(AirportFlattenApplyFailure {
+                        icao: row.icao.clone(),
+                        source_path: path.clone(),
+                        error: error.clone(),
+                    });
+                    format!("applyAll: {error}")
+                }
+            };
+            activity::log_activity(
+                conn,
+                operation,
+                "airport_flatten",
+                &row.icao,
+                Some(details),
+                changed.is_ok(),
+            )
+            .await;
+        }
     }
-
-    Ok(AirportFlattenApplyAllResult {
-        applied,
-        skipped,
-        failed,
-    })
+    store_updated_sources(xplane_root, index.source_files);
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -1831,6 +1318,108 @@ mod tests {
     use super::*;
 
     const SAMPLE_APT: &str = "I\n1100 Generated by test\n1 0 0 0 KSEA Seattle Intl\n1302 datum_lat 47.449\n1302 datum_lon -122.309\n100 45 1 0 0 0 0 0 16L 47.45 -122.31 34R 47.44 -122.30\n1 0 0 0 KPDX Portland Intl\n1302 datum_lat 45.589\n100 45 1 0 0 0 0 0 10L 45.58 -122.59 28R 45.60 -122.58\n";
+
+    #[tokio::test]
+    async fn batch_reapplies_drifted_airports_after_source_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let apt = global_airports_apt_path(root.path());
+        fs::create_dir_all(apt.parent().unwrap()).unwrap();
+        fs::write(&apt, SAMPLE_APT).unwrap();
+        let db = crate::database::open_memory_connection_async()
+            .await
+            .unwrap();
+        crate::database::apply_migrations_async(&db).await.unwrap();
+        get_or_build_airport_flatten_index(db.clone(), root.path())
+            .await
+            .unwrap();
+        for (icao, flattened) in [
+            ("EHAM", true),
+            ("EKHA", false),
+            ("KSEA", false),
+            ("GONE", true),
+        ] {
+            let target = AirportFlattenTarget {
+                icao: icao.into(),
+                airport_name: icao.into(),
+                source_kind: AirportFlattenSourceKind::Default,
+                source_label: "Global Airports".into(),
+                source_path: canonical_source_path(&apt),
+                folder_name: None,
+                flattened,
+            };
+            upsert_override(&db, root.path(), &target).await.unwrap();
+        }
+        // The replaced file contains reordered blocks, local line endings, and a repeated ID.
+        let prefix = b"I\r\n1200 Header\r\n17      0 0 0 EKHA [H] Halfdan A Helideck\r\n1302 icao_code EKHA\r\n";
+        let middle = b"\xff\r\n1    -11 0 0 EHAM Schiphol\r\n1302 city Amsterdam\r\n";
+        let suffix = b"17 0 0 0 EKHA Second Site\r\n1 0 0 0 KSEA Seattle Intl\r\n99\r\n";
+        let original = [prefix.as_slice(), b"1302 flatten 1\r\n", middle, suffix].concat();
+        fs::write(&apt, &original).unwrap();
+        let backup = apt.with_file_name("apt.dat.xfast.bak");
+        fs::create_dir(&backup).unwrap();
+        let blocked = apply_all_drifted(&db, root.path()).await.unwrap();
+        assert_eq!((blocked.applied, blocked.skipped), (0, 1));
+        let failed: HashSet<_> = blocked
+            .failed
+            .iter()
+            .map(|failure| failure.icao.as_str())
+            .collect();
+        assert_eq!(failed, HashSet::from(["EHAM", "EKHA"]));
+        assert_eq!(fs::read(&apt).unwrap(), original);
+        assert_eq!(fs::read_dir(apt.parent().unwrap()).unwrap().count(), 2);
+        fs::remove_dir(&backup).unwrap();
+        let outcome = apply_all_drifted(&db, root.path()).await.unwrap();
+        assert_eq!(
+            (outcome.applied, outcome.skipped, outcome.failed.len()),
+            (2, 1, 0)
+        );
+        let expected = [prefix.as_slice(), middle, b"1302 flatten 1\r\n", suffix].concat();
+        assert_eq!(fs::read(&apt).unwrap(), expected);
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        let second = apply_all_drifted(&db, root.path()).await.unwrap();
+        assert_eq!(
+            (second.applied, second.skipped, second.failed.len()),
+            (0, 1, 0)
+        );
+        assert_eq!(fs::read(&apt).unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn single_edit_uses_current_airport_after_scenery_update() {
+        let root = tempfile::tempdir().unwrap();
+        let apt = global_airports_apt_path(root.path());
+        fs::create_dir_all(apt.parent().unwrap()).unwrap();
+        fs::write(&apt, SAMPLE_APT).unwrap();
+        let db = crate::database::open_memory_connection_async()
+            .await
+            .unwrap();
+        crate::database::apply_migrations_async(&db).await.unwrap();
+        get_or_build_airport_flatten_index(db.clone(), root.path())
+            .await
+            .unwrap();
+        let changed = SAMPLE_APT.replace("KSEA Seattle Intl", &format!("KSEA {}", "x".repeat(300)));
+        fs::write(&apt, &changed).unwrap();
+        let request = SetAirportFlattenRequest {
+            xplane_path: root.path().display().to_string(),
+            icao: "KPDX".into(),
+            source_kind: AirportFlattenSourceKind::Default,
+            source_path: Some(canonical_source_path(&apt)),
+            folder_name: None,
+            enabled: true,
+        };
+        let target = apply_flatten_state_inner(&db, root.path(), request)
+            .await
+            .unwrap();
+        assert_eq!(target.airport_name, "Portland Intl");
+        assert_eq!(
+            fs::read_to_string(&apt).unwrap(),
+            changed.replace("45.589\n", "45.589\n1302 flatten 1\n")
+        );
+        assert_eq!(
+            fs::read_to_string(apt.with_file_name("apt.dat.xfast.bak")).unwrap(),
+            changed
+        );
+    }
 
     #[cfg(unix)]
     #[test]
@@ -1853,7 +1442,10 @@ mod tests {
     #[test]
     fn summarize_apt_text_detects_flatten_metadata() {
         let text = "I\n1100 Generated by test\n1 0 0 0 KSEA Seattle Intl\n1302 flatten 1\n100 45 1 0 0 0 0 0 16L 47.45 -122.31 34R 47.44 -122.30\n";
-        let airports = summarize_apt_text(text);
+        let dir = tempfile::tempdir().unwrap();
+        let apt = dir.path().join("apt.dat");
+        fs::write(&apt, text).unwrap();
+        let airports = apt::read_airports(&apt).unwrap();
 
         assert_eq!(airports.len(), 1);
         assert_eq!(airports[0].icao, "KSEA");
@@ -1872,7 +1464,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(target.icao, "XZHYC");
-        update_apt_flatten_state(&apt_path, &target.icao, true).unwrap();
+        apt::apply(&apt_path, &HashMap::from([(target.icao, true)])).unwrap();
         let updated = fs::read_to_string(&apt_path).unwrap();
         assert!(updated.contains("1302 icao_code ZHYC"));
         assert!(updated.contains("1302 flatten 1"));
@@ -1880,7 +1472,17 @@ mod tests {
 
     #[test]
     fn enabling_flatten_updates_only_target_airport() {
-        let (updated, airport_name) = set_flatten_state_in_text(SAMPLE_APT, "KSEA", true).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let apt_path = dir.path().join("apt.dat");
+        fs::write(&apt_path, SAMPLE_APT).unwrap();
+        let result = apt::apply(&apt_path, &HashMap::from([("KSEA".into(), true)])).unwrap();
+        let airport_name = &result
+            .airports
+            .iter()
+            .find(|record| record.icao == "KSEA")
+            .unwrap()
+            .airport_name;
+        let updated = fs::read_to_string(apt_path).unwrap();
 
         assert_eq!(airport_name, "Seattle Intl");
         assert!(updated.contains("1 0 0 0 KSEA Seattle Intl\n1302 datum_lat 47.449\n1302 datum_lon -122.309\n1302 flatten 1\n100 45 1 0 0 0 0 0 16L 47.45 -122.31 34R 47.44 -122.30"));
@@ -1890,7 +1492,11 @@ mod tests {
     #[test]
     fn disabling_flatten_preserves_other_metadata() {
         let text = "I\n1100 Generated by test\n1 0 0 0 KSEA Seattle Intl\n1302 datum_lat 47.449\n1302 flatten 1\n1302 datum_lon -122.309\n100 45 1 0 0 0 0 0 16L 47.45 -122.31 34R 47.44 -122.30\n";
-        let (updated, _) = set_flatten_state_in_text(text, "KSEA", false).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let apt_path = dir.path().join("apt.dat");
+        fs::write(&apt_path, text).unwrap();
+        apt::apply(&apt_path, &HashMap::from([("KSEA".into(), false)])).unwrap();
+        let updated = fs::read_to_string(apt_path).unwrap();
 
         assert!(updated.contains("1302 datum_lat 47.449"));
         assert!(updated.contains("1302 datum_lon -122.309"));
