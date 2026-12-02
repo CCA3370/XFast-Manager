@@ -580,6 +580,47 @@ describe('SkunkCrafts legacy beta control', () => {
   })
 })
 
+describe('update plan status', () => {
+  it.each([
+    ['v2.1.0', ['readme.txt'], [], [], 'management.repairRequired', 'management.startRepair'],
+    ['v2.1.0', [], ['readme.txt'], [], 'management.repairRequired', 'management.startRepair'],
+    ['v2.1.0', [], [], ['retired.txt'], 'management.repairRequired', 'management.startRepair'],
+    ['v2.1.1', ['readme.txt'], [], [], 'management.updateAvailablePanel', 'management.startUpdate'],
+    ['v2.1.1', [], [], [], 'management.updateAvailablePanel', 'management.startUpdate'],
+    ['v2.1.0', [], [], [], 'management.updateUpToDate', null],
+  ] as const)(
+    'shows %s with files %j / %j / %j as %s',
+    async (version, added, replaced, deleted, status, action) => {
+      mocks.buildPlan.mockResolvedValue({
+        ...stablePlan,
+        localVersion: 'v2.1.0',
+        remoteVersion: version,
+        hasUpdate: version !== 'v2.1.0' || !!(added.length || replaced.length || deleted.length),
+        addFiles: added,
+        replaceFiles: replaced,
+        deleteFiles: deleted,
+        estimatedDownloadBytes: 0,
+      })
+      const drawer = mount(AddonUpdateDrawer, {
+        props: { show: true, tasks: [task] },
+        global: { stubs: { Teleport: true } },
+      })
+      try {
+        await flushPromises()
+        expect(drawer.text()).toContain(status)
+        const buttons = drawer.findAll('button').map((button) => button.text())
+        expect(
+          buttons.filter((label) =>
+            ['management.startRepair', 'management.startUpdate'].includes(label),
+          ),
+        ).toEqual(action ? [action] : [])
+      } finally {
+        drawer.unmount()
+      }
+    },
+  )
+})
+
 describe('SkunkCrafts update while the simulator is running', () => {
   it.each(['wait', 'force', 'cancel'] as const)('honors the %s choice', async (choice) => {
     mocks.buildPlan.mockResolvedValue(stablePlan)

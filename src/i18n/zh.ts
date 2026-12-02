@@ -897,6 +897,7 @@ export default {
     warnings: '警告',
     refreshPlan: '刷新计划',
     startUpdate: '更新',
+    startRepair: '修复',
     updateAvailablePanel: '有可用更新',
     repairRequired: '需要修复',
     updating: '更新中...',

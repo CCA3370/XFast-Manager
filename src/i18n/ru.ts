@@ -979,6 +979,7 @@ export default {
     warnings: 'Предупреждения',
     refreshPlan: 'Обновить план',
     startUpdate: 'Обновить',
+    startRepair: 'Восстановить',
     updateAvailablePanel: 'Доступно обновление',
     repairRequired: 'Требуется восстановление',
     updating: 'Обновление...',

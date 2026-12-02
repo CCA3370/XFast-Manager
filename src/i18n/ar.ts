@@ -948,6 +948,7 @@ export default {
     warnings: 'تحذيرات',
     refreshPlan: 'تحديث الخطة',
     startUpdate: 'تحديث',
+    startRepair: 'إصلاح',
     updateAvailablePanel: 'تحديث متاح',
     repairRequired: 'الإصلاح مطلوب',
     updating: 'جارٍ التحديث...',

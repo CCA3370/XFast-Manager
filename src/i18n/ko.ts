@@ -957,6 +957,7 @@ export default {
     warnings: '경고',
     refreshPlan: '계획 새로 고침',
     startUpdate: '업데이트',
+    startRepair: '복구',
     updateAvailablePanel: '업데이트 가능',
     repairRequired: '복구 필요',
     updating: '업데이트 중...',

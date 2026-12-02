@@ -965,6 +965,7 @@ export default {
     warnings: 'Warnings',
     refreshPlan: 'Refresh Plan',
     startUpdate: 'Update',
+    startRepair: 'Repair',
     updateAvailablePanel: 'Update available',
     repairRequired: 'Repair required',
     updating: 'Updating...',

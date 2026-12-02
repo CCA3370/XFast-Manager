@@ -987,6 +987,7 @@ export default {
     warnings: 'Avisos',
     refreshPlan: 'Atualizar plano',
     startUpdate: 'Atualizar',
+    startRepair: 'Reparar',
     updateAvailablePanel: 'Atualização disponível',
     repairRequired: 'Reparo necessário',
     updating: 'Atualizando...',

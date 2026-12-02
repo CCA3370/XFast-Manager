@@ -969,6 +969,7 @@ export default {
     warnings: 'चेतावनियाँ',
     refreshPlan: 'योजना ताज़ा करें',
     startUpdate: 'अद्यतन करें',
+    startRepair: 'मरम्मत करें',
     updateAvailablePanel: 'अद्यतन उपलब्ध',
     repairRequired: 'मरम्मत आवश्यक',
     updating: 'अद्यतन हो रहा है...',

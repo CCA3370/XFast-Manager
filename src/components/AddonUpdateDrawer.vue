@@ -327,15 +327,29 @@ function remoteVersion(task: AddonUpdateDrawerTask, state: TaskUiState): string 
   return prettyVersion(state.plan?.remoteVersion || task.initialTargetVersion, state.plan?.provider)
 }
 
-function planNeedsAction(plan: AddonUpdatePlan | null | undefined): boolean {
-  if (!plan) return false
-  if (plan.manualDownloadUrl) return true
-  if (plan.hasUpdate) return true
-  if ((plan.estimatedDownloadBytes || 0) > 0) return true
-  if ((plan.addFiles?.length || 0) > 0) return true
-  if ((plan.replaceFiles?.length || 0) > 0) return true
-  if ((plan.deleteFiles?.length || 0) > 0) return true
-  return false
+const installInfo = {
+  current: {
+    label: 'management.updateUpToDate',
+    color: 'text-emerald-600 dark:text-emerald-400 font-semibold',
+  },
+  repair: {
+    label: 'management.repairRequired',
+    color: 'text-amber-600 dark:text-amber-300 font-semibold',
+  },
+  update: { label: 'management.updateAvailablePanel', color: 'text-slate-800 dark:text-slate-100' },
+} as const
+
+function planStatus(plan: AddonUpdatePlan | null | undefined): keyof typeof installInfo {
+  if (!plan) return 'current'
+  if (plan.manualDownloadUrl) return 'update'
+  const hasFileChanges =
+    plan.addFiles?.length ||
+    plan.replaceFiles?.length ||
+    plan.deleteFiles?.length ||
+    plan.estimatedDownloadBytes > 0
+  const sameVersion = !!plan.localVersion && plan.localVersion === plan.remoteVersion
+  if (hasFileChanges && (sameVersion || !plan.hasUpdate)) return 'repair'
+  return plan.hasUpdate ? 'update' : 'current'
 }
 
 function isZiboMajorCleanPlan(plan: AddonUpdatePlan | null | undefined): boolean {
@@ -362,17 +376,14 @@ function manualDownloadHint(plan: AddonUpdatePlan | null | undefined): string {
   return t('management.ziboManualDownloadHint')
 }
 
-function taskHasUpdate(task: AddonUpdateDrawerTask, state: TaskUiState): boolean {
-  if (state.plan) return planNeedsAction(state.plan)
-  const local = String(task.initialLocalVersion || '').trim()
-  const remote = String(task.initialTargetVersion || '').trim()
-  if (!remote) return false
-  if (!local) return true
-  return local !== remote
+function hasVersionChange(task: AddonUpdateDrawerTask, state: TaskUiState): boolean {
+  const local = state.plan?.localVersion || task.initialLocalVersion
+  const remote = state.plan?.remoteVersion || task.initialTargetVersion
+  return !!remote && local !== remote
 }
 
 function localVersionTextClass(task: AddonUpdateDrawerTask, state: TaskUiState): string {
-  if (taskHasUpdate(task, state)) return 'text-amber-600 dark:text-amber-400 font-medium'
+  if (hasVersionChange(task, state)) return 'text-amber-600 dark:text-amber-400 font-medium'
   return 'text-emerald-600 dark:text-emerald-400 font-medium'
 }
 
@@ -578,7 +589,7 @@ async function loadPlanForTask(task: AddonUpdateDrawerTask, force = false) {
     state.plan = plan
     state.skunkChannels = plan.skunkChannels
     state.legacyBetaEnabled = plan.hasBetaConfig ? !!plan.legacyBetaEnabled : undefined
-    if (!planNeedsAction(plan) && !plan.remoteLocked) {
+    if (planStatus(plan) === 'current' && !plan.remoteLocked) {
       state.progress = 100
       state.status = 'completed'
     } else if (state.status !== 'installing') {
@@ -698,7 +709,7 @@ async function startUpdate(task: AddonUpdateDrawerTask) {
     return
   }
 
-  if (!planNeedsAction(state.plan)) {
+  if (planStatus(state.plan) === 'current') {
     state.progress = 100
     state.status = 'completed'
     toast.info(t('management.updateUpToDate'))
@@ -1038,7 +1049,7 @@ watch(
                           </span>
                           <span
                             :class="
-                              taskHasUpdate(task, stateFor(task))
+                              hasVersionChange(task, stateFor(task))
                                 ? 'text-slate-500 dark:text-slate-400'
                                 : 'text-emerald-600 dark:text-emerald-400'
                             "
@@ -1087,7 +1098,7 @@ watch(
                           v-if="
                             !stateFor(task).loadingPlan &&
                             !stateFor(task).plan?.manualDownloadUrl &&
-                            (!stateFor(task).plan || planNeedsAction(stateFor(task).plan))
+                            (!stateFor(task).plan || planStatus(stateFor(task).plan) !== 'current')
                           "
                           class="px-3 py-1.5 rounded-lg text-xs text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50"
                           :disabled="taskUpdateOptionsDisabled(task)"
@@ -1096,7 +1107,11 @@ watch(
                           {{
                             stateFor(task).installing
                               ? t('management.updating')
-                              : t('management.startUpdate')
+                              : t(
+                                  planStatus(stateFor(task).plan) === 'repair'
+                                    ? 'management.startRepair'
+                                    : 'management.startUpdate',
+                                )
                           }}
                         </button>
                       </div>
@@ -1223,21 +1238,9 @@ watch(
                             </p>
                             <p
                               class="mt-1.5 text-sm leading-5"
-                              :class="
-                                planNeedsAction(stateFor(task).plan)
-                                  ? stateFor(task).plan?.hasUpdate
-                                    ? 'text-slate-800 dark:text-slate-100'
-                                    : 'text-amber-600 dark:text-amber-300 font-semibold'
-                                  : 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                              "
+                              :class="installInfo[planStatus(stateFor(task).plan)].color"
                             >
-                              {{
-                                planNeedsAction(stateFor(task).plan)
-                                  ? stateFor(task).plan?.hasUpdate
-                                    ? t('management.updateAvailablePanel')
-                                    : t('management.repairRequired')
-                                  : t('management.updateUpToDate')
-                              }}
+                              {{ t(installInfo[planStatus(stateFor(task).plan)].label) }}
                             </p>
                           </div>
                           <div

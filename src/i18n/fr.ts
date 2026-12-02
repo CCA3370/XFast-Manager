@@ -992,6 +992,7 @@ export default {
     warnings: 'Avertissements',
     refreshPlan: 'Plan de rafraîchissement',
     startUpdate: 'Mise à jour',
+    startRepair: 'Réparer',
     updateAvailablePanel: 'Mise à jour disponible',
     repairRequired: 'Réparation requise',
     updating: 'Mise à jour...',

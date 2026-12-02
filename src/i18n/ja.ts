@@ -953,6 +953,7 @@ export default {
     warnings: '警告',
     refreshPlan: 'リフレッシュプラン',
     startUpdate: 'アップデート',
+    startRepair: '修復',
     updateAvailablePanel: '利用可能なアップデート',
     repairRequired: '修理が必要です',
     updating: '更新中...',
