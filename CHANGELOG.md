@@ -26,11 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Switching X-Plane installations.** Scenery load order, add-on locks and activity history now follow the selected installation, even when both copies have identically named add-ons.
+- **Airport flattening.** Changing one airport or reapplying saved settings now locates the airport in the current scenery file, even after a scenery update moves its entry.
+- **Scenery order.** Numbered simHeaven X-WORLD packages such as Asia 04-regions now sort with their regional overlays, including packages that contain only library objects.
+- **Missing scenery libraries.** The download link for `AS_EGNT` opens Aerosoft’s Airport Newcastle XP product page.
 - **SkunkCrafts repairs.** Use **Repair** when the installed version is current but files are missing or damaged. You can wait for X-Plane to close before applying changes. Interrupted updates keep completed repairs. Repairs respect local exclusions and keep the published copy if a file is also marked for removal.
 - **Update checks.** Fixed a crash during **Update All** for aircraft and a 403 error affecting the Colimata Concorde FXP. Add-ons with updates disabled stay offline. Aircraft and plugins display saved publisher names even offline.
 - **Aircraft patches.** The installation preview counts added and overwritten files separately. Patching a model preserves its enabled or disabled state.
 - **Flight plan preview.** The route map stays in view while you scroll the details and remains filled when you pan toward either pole. Closing the preview returns you to your place in the list.
 - **RAR archives.** Analysis flags unreadable file lists before installation. If preparation fails, the error identifies the archive and the cause.
+- **Windows installations.** Aircraft and liveries with deeply nested files now install correctly in X-Plane folders with long paths.
 - **Windows launch errors.** If Windows policy blocks X-Plane, the message explains how to find the affected file and policy in Event Viewer.
 - **Release notes.** Screenshots keep their intended size and placement in the installed app. Click a thumbnail or its caption to enlarge it.
 
