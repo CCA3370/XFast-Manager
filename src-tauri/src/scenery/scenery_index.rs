@@ -1043,6 +1043,22 @@ impl SceneryIndexManager {
 
                     // Check if package is new or modified
                     if let Some(existing) = index.packages.get(*name) {
+                        // Older indexes classified numbered X-WORLD layers with only library.txt
+                        // as ordinary libraries. Refresh their detected category on upgrade.
+                        if existing
+                            .original_category
+                            .as_ref()
+                            .unwrap_or(&existing.category)
+                            == &SceneryCategory::Library
+                            && path
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .and_then(simheaven_layer_number)
+                                .is_some()
+                        {
+                            return true;
+                        }
+
                         // Recovery path: if a package has library.txt but currently no exported
                         // library names in index, force one re-classification so parser fixes
                         // are applied during incremental scans (e.g., non-UTF8 library.txt).
@@ -2657,6 +2673,37 @@ mod tests {
         assert_eq!(packages[1].category, SceneryCategory::Overlay);
         assert_eq!(packages[2].category, SceneryCategory::AirportMesh);
         assert_eq!(packages[4].category, SceneryCategory::AirportMesh);
+    }
+
+    #[test]
+    fn incremental_scan_repairs_cached_simheaven_region_categories() {
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::database::open_memory_connection().unwrap();
+        crate::database::apply_migrations(&db).unwrap();
+        let manager = SceneryIndexManager::new(root.path(), db);
+        let name = "simHeaven_X-WORLD-Pro_Asia-04-regions";
+        let folder = root.path().join("Custom Scenery").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("library.txt"),
+            "EXPORT simheaven/trees.obj trees.obj\n",
+        )
+        .unwrap();
+        tauri::async_runtime::block_on(async {
+            let mut index = manager.rebuild_index().await.unwrap();
+            let entry = index.packages.get_mut(name).unwrap();
+            entry.category = SceneryCategory::Library;
+            entry.original_category = Some(SceneryCategory::Library);
+            entry.sub_priority = 0;
+            entry.indexed_at = SystemTime::now() + std::time::Duration::from_secs(60);
+            manager.save_index(&index).await.unwrap();
+            let refreshed = manager.update_index().await.unwrap();
+            assert_eq!(
+                refreshed.packages[name].category,
+                SceneryCategory::RegionalOverlay
+            );
+            assert_eq!(refreshed.packages[name].sub_priority, 4);
+        });
     }
 
     #[test]

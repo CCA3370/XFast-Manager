@@ -41,7 +41,9 @@ fn is_sam_folder_name(folder_name: &str) -> bool {
 }
 
 fn classify_library_folder_name(folder_name: &str) -> SceneryCategory {
-    if is_lines3d_folder_name(folder_name) || is_sam_folder_name(folder_name) {
+    if simheaven_layer_number(folder_name).is_some() {
+        SceneryCategory::RegionalOverlay
+    } else if is_lines3d_folder_name(folder_name) || is_sam_folder_name(folder_name) {
         SceneryCategory::FixedHighPriority
     } else {
         SceneryCategory::Library
@@ -202,11 +204,7 @@ pub fn classify_scenery(scenery_path: &Path, _xplane_path: &Path) -> Result<Scen
         let category = classify_library_folder_name(&folder_name);
 
         crate::log_debug!(
-            if category == SceneryCategory::FixedHighPriority {
-                "  ✓ Classified as FixedHighPriority (library.txt without top-level Earth nav data)"
-            } else {
-                "  ✓ Classified as Library (library.txt without top-level Earth nav data)"
-            },
+            &format!("  Classified as {category:?} (library.txt without top-level Earth nav data)"),
             "scenery_classifier"
         );
 
@@ -499,48 +497,6 @@ pub fn classify_scenery(scenery_path: &Path, _xplane_path: &Path) -> Result<Scen
                 },
             );
         }
-    }
-
-    // 3. Has library.txt but no Earth nav data → Library or FixedHighPriority (Lines3D/SAM)
-    if has_library_txt && !has_earth_nav_data {
-        let category = classify_library_folder_name(&folder_name);
-
-        crate::log_debug!(
-            if category == SceneryCategory::FixedHighPriority {
-                "  ✓ Classified as FixedHighPriority (Lines3D/SAM library)"
-            } else {
-                "  ✓ Classified as Library (has library.txt but no Earth nav data)"
-            },
-            "scenery_classifier"
-        );
-
-        // Parse library.txt to get exported library names
-        let library_txt_path = scenery_path.join("library.txt");
-        let exported_library_names = crate::scenery_index::parse_library_exports(&library_txt_path)
-            .into_iter()
-            .collect::<Vec<_>>();
-
-        crate::log_debug!(
-            &format!("  Library exports: {:?}", exported_library_names),
-            "scenery_classifier"
-        );
-
-        return build_package_info(
-            folder_name,
-            category,
-            scenery_path,
-            PackageInfoDetails {
-                has_apt_dat: false,
-                has_dsf: !dsf_files.is_empty(),
-                has_library_txt: true,
-                texture_count,
-                earth_nav_tile_count: 0,
-                required_libraries: Vec::new(),
-                missing_libraries: Vec::new(),
-                exported_library_names,
-                ..Default::default()
-            },
-        );
     }
 
     // 4. No sim/overlay and no apt.dat, OR has TERRAIN_DEF → Mesh
@@ -1666,6 +1622,39 @@ mod tests {
         assert_eq!(info.category, SceneryCategory::Airport);
         assert!(info.has_apt_dat);
         assert!(info.has_library_txt);
+    }
+
+    #[test]
+    fn classify_simheaven_regions_library_as_numbered_layer() {
+        let temp = tempfile::tempdir().unwrap();
+        for (name, category, layer) in [
+            (
+                "simHeaven_X-WORLD-Pro_Asia-04-regions",
+                SceneryCategory::RegionalOverlay,
+                4,
+            ),
+            (
+                "simHeaven_X-World_Vegetation_Library",
+                SceneryCategory::Library,
+                0,
+            ),
+        ] {
+            let path = temp.path().join(name);
+            fs::create_dir(&path).unwrap();
+            fs::write(
+                path.join("library.txt"),
+                "EXPORT simheaven/trees.obj trees.obj\n",
+            )
+            .unwrap();
+            let info = classify_scenery(&path, temp.path()).unwrap();
+            assert_eq!(info.category, category);
+            assert_eq!(info.original_category, Some(category));
+            assert_eq!(info.sub_priority, layer);
+            assert!(info
+                .exported_library_names
+                .iter()
+                .any(|name| name == "simheaven"));
+        }
     }
 
     #[test]
