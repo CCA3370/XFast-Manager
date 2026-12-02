@@ -1,6 +1,6 @@
 {
 	"version": 1,
-	"updated": "2026-11-09",
+	"updated": "2026-12-02",
 	"libraries": {
 		"3d_people": "https://forums.x-plane.org/index.php?/files/file/26611-3d-people-library/",
 		"3d_people_library": "https://forums.x-plane.org/files/file/26611-3d-people-library/",
@@ -8,6 +8,7 @@
 		"aircraft-static_and_animated": "https://forums.x-plane.org/files/file/17888-free-add-on-static-and-animated-aircraft-for-jeffmuellers-payware-airports-and-groundtraffic-developers",
 		"ales_dev_lib": "https://forums.x-plane.org/files/file/53427-ales-developer-library/",
 		"ar_library": "https://forums.x-plane.org/files/file/44586-ar_library-librer%C3%ADa-de-objetos-argentinos/",
+		"as_egnt": "https://www.aerosoft.com/en/shop/flight/x-plane/x-plane-11/sceneries/xp-europe/2866/airport-newcastle-xp",
 		"bs2001_objects": "https://forums.x-plane.org/files/file/28045-bs2001-object-library/",
 		"cdb-library": "https://forums.x-plane.org/index.php?/files/file/27907-cdb-library/",
 		"cemetery": "https://forums.x-plane.org/files/file/24521-cemetery-library/",
