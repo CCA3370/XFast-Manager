@@ -940,11 +940,9 @@ fn build_plan_internal(
         delete_files = blacklisted_files(
             &prepared.target_path,
             &prepared.manifest.blacklist,
-            &whitelist_paths,
             &mut ignored_paths,
             &prepared.protected,
             include_liveries,
-            &mut warnings,
         )?;
     }
 
@@ -1018,20 +1016,12 @@ fn build_plan_internal(
 fn blacklisted_files(
     target_root: &Path,
     blacklist: &HashSet<String>,
-    whitelist: &HashSet<String>,
     ignored: &mut HashSet<String>,
     protected: &patches::Protection,
     include_liveries: bool,
-    warnings: &mut Vec<String>,
 ) -> Result<Vec<String>> {
     let mut files = Vec::new();
     for path in blacklist {
-        if whitelist.contains(path) {
-            warnings.push(format!(
-                "Blacklist entry '{path}' is also in whitelist; skipped"
-            ));
-            continue;
-        }
         if is_protected_path(path)
             || ignored.contains(path)
             || (!include_liveries && is_livery_path(path))
@@ -1397,10 +1387,18 @@ async fn fetch_remote_manifest(
     }
 
     let url = join_url(base_url, REMOTE_BLACKLIST_FILE)?;
-    let blacklist = fetch_text_optional(client, &url, version)
+    let mut blacklist = fetch_text_optional(client, &url, version)
         .await?
         .map(|text| parse_path_set(&text, &mut warnings))
         .unwrap_or_default();
+    if !blacklist.is_empty() {
+        // A file still shipped by the depot takes priority over a stale deletion entry.
+        let published: HashSet<_> = whitelist
+            .iter()
+            .map(|entry| crate::patch::patch_asset_key(&entry.path))
+            .collect();
+        blacklist.retain(|path| !published.contains(&crate::patch::patch_asset_key(path)));
+    }
 
     Ok(RemoteManifest {
         whitelist,
@@ -3481,6 +3479,80 @@ mod tests {
             .unwrap();
         assert_eq!(plan.skip_files, ["good.bin"]);
         assert_eq!(plan.replace_files, ["changed.bin"]);
+    }
+
+    #[tokio::test]
+    async fn published_files_take_priority_over_blacklist_deletes() {
+        const README: &str = "plugins/SASL_ERJ/data/modules/Custom Module/readme.txt";
+        let content = "x".repeat(41);
+        let crc = crc32fast::hash(content.as_bytes());
+        let server = TestHttpServer::start(Arc::new(move |request| {
+            let path = request.split_whitespace().nth(1)?.split('?').next()?;
+            Some(match path {
+                "/skunkcrafts_updater.cfg" => depot_config(request, "", "version|v2.1.0"),
+                "/skunkcrafts_updater_whitelist.txt" => {
+                    test_response(200, format!("{README}|{crc}"))
+                }
+                "/skunkcrafts_updater_sizeslist.txt" => test_response(200, format!("{README}|41")),
+                "/skunkcrafts_updater_blacklist.txt" => test_response(
+                    200,
+                    format!("./{README}\n{}\nretired.txt", README.to_uppercase()),
+                ),
+                "/plugins/SASL_ERJ/data/modules/Custom%20Module/readme.txt" => {
+                    test_response(200, content.clone())
+                }
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let target = xp.path().join("Aircraft/EJets");
+        write_fixture(
+            &target,
+            LOCAL_CFG_FILE,
+            &format!("name|EJets\nmodule|{}\nversion|v2.1.0", server.base_url),
+        );
+        write_fixture(&target, "retired.txt", "old");
+        let check = |options| build_update_plan(xp.path(), "aircraft", "EJets", options);
+        let update =
+            || execute_update(xp.path(), "aircraft", "EJets", update_options(), None, None);
+
+        for apply_blacklist in [true, false] {
+            let plan = check(SkunkUpdateOptions {
+                apply_blacklist,
+                ..update_options()
+            })
+            .await
+            .unwrap();
+            assert_eq!(plan.local_version, plan.remote_version);
+            assert!(plan.has_update);
+            assert_eq!(plan.add_files, [README]);
+            assert_eq!(plan.estimated_download_bytes, 41);
+            assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+            if apply_blacklist {
+                assert_eq!(plan.delete_files, ["retired.txt"]);
+            } else {
+                assert!(plan.delete_files.is_empty());
+            }
+        }
+
+        let installed = update().await.unwrap();
+        assert_eq!((installed.updated_files, installed.deleted_files), (1, 1));
+        assert_eq!(
+            crc32fast::hash(&fs::read(target.join(README)).unwrap()),
+            crc
+        );
+        assert!(!check(update_options()).await.unwrap().has_update);
+
+        write_fixture(&target, README, "damaged");
+        let repair = check(update_options()).await.unwrap();
+        assert_eq!(repair.replace_files, [README]);
+        assert!(repair.add_files.is_empty() && repair.delete_files.is_empty());
+        let repaired = update().await.unwrap();
+        assert_eq!((repaired.updated_files, repaired.deleted_files), (1, 0));
+        let current = check(update_options()).await.unwrap();
+        assert!(!current.has_update);
+        assert_eq!(current.estimated_download_bytes, 0);
+        assert!(current.warnings.is_empty());
     }
 
     #[tokio::test]
