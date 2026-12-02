@@ -2,14 +2,21 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
+import { startupAdMessages } from './startupAds.ts'
+
+import { skunkCatalogMessages } from './skunkCatalog.ts'
 
 export default {
+  skunk: skunkCatalogMessages.de,
+  startupAd: startupAdMessages.de,
   settingsPanels: settingsPanelMessages.de,
   settingsSetup: directoryMessages.de,
   healthDetails: healthDetailMessages.de,
   flightPlanDetails: flightPlanDetailMessages.de,
+  flightPlanner: flightPlannerMessages.de,
   flightPlans: {
     conflictTitle: 'Flugplan bereits vorhanden',
     conflictDescription:
@@ -34,6 +41,7 @@ export default {
     confirmDelete: '{name} dauerhaft löschen?',
   },
   common: {
+    developedBy: 'Entwickelt von {publisher}',
     home: 'Installieren',
     settings: 'Einstellungen',
     save: 'Speichern',
@@ -114,6 +122,22 @@ export default {
     launchFailed: 'X-Plane konnte nicht gestartet werden',
     launchTimeout:
       'Zeitüberschreitung beim X-Plane-Start. Bitte überprüfen Sie, ob X-Plane ordnungsgemäß läuft.',
+    applicationControlBlocked: {
+      title: 'Windows hat den Start von X-Plane blockiert (4551)',
+      description:
+        'Eine Windows-Richtlinie zur Anwendungssteuerung hat diesen Start blockiert. Ursache kann Smart App Control oder eine andere Richtlinie sein.',
+      eventLog:
+        '1. Öffnen Sie die Ereignisanzeige → Anwendungs- und Dienstprotokolle → Microsoft → Windows → CodeIntegrity → Operational.',
+      eventDetails:
+        '2. Suchen Sie zum Zeitpunkt des fehlgeschlagenen Starts nach Ereignis 3077. Prüfen Sie diese Felder, um die blockierte Datei und Richtlinie zu bestimmen:',
+      signatureDetails:
+        '3. Details zur Signatur finden Sie in Ereignis 3089 mit derselben Correlation ActivityID.',
+      resolution:
+        '4. Prüfen Sie Herkunft und digitale Signatur der blockierten Datei mit deren Herausgeber oder Ihrem Systemadministrator. Lassen Sie die Windows-Schutzfunktionen aktiviert.',
+      path: 'Startziel:',
+      systemError: 'Ursprünglicher Systemfehler:',
+      documentation: 'Microsoft-Diagnoseanleitung:',
+    },
     elevationRequired: {
       title: 'X-Plane-Start fehlgeschlagen: Administratorrechte erforderlich (Fehler 740)',
       causes: 'Mögliche Ursachen:',
@@ -164,27 +188,61 @@ export default {
     Patch: 'Patch',
   },
   patch: {
-    backupAutoDeleteNotice:
-      'Diese Sicherung wird nach erfolgreicher Prüfung der Wiederherstellung gelöscht.',
-    backupDeleted: 'Sicherung gelöscht',
+    actionHelpLabel: 'Informationen zu „{action}“',
+    recoveryFiles: 'Temporäre Wiederherstellungsdateien',
+    recoveryHint:
+      'Ein abgebrochener Patch-Vorgang hat temporäre Kopien hinterlassen. Du kannst sie zur manuellen Wiederherstellung behalten oder löschen, um Speicherplatz freizugeben.',
+    cleanupButton: 'Temporäre Kopien löschen',
+    cleanupHelp:
+      'Sichere zuerst alle Kopien, die du für die Wiederherstellung brauchst. Nur die ausgewählten temporären Kopien werden gelöscht. Die aktuellen Flugzeugdateien und andere Patch-Einträge bleiben erhalten.',
+    cleanupConfirm:
+      'Temporäre Wiederherstellungskopien für {name} endgültig löschen? Flugzeugdateien und andere Patch-Einträge bleiben erhalten.',
+    recoveryCleared: 'Temporäre Wiederherstellungskopien für {name} gelöscht',
+    managePatches: 'Patches verwalten',
+    installedPatches: 'Installierte Patches',
+    noPatches: 'Für dieses Flugzeug sind keine Patches erfasst.',
+    recordUnavailable: 'Der Patch-Eintrag kann nicht gelesen werden.',
+    protectPatch: 'Diesen Patch bei Updates behalten',
+    preserveHint:
+      'Für das Update dieses Flugzeugs ist der Patch-Schutz aktiv. Gemeinsam genutzte Dateien bleiben erhalten, wenn mindestens ein Patch sie schützt. Andere Updates haben eigene Schutzeinstellungen.',
+    protectionOff:
+      '„{option}“ ist für das Update dieses Flugzeugs deaktiviert. Die Auswahl für diesen Patch bleibt gespeichert und gilt weiterhin für andere Updates mit aktivem Patch-Schutz.',
+    overwrittenFiles: 'Überschriebene Dateien ({count})',
+    noOriginals:
+      'Es wurden keine Originale gesichert. Überschriebene Dateien lassen sich nicht wiederherstellen.',
+    overlap: 'Bearbeite zuerst {name}. Dieser neuere Patch betrifft einige der gleichen Dateien.',
+    unreadableBlocker:
+      'Kläre zuerst den unlesbaren Eintrag für {name}. Die betroffenen Dateien sind unbekannt.',
+    legacyRestore:
+      'Diese ältere Sicherung erkennt spätere Änderungen an überschriebenen Dateien nicht. Beim Wiederherstellen können diese Änderungen verloren gehen.',
+    interrupted:
+      'Die Installation wurde unterbrochen. Stelle den Patch wieder her, um gesicherte Originale zurückzuspielen und unveränderte Ergänzungen zu entfernen.',
+    restorePatch: 'Patch wiederherstellen',
+    afterRestore:
+      'Nach der Prüfung werden der Patch-Eintrag, seine Sicherungen und sein Update-Schutz entfernt.',
+    forgetPatch: 'Eintrag entfernen',
+    forgetHelp:
+      'Der Eintrag und seine Sicherungskopien der Originaldateien werden gelöscht. Eine Wiederherstellung über diesen Eintrag ist dann nicht mehr möglich. Die aktuellen Flugzeugdateien bleiben erhalten. Spätere Updates können sie ändern. Updates mit aktivem Patch-Schutz überspringen weiterhin Dateien, die ein anderer Patch schützt.',
+    forgetConfirm:
+      '{name} dauerhaft aus der Liste entfernen und die Sicherungen löschen? Die aktuellen Flugzeugdateien bleiben erhalten. Der Update-Schutz durch diesen Patch endet.',
+    recordRemoved: 'Patch-Eintrag für {name} entfernt',
+    skippedFiles: '{count} Datei übersprungen | {count} Dateien übersprungen',
+    refreshRecords: 'Patch-Einträge neu laden',
     backupCleanupFailed:
       'Wiederherstellung geprüft, aber Sicherung konnte nicht gelöscht werden: {reason}',
-    addedFiles: '{count} hinzugefügte Dateien',
-    removeAddedFiles: 'Vom Patch hinzugefügte Dateien ebenfalls entfernen',
+    addedFiles: '{count} hinzugefügte Datei | {count} hinzugefügte Dateien',
+    removeAddedFiles: 'Unveränderte, von diesem Patch hinzugefügte Dateien entfernen',
+    removeAddedFilesHelp:
+      'War am zugeordneten Zielpfad im Flugzeugordner vor der Installation eine Datei vorhanden, wurde sie überschrieben. Andernfalls wurde sie hinzugefügt. Mit dieser Option löscht die Wiederherstellung nur hinzugefügte Dateien, deren Prüfsumme mit der bei der Installation erfassten übereinstimmt. Geänderte Dateien bleiben erhalten, fehlende werden übersprungen. Ohne diese Option bleiben hinzugefügte Dateien erhalten.',
     addedFilesNotRecorded: 'Diese Sicherung enthält keine Liste hinzugefügter Dateien.',
     restoreRemoveConfirm:
       '{backup} für {aircraft} wiederherstellen? Nur unveränderte hinzugefügte Dateien werden entfernt.',
-    removedAddedFiles: '{count} hinzugefügte Dateien entfernt',
-    skippedAddedFiles: '{count} geänderte Dateien behalten',
-    backupTitle: 'Patch-Sicherungen',
-    backupFiles: '{count} gesicherte Dateien',
-    noBackups: 'Keine Patch-Sicherungen für dieses Flugzeug.',
-    backupUnavailable: 'Sicherung nicht verfügbar',
-    restoring: 'Wird wiederhergestellt…',
-    restoreBackup: 'Patch-Sicherung wiederherstellen…',
+    removedAddedFiles:
+      '{count} hinzugefügte Datei entfernt | {count} hinzugefügte Dateien entfernt',
     restoreConfirm:
       'Dateien aus {backup} für {aircraft} wiederherstellen? Vom Patch hinzugefügte Dateien bleiben erhalten.',
-    restoreSuccess: '{count} gesicherte Dateien wiederhergestellt',
+    restoreSuccess:
+      '{count} gesicherte Datei wiederhergestellt | {count} gesicherte Dateien wiederhergestellt',
     selectAircraft: 'Flugzeug auswählen',
     noReliableMatch: 'Keine eindeutige Übereinstimmung. Wähle das Flugzeug für diesen Patch aus.',
     title: 'Flugzeug-Patch installieren',
@@ -219,7 +277,7 @@ export default {
     unmappedHint: 'Nicht zugeordnete Ordner – zum Hinzufügen einer Zuordnung anklicken:',
     backupLabel: 'Patch-Sicherung behalten',
     backupHint:
-      'Sichert überschriebene Dateien und erfasst hinzugefügte Dateien für die Wiederherstellung.',
+      'Originale für die Wiederherstellung sichern. Alle installierten Patch-Dateien werden auch bei deaktivierter Option erfasst.',
     preparing: 'Wird vorbereitet…',
     install: 'Patch installieren',
     installAsPatch: 'Als Patch installieren',
@@ -895,6 +953,19 @@ export default {
     ziboMajorCleanInstallHint:
       'Dieses Zibo-Hauptupdate installiert zuerst das passende Vollpaket und wendet danach automatisch den neuesten Patch für diese Version an. Wähle zuerst aus, was erhalten bleiben soll.',
     useBeta: 'Nutzen Sie den Beta-Kanal',
+    skunkRunning: 'X-Plane läuft aus dieser Installation.',
+    skunkWhenClosed: 'Nach dem Schließen aktualisieren',
+    skunkUpdateAnyway: 'Trotzdem aktualisieren',
+    skunkWaiting: 'Warten, bis X-Plane beendet wird',
+    skunkChangelog: 'Änderungen',
+    skunkReadme: 'Liesmich',
+    skunkReinstall:
+      'Dateien dieses Kanals erneut installieren. Ignorierte und einmalig installierte Dateien bleiben erhalten.',
+    removeChannel: 'Kanal entfernen',
+    removeChannelPrompt: '{channel} entfernen und zum Hauptkanal wechseln?',
+    skunkChannel: 'SkunkCrafts-Kanal',
+    skunkChannelChanged:
+      'Der SkunkCrafts-Kanal hat sich geändert. Prüfen Sie den neuen Plan vor der Aktualisierung.',
     includeLiveries: 'Lackierungen einbeziehen',
     applyBlacklist: 'Blacklist-Löschungen anwenden',
     rollbackOnFailure: 'Rollback bei Fehler',
@@ -917,6 +988,7 @@ export default {
     warnings: 'Warnungen',
     refreshPlan: 'Plan aktualisieren',
     startUpdate: 'Aktualisieren',
+    startRepair: 'Reparieren',
     updateAvailablePanel: 'Update verfügbar',
     repairRequired: 'Reparatur erforderlich',
     updating: 'Aktualisierung...',

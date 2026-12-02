@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -15,9 +15,19 @@ use crate::scanner::Scanner;
 
 #[path = "patch_matching.rs"]
 mod matching;
+#[path = "patch_records.rs"]
+mod records;
 #[cfg(test)]
 use matching::ProbeTarget;
 use matching::{discover, rank_candidates};
+use records::InstallRecord;
+pub use records::{
+    forget_aircraft_patch, list_aircraft_backups, restore_aircraft_backup, set_patch_preservation,
+    PatchBackupSession, PatchRestoreResult,
+};
+pub(crate) use records::{
+    has_aircraft_records, patch_asset_key, patch_path_key, protected_patch_paths,
+};
 
 const MIN_RECOMMEND_MATCH: usize = 3;
 const MIN_RECOMMEND_RATIO: f64 = 0.25;
@@ -404,31 +414,19 @@ fn plan_patch(
             let Some(relative) = mapping_relative_file(file, &archive_sub) else {
                 continue;
             };
-            let mut destination = if dest_sub.is_empty() {
+            let relative = if dest_sub.is_empty() {
                 relative.to_string()
             } else {
                 format!("{dest_sub}/{relative}")
             };
-            let mut path = root.join(safe_relative_subpath(&destination)?);
-            if path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("acf"))
-                && !path.exists()
-            {
-                let disabled = path.with_extension("xfma");
-                if disabled.is_file() {
-                    destination = disabled
-                        .strip_prefix(root)?
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    path = disabled;
-                }
-            }
-            validate_destination(root, &path)?;
+            let path = resolve_target(root, &safe_relative_subpath(&relative)?)?;
             writes.push(PatchFileWrite {
                 archive_path: file.clone(),
-                destination,
-                overwrite: path.is_file(),
+                destination: path
+                    .strip_prefix(root)?
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                overwrite: target_is_file(&path)?,
             });
         }
         if writes.len() == start {
@@ -453,6 +451,45 @@ fn plan_patch(
     })
 }
 
+/// An aircraft-root model has one enabled/disabled identity. Inspect the actual
+/// directory entry to preserve its spelling and state, including on Linux.
+fn resolve_target(root: &Path, relative: &str) -> Result<PathBuf> {
+    let target = root.join(relative);
+    validate_destination(root, &target)?;
+    if matching::root_model_stem(relative).is_none() {
+        return Ok(target);
+    }
+    let key = patch_path_key(relative);
+    let mut found = None;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|s| patch_path_key(s) == key) {
+            continue;
+        }
+        let path = entry.path();
+        validate_destination(root, &path)?;
+        if found.replace(path).is_some() {
+            return Err(anyhow!(
+                "Multiple files match aircraft variant {relative}. Resolve the duplicate aircraft models before applying the patch."
+            ));
+        }
+    }
+    Ok(found.unwrap_or(target))
+}
+
+fn target_is_file(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !is_filesystem_link(&metadata) => Ok(true),
+        Ok(_) => Err(anyhow!(
+            "Patch destination is not a regular file: {}",
+            path.display()
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn validate_write_set(root: &Path, writes: &[PatchFileWrite]) -> Result<()> {
     if writes.is_empty() {
         return Err(anyhow!("No patch files selected"));
@@ -460,7 +497,7 @@ fn validate_write_set(root: &Path, writes: &[PatchFileWrite]) -> Result<()> {
     let mut destinations = BTreeSet::new();
     for write in writes {
         let relative = safe_relative_subpath(&write.destination)?;
-        if relative.is_empty() || !destinations.insert(matching::path_key(&relative)) {
+        if relative.is_empty() || !destinations.insert(patch_path_key(&relative)) {
             return Err(anyhow!(
                 "Patch mappings write the same or an invalid destination: {}",
                 write.destination
@@ -470,18 +507,13 @@ fn validate_write_set(root: &Path, writes: &[PatchFileWrite]) -> Result<()> {
     for write in writes {
         let dest = root.join(&write.destination);
         validate_destination(root, &dest)?;
-        if dest.exists() && !dest.is_file() {
-            return Err(anyhow!(
-                "Patch file conflicts with an existing path: {}",
-                dest.display()
-            ));
-        }
+        target_is_file(&dest)?;
         for parent in Path::new(&write.destination)
             .ancestors()
             .skip(1)
             .filter(|path| !path.as_os_str().is_empty())
         {
-            if destinations.contains(&matching::path_key(&parent.to_string_lossy()))
+            if destinations.contains(&patch_path_key(&parent.to_string_lossy()))
                 || root.join(parent).is_file()
             {
                 return Err(anyhow!(
@@ -542,7 +574,7 @@ fn safe_relative_subpath(value: &str) -> Result<String> {
     }
     if normalized
         .split('/')
-        .any(|s| s.eq_ignore_ascii_case("_xfast_patch_backups"))
+        .any(crate::patch_activity::is_internal_component)
     {
         return Err(anyhow!("Patch mappings cannot modify patch backups"));
     }
@@ -650,13 +682,11 @@ pub fn build_install_tasks(
         .and_then(|s| s.to_str())
         .unwrap_or("Patch");
     let id = Uuid::new_v4().to_string();
-    let backup_dir = backup_overwritten.then(|| {
-        aircraft_dir
-            .join("_xfast_patch_backups")
-            .join(format!("{}_{}", sanitize_component(name), id))
-            .to_string_lossy()
-            .into_owned()
-    });
+    let backup_dir = aircraft_dir
+        .join(records::RECORDS_DIR)
+        .join(&id)
+        .to_string_lossy()
+        .into_owned();
     let aircraft_root = aircraft_dir.to_string_lossy().into_owned();
     Ok(vec![InstallTask {
         id,
@@ -696,41 +726,10 @@ pub fn build_install_tasks(
         patch_files: files,
         patch_plan_id: Some(plan_id),
         patch_backup: backup_overwritten,
-        patch_backup_dir: backup_dir,
+        patch_backup_dir: Some(backup_dir),
         patch_aircraft_root: Some(aircraft_root),
     }])
 }
-
-#[derive(Debug, Serialize, Deserialize)]
-struct BackupEntry {
-    /// Absolute path of the backed-up copy.
-    backup: String,
-    /// Absolute path the file was overwritten at (restore destination).
-    original: String,
-    #[serde(default)]
-    checksum: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct AddedFile {
-    /// Aircraft-relative destination and the exact bytes installed by this patch.
-    path: String,
-    checksum: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, Default)]
-struct PatchBackupManifest {
-    #[serde(default)]
-    patch: String,
-    #[serde(default)]
-    entries: Vec<BackupEntry>,
-    /// None identifies older backups without an inventory of added files.
-    #[serde(default)]
-    added_files: Option<Vec<AddedFile>>,
-}
-
-// Install and restore must not interleave their preflight/snapshot/write steps.
-static PATCH_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Validate every extracted source and destination before committing the overlay.
 pub(crate) fn apply_staged_patch(
@@ -739,9 +738,7 @@ pub(crate) fn apply_staged_patch(
     task: &InstallTask,
     control: &crate::task_control::TaskControl,
 ) -> Result<()> {
-    let _guard = PATCH_WRITE_LOCK
-        .lock()
-        .map_err(|_| anyhow!("Patch write lock poisoned"))?;
+    let _operation = crate::patch_activity::begin(root)?;
     let check_cancelled = || {
         if control.is_cancelled() || control.is_skip_requested() {
             Err(anyhow!("Patch installation cancelled"))
@@ -765,8 +762,10 @@ pub(crate) fn apply_staged_patch(
                 file.archive_path
             ));
         }
-        let destination = root.join(&file.destination);
-        if destination.is_file() != file.overwrite {
+        let destination = resolve_target(root, &file.destination)?;
+        if destination != root.join(&file.destination)
+            || target_is_file(&destination)? != file.overwrite
+        {
             return Err(anyhow!(
                 "Aircraft files changed since the patch preview: {}",
                 destination.display()
@@ -774,42 +773,124 @@ pub(crate) fn apply_staged_patch(
         }
         writes.push((source, destination));
     }
-    let backup = if task.patch_backup {
-        let dir = task
-            .patch_backup_dir
-            .as_deref()
-            .ok_or_else(|| anyhow!("Patch backup directory is missing"))?;
-        Some(Path::new(dir))
-    } else {
-        None
+    let name = Path::new(&task.source_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Patch");
+    let session = root
+        .join(records::RECORDS_DIR)
+        .join(Uuid::parse_str(&task.id)?.to_string());
+    let planned_overwrites: Vec<_> = task.patch_files.iter().map(|file| file.overwrite).collect();
+    let record = InstallRecord {
+        dir: &session,
+        name,
+        keep_originals: task.patch_backup,
+        planned_overwrites: &planned_overwrites,
     };
-    write_patch_files(root, &writes, backup, |source, dest| {
-        check_cancelled()?;
-        replace_file(source, dest)
-    })?;
-    Ok(())
+    transact_patch_files(
+        root,
+        &writes,
+        &[],
+        Some(record),
+        |source, dest, expected| {
+            check_cancelled()?;
+            replace_if_unchanged(source, dest, expected)
+        },
+        || {
+            check_cancelled()?;
+            for file in &task.patch_files {
+                if matching::root_model_stem(&file.destination).is_some()
+                    && resolve_target(root, &file.destination)? != root.join(&file.destination)
+                {
+                    return Err(anyhow!(
+                        "Aircraft variant changed during patch installation: {}",
+                        file.destination
+                    ));
+                }
+            }
+            Ok(())
+        },
+    )
 }
 
 /// Replace one file without unlinking the old file first. The temporary file
 /// lives alongside the destination so the rename works across staging volumes.
-fn replace_file(source: &Path, destination: &Path) -> Result<()> {
+fn replace_if_unchanged(
+    source: &Path,
+    destination: &Path,
+    expected: Option<&str>,
+) -> Result<String> {
+    let temp = copy_next_to(source, destination)?;
+    // Identify our own bytes before publishing them. Another program may edit
+    // the destination as soon as the rename completes.
+    let checksum = file_checksum(temp.path())?;
+    if current_checksum(destination)?.as_deref() != expected {
+        return Err(anyhow!(
+            "File changed during the patch operation: {}",
+            destination.display()
+        ));
+    }
+    if expected.is_some() {
+        temp.persist(destination)?;
+    } else {
+        temp.persist_noclobber(destination)?;
+    }
+    Ok(checksum)
+}
+
+fn copy_next_to(source: &Path, destination: &Path) -> Result<tempfile::NamedTempFile> {
     let parent = destination
         .parent()
         .ok_or_else(|| anyhow!("Invalid patch destination"))?;
     let temp = tempfile::NamedTempFile::new_in(parent)?;
     fs::copy(source, temp.path())?;
     temp.as_file().sync_all()?;
-    temp.persist(destination)?;
+    Ok(temp)
+}
+
+#[cfg(test)]
+fn replace_file(source: &Path, destination: &Path) -> Result<()> {
+    copy_next_to(source, destination)?.persist(destination)?;
     Ok(())
 }
 
+#[cfg(test)]
+fn revert_patch(
+    dir: &Path,
+    remove: bool,
+    replace: impl Fn(&Path, &Path) -> Result<()>,
+) -> Result<PatchRestoreResult> {
+    records::revert_patch(dir, remove, |source, target, _| {
+        replace(source, target)?;
+        file_checksum(target)
+    })
+}
+
+#[cfg(test)]
 fn write_patch_files(
     root: &Path,
     writes: &[(PathBuf, PathBuf)],
     backup: Option<&Path>,
     replace: impl Fn(&Path, &Path) -> Result<()>,
 ) -> Result<usize> {
-    transact_patch_files(root, writes, &[], backup, replace, || Ok(()))?;
+    let planned_overwrites: Vec<_> = writes.iter().map(|(_, dest)| dest.is_file()).collect();
+    let record = backup.map(|dir| InstallRecord {
+        dir,
+        name: records::backup_name(dir.file_name().unwrap().to_str().unwrap()),
+        keep_originals: true,
+        planned_overwrites: &planned_overwrites,
+    });
+    transact_patch_files(
+        root,
+        writes,
+        &[],
+        record,
+        |source, target, _| {
+            replace(source, target)?;
+            file_checksum(target)
+        },
+        || Ok(()),
+    )?;
     Ok(writes.len())
 }
 
@@ -818,12 +899,29 @@ enum PatchFileAction<'a> {
     Remove(&'a str),
 }
 
+struct Snapshot {
+    path: PathBuf,
+    checksum: String,
+}
+
+fn current_checksum(path: &Path) -> Result<Option<String>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(Some(file_checksum(path)?)),
+        Ok(_) => Err(anyhow!(
+            "Patch destination is not a file: {}",
+            path.display()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 fn transact_patch_files(
     root: &Path,
     writes: &[(PathBuf, PathBuf)],
     removals: &[(PathBuf, String)],
-    backup: Option<&Path>,
-    replace: impl Fn(&Path, &Path) -> Result<()>,
+    record: Option<InstallRecord<'_>>,
+    replace: impl Fn(&Path, &Path, Option<&str>) -> Result<String>,
     verify: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let edits: Vec<_> = writes
@@ -840,48 +938,55 @@ fn transact_patch_files(
     }
     // A temporary snapshot is required for rollback even when the user opts
     // out of a retained backup. Do not write anything before every copy exists.
-    let journal = tempfile::Builder::new()
-        .prefix(".xfast-patch-rollback-")
-        .tempdir_in(root)?;
+    let journal = match &record {
+        Some(record) => record.create_journal(root)?,
+        None => records::Journal::for_restore(root)?,
+    };
+    let snapshots = if record.as_ref().is_some_and(|r| r.keep_originals) {
+        journal.path().join("record/files")
+    } else {
+        journal.path().join("files")
+    };
     let mut originals = Vec::with_capacity(edits.len());
     for (_, destination) in &edits {
         validate_destination(root, destination)?;
-        let snapshot = if destination.is_file() {
-            let path = journal.path().join(destination.strip_prefix(root)?);
+        let snapshot = if target_is_file(destination)? {
+            let path = snapshots.join(destination.strip_prefix(root)?);
             fs::create_dir_all(path.parent().unwrap())?;
             fs::copy(destination, &path)?;
-            Some(path)
-        } else if destination.exists() {
-            return Err(anyhow!(
-                "Patch destination is not a file: {}",
-                destination.display()
-            ));
+            Some(Snapshot {
+                checksum: file_checksum(&path)?,
+                path,
+            })
         } else {
             None
         };
         originals.push(snapshot);
     }
-    if let Some(backup) = backup {
-        save_backup(root, backup, writes, &originals)?;
+    if let Some(record) = &record {
+        record.prepare(root, journal.path(), writes, &originals)?;
     }
     let mut created_dirs = Vec::new();
-    let mut applied = 0;
+    let mut applied = Vec::with_capacity(edits.len());
+    let mut rollback_errors = Vec::new();
     let mut failure = None;
-    for (action, destination) in &edits {
+    for ((action, destination), original) in edits.iter().zip(&originals) {
         let result = (|| {
             validate_destination(root, destination)?;
+            let expected = original.as_ref().map(|snapshot| snapshot.checksum.as_str());
             match action {
                 PatchFileAction::Remove(checksum) => {
-                    // Recheck immediately before unlinking, after snapshots and
-                    // any restores that may have taken time to finish.
-                    if !file_checksum(destination)?.eq_ignore_ascii_case(checksum) {
+                    let current = current_checksum(destination)?;
+                    if current.as_deref() != expected
+                        || !current.is_some_and(|hash| hash.eq_ignore_ascii_case(checksum))
+                    {
                         return Err(anyhow!(
                             "Patch file changed during restore: {}",
                             destination.display()
                         ));
                     }
                     fs::remove_file(destination)?;
-                    Ok(())
+                    Ok(None)
                 }
                 PatchFileAction::Replace(source) => {
                     let parent = destination
@@ -892,25 +997,45 @@ fn transact_patch_files(
                         fs::create_dir(dir)?;
                         created_dirs.push(dir.to_path_buf());
                     }
-                    replace(source, destination)
+                    replace(source, destination, expected).map(Some)
                 }
             }
         })();
-        if let Err(error) = result {
-            failure =
-                Some(error.context(format!("Patch write failed at {}", destination.display())));
-            break;
+        match result {
+            Ok(after) => applied.push(after),
+            Err(error) => {
+                failure =
+                    Some(error.context(format!("Patch write failed at {}", destination.display())));
+                break;
+            }
         }
-        applied += 1;
     }
     // Verification runs while the rollback journal is still intact.
-    if let Some(error) = failure.or_else(|| verify().err()) {
-        let mut rollback_errors = Vec::new();
-        for ((_, dest), original) in edits[..applied].iter().zip(&originals[..applied]).rev() {
-            let restored = validate_destination(root, dest).and_then(|()| match original {
-                Some(original) => replace_file(original, dest),
-                None => fs::remove_file(dest).map_err(Into::into),
-            });
+    let commit = || {
+        verify()?;
+        if let Some(record) = &record {
+            record.publish(journal.path())?;
+        }
+        Ok(())
+    };
+    if let Some(error) = failure.or_else(|| commit().err()) {
+        for (((_, dest), original), after) in edits.iter().zip(&originals).zip(&applied).rev() {
+            let restored = (|| -> Result<()> {
+                validate_destination(root, dest)?;
+                if let Some(original) = original {
+                    replace_if_unchanged(&original.path, dest, after.as_deref())?;
+                    return Ok(());
+                }
+                if current_checksum(dest)? != *after {
+                    return Err(anyhow!(
+                        "the file changed outside this transaction and was kept"
+                    ));
+                }
+                if after.is_some() {
+                    fs::remove_file(dest)?;
+                }
+                Ok(())
+            })();
             if let Err(error) = restored {
                 rollback_errors.push(format!("{}: {}", dest.display(), error));
             }
@@ -935,408 +1060,6 @@ fn file_checksum(path: &Path) -> Result<String> {
     let mut hash = Sha256::new();
     std::io::copy(&mut fs::File::open(path)?, &mut hash)?;
     Ok(format!("{:x}", hash.finalize()))
-}
-
-fn save_backup(
-    root: &Path,
-    backup: &Path,
-    writes: &[(PathBuf, PathBuf)],
-    originals: &[Option<PathBuf>],
-) -> Result<()> {
-    if backup.parent() != Some(root.join("_xfast_patch_backups").as_path()) {
-        return Err(anyhow!("Invalid patch backup directory"));
-    }
-    validate_destination_inner(root, backup, true)?;
-    let backup_root = backup.parent().unwrap();
-    fs::create_dir_all(backup_root)?;
-    // Publish only complete sessions, including all snapshots and their manifest.
-    let staging = tempfile::tempdir_in(backup_root)?;
-    let mut manifest = PatchBackupManifest::default();
-    let mut added_files = Vec::new();
-    for ((source, destination), original) in writes.iter().zip(originals) {
-        let relative = destination.strip_prefix(root)?;
-        let Some(original) = original else {
-            added_files.push(AddedFile {
-                path: relative.to_string_lossy().replace('\\', "/"),
-                checksum: file_checksum(source)?,
-            });
-            continue;
-        };
-        let staged = staging.path().join("files").join(relative);
-        fs::create_dir_all(staged.parent().unwrap())?;
-        fs::copy(original, &staged)?;
-        manifest.entries.push(BackupEntry {
-            backup: backup
-                .join("files")
-                .join(relative)
-                .to_string_lossy()
-                .into_owned(),
-            original: destination.to_string_lossy().into_owned(),
-            checksum: Some(file_checksum(&staged)?),
-        });
-    }
-    manifest.added_files = Some(added_files);
-    fs::write(
-        staging.path().join("manifest_patch.json"),
-        serde_json::to_vec_pretty(&manifest)?,
-    )?;
-    fs::rename(staging.path(), backup).context("Could not publish the patch backup")?;
-    Ok(())
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PatchBackupFile {
-    pub path: String,
-    pub size_bytes: u64,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PatchBackupSession {
-    pub id: String,
-    pub name: String,
-    pub timestamp: Option<u64>,
-    pub files: Vec<PatchBackupFile>,
-    pub added_files: Option<Vec<String>>,
-    pub error: Option<String>,
-}
-
-struct RestoreFile {
-    source: PathBuf,
-    destination: PathBuf,
-    info: PatchBackupFile,
-    verified_checksum: Option<String>,
-}
-
-struct BackupContents {
-    files: Vec<RestoreFile>,
-    added_files: Option<Vec<AddedFile>>,
-}
-
-#[derive(Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PatchRestoreResult {
-    pub restored_count: usize,
-    pub removed_count: usize,
-    pub skipped_count: usize,
-    pub backup_cleanup_error: Option<String>,
-}
-
-fn backup_aircraft_root(xplane_path: &str, aircraft_folder: &str) -> Result<PathBuf> {
-    let aircraft = resolve_aircraft_dir_by_name(xplane_path, aircraft_folder)
-        .ok_or_else(|| anyhow!("Aircraft folder not found: {}", aircraft_folder))?;
-    Ok(fs::canonicalize(aircraft)?)
-}
-
-/// Discover the selected aircraft's backup sessions. A damaged session is
-/// reported individually and cannot prevent browsing the other backups.
-pub fn list_aircraft_backups(
-    xplane_path: &str,
-    aircraft_folder: &str,
-) -> Result<Vec<PatchBackupSession>> {
-    let root = backup_aircraft_root(xplane_path, aircraft_folder)?;
-    let backup_root = root.join("_xfast_patch_backups");
-    validate_destination_inner(&root, &backup_root, true)?;
-    let entries = match fs::read_dir(&backup_root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    };
-    let mut backups = Vec::new();
-    for entry in entries {
-        let entry = entry?;
-        let Ok(id) = entry.file_name().into_string() else {
-            continue;
-        };
-        let name = backup_name(&id).to_string();
-        // tempfile creates unpublished staging directories with a .tmp prefix.
-        if !entry.file_type()?.is_dir() || (id.starts_with(".tmp") && id == name) {
-            continue;
-        }
-        let mut timestamp = None;
-        let result = read_backup_session(&root, &entry.path(), false, &mut timestamp);
-        let (files, added_files, error) = match result {
-            Ok(contents) => (
-                contents.files.into_iter().map(|file| file.info).collect(),
-                contents
-                    .added_files
-                    .map(|files| files.into_iter().map(|file| file.path).collect()),
-                None,
-            ),
-            Err(error) => (Vec::new(), None, Some(format!("{error:#}"))),
-        };
-        backups.push(PatchBackupSession {
-            id,
-            name,
-            timestamp,
-            files,
-            added_files,
-            error,
-        });
-    }
-    backups.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then_with(|| a.id.cmp(&b.id)));
-    Ok(backups)
-}
-
-fn backup_name(id: &str) -> &str {
-    id.rsplit_once('_')
-        .filter(|(_, suffix)| {
-            Uuid::parse_str(suffix).is_ok()
-                || (suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_hexdigit()))
-        })
-        .map_or(id, |(name, _)| name)
-}
-
-/// Resolve the selected session within this aircraft. The frontend never needs
-/// a filesystem path or a folder picker to restore a backup.
-pub fn restore_aircraft_backup(
-    xplane_path: &str,
-    aircraft_folder: &str,
-    session_id: &str,
-    remove_added_files: bool,
-) -> Result<PatchRestoreResult> {
-    if session_id.is_empty()
-        || session_id.contains('/')
-        || safe_relative_subpath(session_id)? != session_id
-    {
-        return Err(anyhow!("Invalid patch backup session"));
-    }
-    let root = backup_aircraft_root(xplane_path, aircraft_folder)?;
-    revert_patch(
-        &root.join("_xfast_patch_backups").join(session_id),
-        remove_added_files,
-        replace_file,
-    )
-}
-
-fn revert_patch(
-    dir: &Path,
-    remove_added_files: bool,
-    replace: impl Fn(&Path, &Path) -> Result<()>,
-) -> Result<PatchRestoreResult> {
-    let _guard = PATCH_WRITE_LOCK
-        .lock()
-        .map_err(|_| anyhow!("Patch write lock poisoned"))?;
-    let root = dir
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| anyhow!("Invalid patch backup session"))?;
-    let contents = read_backup_session(root, dir, true, &mut None)?;
-    let writes: Vec<_> = contents
-        .files
-        .iter()
-        .map(|file| (file.source.clone(), file.destination.clone()))
-        .collect();
-    if writes.is_empty() && !remove_added_files {
-        return Err(anyhow!("Select removal of added files to undo this patch"));
-    }
-    let mut result = PatchRestoreResult {
-        restored_count: writes.len(),
-        ..Default::default()
-    };
-    let mut removals = Vec::new();
-    let mut already_absent = Vec::new();
-    if remove_added_files {
-        let files = contents
-            .added_files
-            .ok_or_else(|| anyhow!("This backup does not track files added by the patch"))?;
-        for file in files {
-            let destination = root.join(&file.path);
-            // Changed files, links and replacements with directories belong to
-            // the current aircraft state and are left alone.
-            if validate_destination(root, &destination).is_err() {
-                result.skipped_count += 1;
-                continue;
-            }
-            match fs::symlink_metadata(&destination) {
-                Ok(metadata)
-                    if metadata.is_file()
-                        && file_checksum(&destination)?.eq_ignore_ascii_case(&file.checksum) =>
-                {
-                    removals.push((destination, file.checksum));
-                }
-                Ok(_) => result.skipped_count += 1,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    already_absent.push(destination)
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
-    transact_patch_files(root, &writes, &removals, None, replace, || {
-        for file in &contents.files {
-            validate_destination(root, &file.destination)?;
-            if file.verified_checksum.as_deref() != Some(file_checksum(&file.destination)?.as_str())
-            {
-                return Err(anyhow!(
-                    "Restored file failed verification: {}",
-                    file.info.path
-                ));
-            }
-        }
-        for destination in removals.iter().map(|(path, _)| path).chain(&already_absent) {
-            validate_destination(root, destination)?;
-            match fs::symlink_metadata(destination) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-                Ok(_) => {
-                    return Err(anyhow!(
-                        "Removed file is still present: {}",
-                        destination.display()
-                    ))
-                }
-            }
-        }
-        Ok(())
-    })?;
-    result.removed_count = removals.len();
-    result.backup_cleanup_error = retire_verified_backup(root, dir)
-        .err()
-        .map(|error| format!("{error:#}"));
-    Ok(result)
-}
-
-fn retire_verified_backup(root: &Path, dir: &Path) -> Result<()> {
-    let backup_root = root.join("_xfast_patch_backups");
-    validate_destination_inner(root, dir, true)?;
-    if dir.parent() != Some(backup_root.as_path()) || fs::canonicalize(dir)? != dir {
-        return Err(anyhow!("Invalid patch backup session"));
-    }
-    // Move the complete session out of the browser before deleting it. If
-    // cleanup is interrupted, it cannot leave a half-deleted session listed.
-    let cleanup = tempfile::tempdir_in(&backup_root)?;
-    validate_destination_inner(root, cleanup.path(), true)?;
-    fs::rename(dir, cleanup.path().join("session"))?;
-    let cleanup_path = cleanup.path().to_path_buf();
-    cleanup
-        .close()
-        .with_context(|| format!("Could not delete {}", cleanup_path.display()))
-}
-
-/// Use the same manifest and path validation for display and restore. The
-/// browser reads metadata only; restoration also checks each recorded hash.
-fn read_backup_session(
-    root: &Path,
-    dir: &Path,
-    verify_checksums: bool,
-    timestamp: &mut Option<u64>,
-) -> Result<BackupContents> {
-    if dir.parent() != Some(root.join("_xfast_patch_backups").as_path()) {
-        return Err(anyhow!("Invalid patch backup session"));
-    }
-    validate_destination_inner(root, dir, true)?;
-    let mut files = Vec::new();
-    let mut added_files = Some(Vec::new());
-    let mut seen = BTreeSet::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !(name.starts_with("manifest_") && name.ends_with(".json")) {
-            continue;
-        }
-        validate_destination_inner(root, &entry.path(), true)?;
-        if !entry.file_type()?.is_file() {
-            return Err(anyhow!("Invalid patch backup manifest {name}"));
-        }
-        let modified = entry
-            .metadata()?
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .and_then(|duration| u64::try_from(duration.as_millis()).ok());
-        *timestamp = (*timestamp).max(modified);
-        let manifest: PatchBackupManifest = serde_json::from_slice(&fs::read(entry.path())?)
-            .with_context(|| format!("Invalid patch backup manifest {name}"))?;
-        match (&mut added_files, manifest.added_files) {
-            (Some(all), Some(files)) => all.extend(files),
-            (_, None) => added_files = None,
-            (None, Some(_)) => {}
-        }
-        for file in manifest.entries {
-            let source = PathBuf::from(file.backup);
-            let destination = PathBuf::from(file.original);
-            validate_destination(root, &destination)?;
-            let relative = destination.strip_prefix(root)?;
-            if source != dir.join("files").join(relative) {
-                return Err(anyhow!(
-                    "Patch backup entry does not match its original location"
-                ));
-            }
-            validate_destination_inner(root, &source, true)?;
-            let path = relative.to_string_lossy().replace('\\', "/");
-            let metadata = fs::metadata(&source)
-                .with_context(|| format!("Cannot read patch backup file: {path}"))?;
-            if !metadata.is_file() {
-                return Err(anyhow!("Invalid patch backup file: {path}"));
-            }
-            let verified_checksum = if verify_checksums {
-                let actual = file_checksum(&source)?;
-                if file
-                    .checksum
-                    .as_ref()
-                    .is_some_and(|checksum| *checksum != actual)
-                {
-                    return Err(anyhow!(
-                        "Patch backup file failed integrity checking: {path}"
-                    ));
-                }
-                Some(actual)
-            } else {
-                None
-            };
-            if seen.insert(matching::path_key(&path)) {
-                files.push(RestoreFile {
-                    source,
-                    destination,
-                    verified_checksum,
-                    info: PatchBackupFile {
-                        path,
-                        size_bytes: metadata.len(),
-                    },
-                });
-            }
-        }
-    }
-    if let Some(added) = &mut added_files {
-        for file in &*added {
-            if file.path.is_empty()
-                || safe_relative_subpath(&file.path)? != file.path
-                || file.checksum.len() != 64
-                || !file.checksum.bytes().all(|byte| byte.is_ascii_hexdigit())
-                || !seen.insert(matching::path_key(&file.path))
-            {
-                return Err(anyhow!("Invalid added file in patch backup: {}", file.path));
-            }
-        }
-        added.sort_by(|a, b| a.path.cmp(&b.path));
-    }
-    if files.is_empty() && added_files.as_ref().is_none_or(Vec::is_empty) {
-        return Err(anyhow!("No files to restore in this patch backup"));
-    }
-    files.sort_by(|a, b| a.info.path.cmp(&b.info.path));
-    Ok(BackupContents { files, added_files })
-}
-
-/// Sanitize a string for use as a single path component.
-fn sanitize_component(s: &str) -> String {
-    let cleaned: String = s
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim_matches('_');
-    if trimmed.is_empty() {
-        "patch".to_string()
-    } else {
-        trimmed.chars().take(60).collect()
-    }
 }
 
 // --------------------------------------------------------------------------
@@ -1895,7 +1618,7 @@ mod tests {
         assert_eq!(fs::read(root.join("one.acf")).unwrap(), b"patched");
         fs::write(backup.join("files/two.acf"), b"tampered").unwrap();
         assert!(revert_patch(&backup, false, replace_file).is_err());
-        assert!(backup.join("manifest_patch.json").is_file());
+        assert!(backup.join("installed.json").is_file());
         assert_eq!(fs::read(root.join("one.acf")).unwrap(), b"patched");
         fs::write(backup.join("files/two.acf"), b"x").unwrap();
         let sibling = backup.with_file_name("another_session");
@@ -1989,6 +1712,42 @@ mod tests {
         assert!(build("../OtherPlane", "plane.acf").is_err());
         assert!(build("", "missing").is_err());
         assert_eq!(fs::read(aircraft.join("plane.acf")).unwrap(), b"original");
+
+        let staged = tempfile::tempdir().unwrap();
+        zip::ZipArchive::new(fs::File::open(&archive).unwrap())
+            .unwrap()
+            .extract(staged.path())
+            .unwrap();
+        let sim = xplane.path().to_str().unwrap();
+        apply_staged_patch(
+            staged.path(),
+            &real_aircraft,
+            &tasks[0],
+            &crate::task_control::TaskControl::new(),
+        )
+        .unwrap();
+        let record = list_aircraft_backups(sim, "Demo").unwrap().pop().unwrap();
+        assert_eq!(
+            (record.name.as_str(), record.files[0].path.as_str()),
+            ("patch", "plane.acf")
+        );
+        assert!(!record.has_backup);
+        assert!(record.preserve_enabled);
+        assert!(!real_aircraft
+            .join(records::RECORDS_DIR)
+            .join(&record.id)
+            .join("files")
+            .exists());
+        assert!(protected_patch_paths(&real_aircraft)
+            .unwrap()
+            .contains("plane.acf"));
+        set_patch_preservation(sim, "Demo", &record.id, false).unwrap();
+        assert!(protected_patch_paths(&real_aircraft).unwrap().is_empty());
+        assert!(!list_aircraft_backups(sim, "Demo").unwrap()[0].preserve_enabled);
+        assert!(restore_aircraft_backup(sim, "Demo", &record.id, true).is_err());
+        forget_aircraft_patch(sim, "Demo", &record.id).unwrap();
+        assert!(list_aircraft_backups(sim, "Demo").unwrap().is_empty());
+        assert_eq!(fs::read(aircraft.join("plane.acf")).unwrap(), b"patch");
     }
 
     #[test]
@@ -2031,6 +1790,367 @@ mod tests {
         .unwrap();
         assert_eq!(writes[0].destination, "plane.xfma");
         assert!(writes[0].overwrite);
+    }
+
+    struct ClassificationFixture {
+        sim: tempfile::TempDir,
+        root: PathBuf,
+        archive: PathBuf,
+        staged: tempfile::TempDir,
+    }
+
+    impl ClassificationFixture {
+        fn new(existing: &[&str], members: &[&str]) -> Self {
+            use std::io::Write;
+            let sim = tempfile::tempdir().unwrap();
+            let root = sim.path().join("Aircraft/Demo");
+            for relative in std::iter::once(&"anchor.acf").chain(existing) {
+                let target = root.join(relative);
+                fs::create_dir_all(target.parent().unwrap()).unwrap();
+                fs::write(target, b"original").unwrap();
+            }
+            let root = fs::canonicalize(&root).unwrap();
+            let archive = sim.path().join("Patch.zip");
+            let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+            for member in members {
+                zip.start_file(
+                    format!("Wrapper/{member}"),
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+                zip.write_all(b"installed").unwrap();
+            }
+            zip.finish().unwrap();
+            let staged = tempfile::tempdir().unwrap();
+            zip::ZipArchive::new(fs::File::open(&archive).unwrap())
+                .unwrap()
+                .extract(staged.path())
+                .unwrap();
+            Self {
+                sim,
+                root,
+                archive,
+                staged,
+            }
+        }
+
+        fn task(&self, backup: bool) -> Result<InstallTask> {
+            let sim = self.sim.path().to_str().unwrap();
+            let mappings = vec![PatchMappingInput {
+                archive_subpath: "Wrapper".into(),
+                dest_subpath: String::new(),
+            }];
+            let preview = summarize_install(&self.archive, sim, "Demo", &mappings)?;
+            let mut tasks = build_install_tasks(
+                self.archive.to_str().unwrap(),
+                None,
+                sim,
+                "Demo",
+                mappings,
+                backup,
+                Some(&preview.plan_id),
+            )?;
+            Ok(tasks.pop().unwrap())
+        }
+
+        fn apply(&self, task: &InstallTask) -> Result<()> {
+            apply_staged_patch(
+                self.staged.path(),
+                &self.root,
+                task,
+                &crate::task_control::TaskControl::new(),
+            )
+        }
+
+        fn edit_inventory(&self, id: &str, edit: impl FnOnce(&mut serde_json::Value)) {
+            let path = self
+                .root
+                .join(records::RECORDS_DIR)
+                .join(id)
+                .join("installed.json");
+            let mut json = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            edit(&mut json);
+            fs::write(path, serde_json::to_vec(&json).unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn classification_preserves_enabled_root_variant_and_its_original() {
+        let fixture = ClassificationFixture::new(&["variant.acf"], &["variant.xfma"]);
+        let task = fixture.task(true).unwrap();
+        fixture.apply(&task).unwrap();
+        let sim = fixture.sim.path().to_str().unwrap();
+        let record = list_aircraft_backups(sim, "Demo").unwrap().pop().unwrap();
+        assert_eq!(
+            record
+                .files
+                .iter()
+                .map(|f| f.path.as_str())
+                .collect::<Vec<_>>(),
+            ["variant.acf"]
+        );
+        assert!(record.added_files.unwrap().is_empty());
+        assert!(task.patch_files[0].overwrite);
+        assert_eq!(
+            fs::read(fixture.root.join("variant.acf")).unwrap(),
+            b"installed"
+        );
+        assert!(!fixture.root.join("variant.xfma").exists());
+        restore_aircraft_backup(sim, "Demo", &task.id, true).unwrap();
+        assert_eq!(
+            fs::read(fixture.root.join("variant.acf")).unwrap(),
+            b"original"
+        );
+    }
+
+    #[test]
+    fn classification_rejects_both_inputs_for_one_root_variant() {
+        let fixture = ClassificationFixture::new(&[], &["variant.acf", "variant.xfma"]);
+        assert!(fixture.task(false).is_err());
+        assert!(!fixture.root.join("variant.acf").exists());
+        assert!(!fixture.root.join("variant.xfma").exists());
+        let ambiguous =
+            ClassificationFixture::new(&["variant.acf", "variant.xfma"], &["variant.acf"]);
+        assert!(ambiguous.task(true).is_err());
+    }
+
+    #[test]
+    fn classification_nested_extensions_are_distinct_and_restore_independently() {
+        let fixture = ClassificationFixture::new(&["extras/variant.xfma"], &["extras/variant.acf"]);
+        let task = fixture.task(true).unwrap();
+        fixture.apply(&task).unwrap();
+        let sim = fixture.sim.path().to_str().unwrap();
+        let record = list_aircraft_backups(sim, "Demo").unwrap().pop().unwrap();
+        assert_eq!(record.added_files.unwrap(), ["extras/variant.acf"]);
+        assert!(record.files.is_empty());
+        assert!(!task.patch_files[0].overwrite);
+        assert_eq!(
+            fs::read(fixture.root.join("extras/variant.xfma")).unwrap(),
+            b"original"
+        );
+        let protected = protected_patch_paths(&fixture.root).unwrap();
+        assert!(protected.contains(&patch_path_key("extras/variant.acf")));
+        assert!(!protected.contains(&patch_path_key("extras/variant.xfma")));
+        restore_aircraft_backup(sim, "Demo", &task.id, true).unwrap();
+        assert!(!fixture.root.join("extras/variant.acf").exists());
+        assert_eq!(
+            fs::read(fixture.root.join("extras/variant.xfma")).unwrap(),
+            b"original"
+        );
+    }
+
+    #[test]
+    fn classification_rechecks_variant_that_appears_during_extraction() {
+        let fixture = ClassificationFixture::new(&[], &["variant.acf"]);
+        let task = fixture.task(true).unwrap();
+        assert!(!task.patch_files[0].overwrite);
+        fs::write(fixture.root.join("variant.xfma"), b"disabled").unwrap();
+        assert!(fixture.apply(&task).is_err());
+        assert!(!fixture.root.join("variant.acf").exists());
+        assert_eq!(
+            fs::read(fixture.root.join("variant.xfma")).unwrap(),
+            b"disabled"
+        );
+        assert!(
+            list_aircraft_backups(fixture.sim.path().to_str().unwrap(), "Demo")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn classification_records_presence_for_each_install_even_without_retained_backups() {
+        let fixture = ClassificationFixture::new(
+            &["objects/same.obj"],
+            &["objects/same.obj", "paint/same.obj"],
+        );
+        let sim = fixture.sim.path().to_str().unwrap();
+        let first = fixture.task(false).unwrap();
+        fixture.apply(&first).unwrap();
+        let first_record = list_aircraft_backups(sim, "Demo").unwrap().pop().unwrap();
+        assert!(!first_record.has_backup);
+        assert_eq!(first_record.files[0].path, "objects/same.obj");
+        assert_eq!(first_record.added_files.unwrap(), ["paint/same.obj"]);
+        let second = fixture.task(true).unwrap();
+        assert!(second.patch_files.iter().all(|write| write.overwrite));
+        fixture.apply(&second).unwrap();
+        let records = list_aircraft_backups(sim, "Demo").unwrap();
+        assert_eq!(records[0].id, second.id);
+        assert_eq!(records[0].files.len(), 2);
+        assert!(records[0].added_files.as_ref().unwrap().is_empty());
+        restore_aircraft_backup(sim, "Demo", &second.id, true).unwrap();
+        let result = restore_aircraft_backup(sim, "Demo", &first.id, true).unwrap();
+        assert_eq!((result.skipped_count, result.removed_count), (1, 1));
+        assert!(fixture.root.join("objects/same.obj").is_file());
+        assert!(!fixture.root.join("paint/same.obj").exists());
+    }
+
+    #[test]
+    fn classification_incomplete_inventory_cannot_remove_an_overwritten_file() {
+        let fixture = ClassificationFixture::new(&["piece.obj"], &["piece.obj"]);
+        let task = fixture.task(true).unwrap();
+        fixture.apply(&task).unwrap();
+        let sim = fixture.sim.path().to_str().unwrap();
+        let session = fixture.root.join(records::RECORDS_DIR).join(&task.id);
+        fixture.edit_inventory(&task.id, |json| {
+            json["files"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("original")
+                .unwrap();
+        });
+        let outcome = restore_aircraft_backup(sim, "Demo", &task.id, true);
+        assert!(
+            outcome.is_err(),
+            "incomplete classification allowed deletion of an original file"
+        );
+        assert_eq!(
+            fs::read(fixture.root.join("piece.obj")).unwrap(),
+            b"installed"
+        );
+        assert_eq!(
+            fs::read(session.join("files/piece.obj")).unwrap(),
+            b"original"
+        );
+        assert!(list_aircraft_backups(sim, "Demo").unwrap()[0]
+            .error
+            .is_some());
+        fixture.edit_inventory(&task.id, |json| {
+            json["files"][0]["original"] = serde_json::Value::Null
+        });
+        assert!(restore_aircraft_backup(sim, "Demo", &task.id, true).is_err());
+        assert_eq!(
+            fs::read(session.join("files/piece.obj")).unwrap(),
+            b"original"
+        );
+    }
+
+    #[test]
+    fn classification_snapshot_must_match_the_reviewed_add_or_overwrite() {
+        for was_present in [false, true] {
+            let existing = if was_present { &["piece.obj"][..] } else { &[] };
+            let fixture = ClassificationFixture::new(existing, &["piece.obj"]);
+            let task = fixture.task(false).unwrap();
+            let target = fixture.root.join("piece.obj");
+            let dir = fixture.root.join(records::RECORDS_DIR).join(&task.id);
+            let approved = [task.patch_files[0].overwrite];
+            assert_eq!(approved, [was_present]);
+            // Simulate the captured snapshot differing from the just-checked preview.
+            if was_present {
+                fs::remove_file(&target).unwrap();
+            } else {
+                fs::write(&target, b"outside change").unwrap();
+            }
+            let writes = [(
+                fixture.staged.path().join("Wrapper/piece.obj"),
+                target.clone(),
+            )];
+            let record = InstallRecord {
+                dir: &dir,
+                name: "Patch",
+                keep_originals: false,
+                planned_overwrites: &approved,
+            };
+            let error = transact_patch_files(
+                &fixture.root,
+                &writes,
+                &[],
+                Some(record),
+                replace_if_unchanged,
+                || Ok(()),
+            )
+            .unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("changed since the patch preview"));
+            assert!(!dir.exists());
+            if was_present {
+                assert!(!target.exists());
+            } else {
+                assert_eq!(fs::read(target).unwrap(), b"outside change");
+            }
+        }
+    }
+
+    #[test]
+    fn classification_old_additions_never_remove_an_identical_preexisting_root_model() {
+        for legacy in [false, true] {
+            let fixture = ClassificationFixture::new(&[], &["variant.xfma"]);
+            let task = fixture.task(true).unwrap();
+            fixture.apply(&task).unwrap();
+            let session = fixture.root.join(records::RECORDS_DIR).join(&task.id);
+            if legacy {
+                let hash = file_checksum(&fixture.root.join("variant.xfma")).unwrap();
+                fs::write(
+                    session.join("manifest_legacy.json"),
+                    serde_json::to_vec(&serde_json::json!({
+                        "entries": [], "added_files": [{"path": "variant.xfma", "checksum": hash}]
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+                fs::remove_file(session.join("installed.json")).unwrap();
+            } else {
+                fixture.edit_inventory(&task.id, |json| json["version"] = 1.into());
+            }
+            // An earlier installer could create the disabled name alongside an
+            // identical active original. Only the added file has since been removed.
+            fs::write(fixture.root.join("variant.acf"), b"installed").unwrap();
+            fs::remove_file(fixture.root.join("variant.xfma")).unwrap();
+            let result = restore_aircraft_backup(
+                fixture.sim.path().to_str().unwrap(),
+                "Demo",
+                &task.id,
+                true,
+            )
+            .unwrap();
+            assert_eq!((result.removed_count, result.skipped_count), (0, 1));
+            assert_eq!(
+                fs::read(fixture.root.join("variant.acf")).unwrap(),
+                b"installed"
+            );
+        }
+    }
+
+    #[test]
+    fn classification_newly_added_root_model_can_be_removed_after_disabling_it() {
+        let fixture = ClassificationFixture::new(&[], &["variant.acf"]);
+        let task = fixture.task(false).unwrap();
+        fixture.apply(&task).unwrap();
+        fs::rename(
+            fixture.root.join("variant.acf"),
+            fixture.root.join("variant.xfma"),
+        )
+        .unwrap();
+        let result =
+            restore_aircraft_backup(fixture.sim.path().to_str().unwrap(), "Demo", &task.id, true)
+                .unwrap();
+        assert_eq!((result.removed_count, result.skipped_count), (1, 0));
+        assert!(!fixture.root.join("variant.xfma").exists());
+    }
+
+    #[test]
+    fn classification_historical_paired_inventory_restores_both_physical_names_separately() {
+        let fixture = ClassificationFixture::new(&["variant.acf"], &["variant.acf", "other.obj"]);
+        let task = fixture.task(true).unwrap();
+        fixture.apply(&task).unwrap();
+        // Earlier versions accepted both physical forms in the same mapping.
+        fixture.edit_inventory(&task.id, |json| {
+            json["version"] = 1.into();
+            let files = json["files"].as_array_mut().unwrap();
+            let added = files.iter_mut().find(|f| f["path"] == "other.obj").unwrap();
+            added["path"] = "variant.xfma".into();
+        });
+        fs::remove_file(fixture.root.join("other.obj")).unwrap();
+        let result =
+            restore_aircraft_backup(fixture.sim.path().to_str().unwrap(), "Demo", &task.id, true)
+                .unwrap();
+        assert_eq!((result.restored_count, result.removed_count), (1, 0));
+        assert_eq!(
+            fs::read(fixture.root.join("variant.acf")).unwrap(),
+            b"original"
+        );
+        assert!(!fixture.root.join("variant.xfma").exists());
     }
 
     #[test]
@@ -2368,12 +2488,11 @@ mod tests {
                 replace_file,
             )
             .unwrap();
-            fs::OpenOptions::new()
-                .write(true)
-                .open(session.join("manifest_patch.json"))
-                .unwrap()
-                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
-                .unwrap();
+            let manifest = session.join("installed.json");
+            let mut record: serde_json::Value =
+                serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+            record["timestamp"] = serde_json::json!(seconds * 1000u64);
+            fs::write(manifest, serde_json::to_vec(&record).unwrap()).unwrap();
         }
         fs::create_dir(backup_root.join(".tmpunpublished")).unwrap();
         let broken = backup_root.join("broken");
@@ -2396,6 +2515,9 @@ mod tests {
         assert!(restore_aircraft_backup(xplane, "Other/Demo", new_id, false).is_err());
         assert!(restore_aircraft_backup(xplane, "Vendor/Demo", "../broken", false).is_err());
         assert!(restore_aircraft_backup(xplane, "Vendor/Demo", "broken", false).is_err());
+        assert!(restore_aircraft_backup(xplane, "Vendor/Demo", new_id, false).is_err());
+        forget_aircraft_patch(xplane, "Vendor/Demo", "broken").unwrap();
+        assert!(restore_aircraft_backup(xplane, "Vendor/Demo", old_id, false).is_err());
         assert_eq!(fs::read(&dest).unwrap(), b"x");
         assert_eq!(
             restore_aircraft_backup(xplane, "Vendor/Demo", new_id, false)
@@ -2497,7 +2619,10 @@ mod tests {
             (root.join("second.obj"), "invalidated checksum".into()),
         ];
         assert!(
-            transact_patch_files(root, &writes, &removals, None, replace_file, || Ok(())).is_err()
+            transact_patch_files(root, &writes, &removals, None, replace_if_unchanged, || Ok(
+                ()
+            ))
+            .is_err()
         );
         for file in ["plane.acf", "first.obj", "second.obj"] {
             assert_eq!(fs::read(root.join(file)).unwrap(), b"x");
@@ -2525,12 +2650,417 @@ mod tests {
         assert_eq!(fs::read(root.join("plane.acf")).unwrap(), b"patched");
         assert_eq!(fs::read(root.join("added.obj")).unwrap(), b"x");
         assert_eq!(fs::read(backup.join("files/plane.acf")).unwrap(), b"x");
-        assert!(backup.join("manifest_patch.json").is_file());
+        assert!(backup.join("installed.json").is_file());
 
         let result = revert_patch(&backup, true, replace_file).unwrap();
         assert!(result.backup_cleanup_error.is_none());
         assert_eq!(fs::read(root.join("plane.acf")).unwrap(), b"x");
         assert!(!root.join("added.obj").exists());
         assert!(!backup.exists());
+    }
+
+    #[test]
+    fn changed_overwrite_keeps_the_whole_backup_and_toggled_acf_restores_in_place() {
+        let sim = tempfile::tempdir().unwrap();
+        let root = sim.path().join("Aircraft/Test");
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let sim = sim.path().to_str().unwrap();
+        fs::write(root.join("plane.acf"), b"stock").unwrap();
+        fs::write(root.join("object.obj"), b"stock object").unwrap();
+        let stage = make_aircraft(&["plane.acf", "object.obj", "new.txt"]);
+        let writes =
+            ["plane.acf", "object.obj", "new.txt"].map(|n| (stage.path().join(n), root.join(n)));
+        let session = root.join(records::RECORDS_DIR).join("patch");
+        write_patch_files(&root, &writes, Some(&session), replace_file).unwrap();
+        fs::rename(root.join("plane.acf"), root.join("plane.xfma")).unwrap();
+        fs::write(root.join("object.obj"), b"manual edit").unwrap();
+        let error = restore_aircraft_backup(sim, "Test", "patch", true).unwrap_err();
+        assert!(format!("{error:#}").contains("object.obj"));
+        assert_eq!(fs::read(root.join("plane.xfma")).unwrap(), b"x");
+        assert_eq!(fs::read(root.join("new.txt")).unwrap(), b"x");
+        assert!(session.join("files/object.obj").is_file());
+        fs::write(root.join("object.obj"), b"x").unwrap();
+        let result = restore_aircraft_backup(sim, "Test", "patch", true).unwrap();
+        assert_eq!((result.restored_count, result.removed_count), (2, 1));
+        assert!(!root.join("plane.acf").exists());
+        assert_eq!(fs::read(root.join("plane.xfma")).unwrap(), b"stock");
+    }
+
+    #[test]
+    fn snapshot_restores_a_missing_last_acf_and_a_racing_new_file_is_kept() {
+        let sim = tempfile::tempdir().unwrap();
+        let root = sim.path().join("Aircraft/Test");
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let sim = sim.path().to_str().unwrap();
+        fs::write(root.join("plane.acf"), b"stock").unwrap();
+        fs::write(root.join("first.obj"), b"stock object").unwrap();
+        let stage = make_aircraft(&["plane.acf", "first.obj"]);
+        let writes = ["first.obj", "plane.acf"].map(|n| (stage.path().join(n), root.join(n)));
+        let dir = root.join(records::RECORDS_DIR).join("patch");
+        write_patch_files(&root, &writes, Some(&dir), replace_file).unwrap();
+        fs::remove_file(root.join("plane.acf")).unwrap();
+        assert!(has_aircraft_records(&root));
+        assert_eq!(list_aircraft_backups(sim, "Test").unwrap().len(), 1);
+        let error = revert_patch(&dir, false, |source, dest| {
+            if dest.ends_with("first.obj") {
+                fs::write(root.join("plane.acf"), b"racing pilot edit")?;
+            }
+            replace_file(source, dest)
+        })
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("appeared"));
+        assert_eq!(
+            fs::read(root.join("plane.acf")).unwrap(),
+            b"racing pilot edit"
+        );
+        assert_eq!(fs::read(root.join("first.obj")).unwrap(), b"x");
+        fs::remove_file(root.join("plane.acf")).unwrap();
+        restore_aircraft_backup(sim, "Test", "patch", false).unwrap();
+        assert_eq!(fs::read(root.join("plane.acf")).unwrap(), b"stock");
+        assert!(!has_aircraft_records(&root));
+    }
+
+    #[test]
+    fn duplicate_legacy_references_restore_the_same_snapshot_once_after_a_move() {
+        let sim = tempfile::tempdir().unwrap();
+        let root = sim.path().join("Aircraft/Old");
+        let dir = root.join(records::RECORDS_DIR).join("legacy");
+        fs::create_dir_all(dir.join("files")).unwrap();
+        fs::write(root.join("plane.acf"), b"mod").unwrap();
+        fs::write(dir.join("files/plane.acf"), b"stock").unwrap();
+        let entry = serde_json::json!({
+            "backup": dir.join("files/plane.acf"), "original": root.join("plane.acf")
+        });
+        let manifest = serde_json::to_vec(&serde_json::json!({"entries":[entry]})).unwrap();
+        for name in ["manifest_first.json", "manifest_second.json"] {
+            fs::write(dir.join(name), &manifest).unwrap();
+        }
+        let moved = root.with_file_name("Moved");
+        fs::rename(root, &moved).unwrap();
+        let sim = sim.path().to_str().unwrap();
+        let records = list_aircraft_backups(sim, "Moved").unwrap();
+        assert!(records[0].legacy);
+        assert_eq!(records[0].files.len(), 1);
+        assert_eq!(
+            restore_aircraft_backup(sim, "Moved", "legacy", false)
+                .unwrap()
+                .restored_count,
+            1
+        );
+        assert_eq!(fs::read(moved.join("plane.acf")).unwrap(), b"stock");
+    }
+
+    #[test]
+    fn overlapping_patches_keep_either_protected_claim_and_restore_only_in_stack_order() {
+        let sim = tempfile::tempdir().unwrap();
+        let root = sim.path().join("Aircraft/Test");
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let sim = sim.path().to_str().unwrap();
+        fs::write(root.join("jet.acf"), b"base").unwrap();
+        let stage = make_aircraft(&["payload"]);
+        let catalog = root.join(records::RECORDS_DIR);
+        let first = catalog.join(".tmpOlder_76bf132e");
+        let second = catalog.join(".xfast-install-Newer_76bf132f");
+        write_patch_files(
+            &root,
+            &[(stage.path().join("payload"), root.join("jet.acf"))],
+            Some(&first),
+            replace_file,
+        )
+        .unwrap();
+        fs::rename(root.join("jet.acf"), root.join("jet.xfma")).unwrap();
+        write_patch_files(
+            &root,
+            &[(stage.path().join("payload"), root.join("jet.xfma"))],
+            Some(&second),
+            replace_file,
+        )
+        .unwrap();
+        let latest = list_aircraft_backups(sim, "Test").unwrap();
+        assert_eq!(latest.len(), 2);
+        assert_eq!(
+            latest[1].blocked_by.as_deref(),
+            Some(".xfast-install-Newer")
+        );
+        assert!(revert_patch(&first, false, replace_file).is_err());
+        set_patch_preservation(sim, "Test", &latest[0].id, false).unwrap();
+        assert!(protected_patch_paths(&root).unwrap().contains("jet.acf"));
+        set_patch_preservation(sim, "Test", &latest[1].id, false).unwrap();
+        assert!(protected_patch_paths(&root).unwrap().is_empty());
+        revert_patch(&second, false, replace_file).unwrap();
+        revert_patch(&first, false, replace_file).unwrap();
+        assert_eq!(fs::read(root.join("jet.xfma")).unwrap(), b"base");
+        assert!(!root.join("jet.acf").exists());
+    }
+
+    #[test]
+    fn missing_and_corrupt_manifests_fail_closed_until_explicitly_forgotten() {
+        let sim = tempfile::tempdir().unwrap();
+        let root = sim.path().join("Aircraft/Test");
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let sim = sim.path().to_str().unwrap();
+        fs::write(root.join("jet.acf"), b"stock").unwrap();
+        let dir = root.join(records::RECORDS_DIR).join("some_patch_1234abcd");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(protected_patch_paths(&root).is_err());
+        fs::write(dir.join("installed.json"), b"truncated").unwrap();
+        assert!(list_aircraft_backups(sim, "Test").unwrap()[0]
+            .error
+            .is_some());
+        assert!(protected_patch_paths(&root).is_err());
+        forget_aircraft_patch(sim, "Test", "some_patch_1234abcd").unwrap();
+        assert!(protected_patch_paths(&root).unwrap().is_empty());
+        assert_eq!(fs::read(root.join("jet.acf")).unwrap(), b"stock");
+    }
+
+    #[test]
+    fn records_follow_a_moved_aircraft_and_no_backup_restore_removes_only_unchanged_additions() {
+        let sim = tempfile::tempdir().unwrap();
+        let root = sim.path().join("Aircraft/Old");
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let sim_path = sim.path().to_str().unwrap();
+        fs::write(root.join("jet.acf"), b"stock").unwrap();
+        let stage = make_aircraft(&["jet.acf", "added", "edited"]);
+        let writes = ["jet.acf", "added", "edited"].map(|n| (stage.path().join(n), root.join(n)));
+        let dir = root.join(records::RECORDS_DIR).join("sound");
+        let record = InstallRecord {
+            dir: &dir,
+            name: "Sound work v2",
+            keep_originals: false,
+            planned_overwrites: &[true, false, false],
+        };
+        transact_patch_files(
+            &root,
+            &writes,
+            &[],
+            Some(record),
+            replace_if_unchanged,
+            || Ok(()),
+        )
+        .unwrap();
+        let moved = root.with_file_name("Moved");
+        fs::rename(&root, &moved).unwrap();
+        fs::write(moved.join("edited"), b"owner edit").unwrap();
+        let sessions = list_aircraft_backups(sim_path, "Moved").unwrap();
+        assert_eq!(sessions[0].name, "Sound work v2");
+        assert!(!sessions[0].has_backup);
+        let result = restore_aircraft_backup(sim_path, "Moved", "sound", true).unwrap();
+        assert_eq!(
+            (
+                result.restored_count,
+                result.removed_count,
+                result.skipped_count
+            ),
+            (0, 1, 2)
+        );
+        assert!(list_aircraft_backups(sim_path, "Moved").unwrap().is_empty());
+        assert_eq!(fs::read(moved.join("edited")).unwrap(), b"owner edit");
+        assert_eq!(fs::read(moved.join("jet.acf")).unwrap(), b"x");
+        assert!(!moved.join("added").exists());
+    }
+
+    #[test]
+    fn failed_install_never_publishes_and_an_interrupted_install_can_recover_without_opt_in_backups(
+    ) {
+        let sim = tempfile::tempdir().unwrap();
+        let root = sim.path().join("Aircraft/Test");
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let sim = sim.path().to_str().unwrap();
+        fs::write(root.join("jet.acf"), b"stock").unwrap();
+        let stage = make_aircraft(&["jet.acf", "addition.txt", "last.txt"]);
+        let writes =
+            ["jet.acf", "addition.txt", "last.txt"].map(|n| (stage.path().join(n), root.join(n)));
+        let dir = root.join(records::RECORDS_DIR).join("custom");
+        let record = || InstallRecord {
+            dir: &dir,
+            name: "custom pack",
+            keep_originals: false,
+            planned_overwrites: &[true, false, false],
+        };
+        let error = transact_patch_files(
+            &root,
+            &writes,
+            &[],
+            Some(record()),
+            |source, dest, expected| {
+                if dest.ends_with("last.txt") {
+                    return Err(anyhow!("simulated write refusal"));
+                }
+                replace_if_unchanged(source, dest, expected)
+            },
+            || Ok(()),
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("rolled back"));
+        assert!(list_aircraft_backups(sim, "Test").unwrap().is_empty());
+        assert_eq!(fs::read(root.join("jet.acf")).unwrap(), b"stock");
+        assert!(!root.join("addition.txt").exists());
+
+        let journal = record().create_journal(&root).unwrap();
+        let original = journal.path().join("files/jet.acf");
+        fs::create_dir_all(original.parent().unwrap()).unwrap();
+        fs::copy(root.join("jet.acf"), &original).unwrap();
+        record()
+            .prepare(
+                &root,
+                journal.path(),
+                &writes,
+                &[
+                    Some(Snapshot {
+                        checksum: file_checksum(&original).unwrap(),
+                        path: original,
+                    }),
+                    None,
+                    None,
+                ],
+            )
+            .unwrap();
+        for (source, dest) in &writes[..2] {
+            fs::copy(source, dest).unwrap();
+        }
+        let journal = journal.keep();
+        let session = list_aircraft_backups(sim, "Test").unwrap().pop().unwrap();
+        assert!(session.interrupted && session.has_backup && session.preserve_enabled);
+        assert_eq!(session.name, "custom pack");
+        assert_eq!(protected_patch_paths(&root).unwrap().len(), 3);
+        assert!(set_patch_preservation(sim, "Test", &session.id, false).is_err());
+        assert!(restore_aircraft_backup(sim, "Test", &session.id, false).is_err());
+        let recovered = restore_aircraft_backup(sim, "Test", &session.id, true).unwrap();
+        assert_eq!((recovered.restored_count, recovered.removed_count), (1, 1));
+        assert!(!journal.exists());
+        assert_eq!(fs::read(root.join("jet.acf")).unwrap(), b"stock");
+        assert!(!root.join("addition.txt").exists());
+    }
+
+    #[test]
+    fn rollback_keeps_a_subsequent_external_edit_and_the_original_recovery_copy() {
+        let sim = tempfile::tempdir().unwrap();
+        let root = sim.path().join("Aircraft/Test");
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let sim = sim.path().to_str().unwrap();
+        fs::write(root.join("jet.acf"), b"original").unwrap();
+        let stage = make_aircraft(&["jet.acf", "later"]);
+        let writes = ["jet.acf", "later"].map(|rel| (stage.path().join(rel), root.join(rel)));
+        let dest = root.join(records::RECORDS_DIR).join("attempt");
+        let record = InstallRecord {
+            dir: &dest,
+            name: "Attempt",
+            keep_originals: false,
+            planned_overwrites: &[true, false],
+        };
+        let error = transact_patch_files(
+            &root,
+            &writes,
+            &[],
+            Some(record),
+            |source, target, expected| {
+                if target.ends_with("later") {
+                    return Err(anyhow!("cannot write the subsequent file"));
+                }
+                let written = replace_if_unchanged(source, target, expected)?;
+                fs::write(target, b"new external edit")?;
+                Ok(written)
+            },
+            || Ok(()),
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("Recovery files"));
+        assert_eq!(
+            fs::read(root.join("jet.acf")).unwrap(),
+            b"new external edit"
+        );
+        assert!(!dest.exists());
+        let session = list_aircraft_backups(sim, "Test").unwrap().pop().unwrap();
+        assert!(session.interrupted && !session.cleanup_only);
+        assert_eq!(
+            fs::read(
+                root.join(records::RECORDS_DIR)
+                    .join(&session.id)
+                    .join("files/jet.acf")
+            )
+            .unwrap(),
+            b"original"
+        );
+        assert!(restore_aircraft_backup(sim, "Test", &session.id, true).is_err());
+        fs::rename(root.join("jet.acf"), root.join("edited-copy")).unwrap();
+        restore_aircraft_backup(sim, "Test", &session.id, true).unwrap();
+        assert_eq!(fs::read(root.join("jet.acf")).unwrap(), b"original");
+        assert_eq!(
+            fs::read(root.join("edited-copy")).unwrap(),
+            b"new external edit"
+        );
+    }
+
+    #[test]
+    fn abandoned_workspaces_are_explicitly_removable_without_blocking_protection_or_restoration() {
+        let sim = tempfile::tempdir().unwrap();
+        let root = sim.path().join("Aircraft/Test");
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let sim = sim.path().to_str().unwrap();
+        fs::write(root.join("jet.acf"), b"stock").unwrap();
+        let base = root.join(records::RECORDS_DIR);
+        let dest = base.join("published");
+        let record = InstallRecord {
+            dir: &dest,
+            name: "Patch",
+            keep_originals: false,
+            planned_overwrites: &[false],
+        };
+        let abandoned = record.create_journal(&root).unwrap();
+        assert!(list_aircraft_backups(sim, "Test").unwrap().is_empty());
+        fs::write(abandoned.path().join("keep-until-confirmed"), b"recovery").unwrap();
+        let before_writes = abandoned.keep();
+        let restore = records::Journal::for_restore(&root).unwrap().keep();
+        let journal = record.create_journal(&root).unwrap();
+        let stage = make_aircraft(&["addition"]);
+        let source = stage.path().join("addition");
+        let target = root.join("addition");
+        record
+            .prepare(
+                &root,
+                journal.path(),
+                &[(source.clone(), target.clone())],
+                &[None],
+            )
+            .unwrap();
+        replace_if_unchanged(&source, &target, None).unwrap();
+        record.publish(journal.path()).unwrap();
+        let after_commit = journal.keep();
+        let unrelated = base.join(".xfast-restore-unmanaged");
+        fs::create_dir(&unrelated).unwrap();
+        fs::write(unrelated.join("personal"), b"owner").unwrap();
+        let sessions = list_aircraft_backups(sim, "Test").unwrap();
+        assert_eq!(sessions.len(), 4);
+        assert_eq!(sessions.iter().filter(|s| s.cleanup_only).count(), 3);
+        assert!(sessions
+            .iter()
+            .find(|s| !s.cleanup_only)
+            .unwrap()
+            .blocked_by
+            .is_none());
+        assert!(protected_patch_paths(&root).unwrap().contains("addition"));
+        assert!(forget_aircraft_patch(sim, "Test", ".xfast-restore-unmanaged").is_err());
+        restore_aircraft_backup(sim, "Test", "published", true).unwrap();
+        assert!(!target.exists());
+        assert!(protected_patch_paths(&root).unwrap().is_empty());
+        assert!(list_aircraft_backups(sim, "Test")
+            .unwrap()
+            .iter()
+            .all(|s| s.cleanup_only));
+        for path in [before_writes, restore, after_commit] {
+            forget_aircraft_patch(sim, "Test", path.file_name().unwrap().to_str().unwrap())
+                .unwrap();
+            assert!(!path.exists());
+        }
+        assert_eq!(fs::read(unrelated.join("personal")).unwrap(), b"owner");
+        assert!(list_aircraft_backups(sim, "Test").unwrap().is_empty());
     }
 }

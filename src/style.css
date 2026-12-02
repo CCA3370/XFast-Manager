@@ -47,6 +47,10 @@ body,
   overflow: hidden;
 }
 
+body:has(dialog.flight-detail[open]) .main-content > div {
+  overflow: hidden;
+}
+
 body {
   font-family:
     'Inter',

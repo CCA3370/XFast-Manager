@@ -22,10 +22,11 @@ use crate::zibo_updater;
 use anyhow::{anyhow, Context, Result};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use walkdir::WalkDir;
 
 const AIRCRAFT_ACF_STATE_FILE_NAME: &str = ".xfastmanager-acf-state.json";
@@ -443,6 +444,15 @@ fn resolve_management_path(
     if folder_name.is_empty() && item_type != "navdata" {
         return Err(anyhow!("Invalid folder name"));
     }
+    if item_type == "aircraft"
+        && folder_name
+            .split(['/', '\\'])
+            .any(crate::patch_activity::is_internal_component)
+    {
+        return Err(anyhow!(
+            "Patch records cannot be managed as aircraft folders"
+        ));
+    }
 
     let base_path = match item_type {
         "aircraft" => xplane_path.join("Aircraft"),
@@ -465,8 +475,19 @@ fn resolve_management_path(
         return Ok(target_path);
     }
 
-    path_utils::validate_child_path(&base_path, &target_path)
-        .map_err(|e| anyhow!("Invalid path: {}", e))
+    let target = path_utils::validate_child_path(&base_path, &target_path)
+        .map_err(|e| anyhow!("Invalid path: {}", e))?;
+    if item_type == "aircraft"
+        && target
+            .strip_prefix(base_path.canonicalize()?)?
+            .iter()
+            .any(|part| crate::patch_activity::is_internal_component(&part.to_string_lossy()))
+    {
+        return Err(anyhow!(
+            "Patch records cannot be managed as aircraft folders"
+        ));
+    }
+    Ok(target)
 }
 
 fn directory_contains_cycle_json(path: &Path) -> bool {
@@ -540,8 +561,8 @@ pub fn scan_aircraft(xplane_path: &Path) -> Result<ManagementData<AircraftInfo>>
 
     let mut entries: Vec<AircraftInfo> = Vec::new();
 
-    // Scan up to 3 levels deep for .acf or .xfma files
-    scan_aircraft_recursive(&aircraft_path, &aircraft_path, 0, 3, &mut entries)?;
+    // Each visit inspects its direct children, up to ten levels under Aircraft.
+    scan_aircraft_recursive(&aircraft_path, &aircraft_path, 0, 9, &mut entries)?;
 
     // Sort by display name
     entries.sort_by(|a, b| {
@@ -596,8 +617,9 @@ fn scan_aircraft_recursive(
             Some(name) => name.to_string(),
             None => continue,
         };
-        // Skip hidden folders
-        if folder_name.starts_with('.') {
+        if folder_name.starts_with('.')
+            || crate::patch_activity::is_internal_component(&folder_name)
+        {
             continue;
         }
         subdirs.push((path, folder_name));
@@ -642,8 +664,7 @@ fn scan_aircraft_recursive(
     Ok(())
 }
 
-/// Scan a single aircraft folder in one directory read pass.
-/// Returns Some(AircraftInfo) if it contains .acf/.xfma files, None otherwise.
+/// Include aircraft with a model, a SkunkCrafts configuration or a recoverable patch record.
 fn scan_single_aircraft_folder(
     folder: &Path,
     base_path: &Path,
@@ -654,6 +675,7 @@ fn scan_single_aircraft_folder(
     let mut acf_files: Vec<AircraftAcfFileInfo> = Vec::new();
     let mut has_liveries = false;
     let mut livery_count = 0;
+    let mut has_patch_directory = false;
     let mut updater_cfg_path: Option<std::path::PathBuf> = None;
     let mut version_file_paths: Vec<std::path::PathBuf> = Vec::new();
     let mut has_xupdater_hints = false;
@@ -688,6 +710,8 @@ fn scan_single_aircraft_folder(
             if !has_xupdater_hints && is_xupdater_hint_file_name(&name_lower) {
                 has_xupdater_hints = true;
             }
+        } else if ft.is_dir() && name.eq_ignore_ascii_case(crate::patch_activity::RECORDS_DIR) {
+            has_patch_directory = true;
         } else if ft.is_dir() && name_lower == "liveries" {
             // Count liveries
             if let Ok(liveries_rd) = fs::read_dir(entry.path()) {
@@ -703,7 +727,11 @@ fn scan_single_aircraft_folder(
         }
     }
 
-    if acf_files.is_empty() {
+    let updater_cfg_path = updater_cfg_path.or_else(|| skunk_updater::local_config_path(folder));
+    if acf_files.is_empty()
+        && updater_cfg_path.is_none()
+        && !(has_patch_directory && crate::patch::has_aircraft_records(folder))
+    {
         return None;
     }
 
@@ -716,33 +744,33 @@ fn scan_single_aircraft_folder(
         .iter()
         .find(|file| file.enabled)
         .or_else(|| acf_files.first())
-        .map(|file| file.file_name.clone())?;
+        .map(|file| file.file_name.clone())
+        .unwrap_or_default();
 
     let is_zibo = zibo_updater::is_zibo_aircraft(folder_name, &acf_name);
-    let (version, update_url, update_provider, cfg_disabled) = if is_zibo {
+    let (info, update_provider) = if is_zibo {
         (
-            zibo_updater::read_local_version_for_scan(folder),
-            Some(zibo_updater::ZIBO_RSS_URL.to_string()),
+            LocalUpdateMetadata {
+                version: zibo_updater::read_local_version_for_scan(folder),
+                update_url: Some(zibo_updater::ZIBO_RSS_URL.to_string()),
+                ..Default::default()
+            },
             Some(zibo_updater::ZIBO_PROVIDER.to_string()),
-            None,
         )
     } else {
-        // Read version info (priority: skunkcrafts_updater.cfg > version files)
-        let (mut version, mut update_url, cfg_disabled) =
-            read_version_from_paths(updater_cfg_path.as_deref(), &version_file_paths);
-        if update_url.is_none() && has_xupdater_hints {
+        let mut info = local_update_metadata(updater_cfg_path.as_deref(), &version_file_paths);
+        if info.update_url.is_none() && has_xupdater_hints {
             if let Some(profile) = find_profile_in_folder(folder) {
-                update_url = Some(tag_host_as_update_url(&profile.host));
-                if version.is_none() {
-                    version = profile.version_label.clone();
-                }
+                info.update_url = Some(tag_host_as_update_url(&profile.host));
+                info.version = info.version.or(profile.version_label);
             }
         }
-        let update_provider = update_url
+        let provider = info
+            .update_url
             .as_deref()
             .map(detect_update_provider)
             .map(str::to_string);
-        (version, update_url, update_provider, cfg_disabled)
+        (info, provider)
     };
 
     let relative_path = folder
@@ -753,19 +781,19 @@ fn scan_single_aircraft_folder(
 
     Some(AircraftInfo {
         folder_name: relative_path,
-        display_name: folder_name.to_string(),
+        display_name: info.name.unwrap_or_else(|| folder_name.to_string()),
         acf_file: acf_name,
         acf_files,
         enabled,
         has_mixed_acf_states,
         has_liveries,
         livery_count,
-        version,
-        update_url,
+        version: info.version,
+        update_url: info.update_url,
         update_provider,
         latest_version: None, // Will be populated by check_aircraft_updates
         has_update: false,    // Will be set by check_aircraft_updates
-        cfg_disabled,
+        cfg_disabled: info.cfg_disabled,
     })
 }
 
@@ -793,47 +821,50 @@ pub fn get_aircraft_folder_state(xplane_path: &Path, folder_name: &str) -> Resul
     rescan_aircraft_folder_entry(xplane_path, folder_name)
 }
 
-/// Read version from already-discovered paths (avoids extra directory reads)
-/// Returns (version, update_url, cfg_disabled) tuple
+#[derive(Default)]
+struct LocalUpdateMetadata {
+    name: Option<String>,
+    version: Option<String>,
+    update_url: Option<String>,
+    cfg_disabled: Option<bool>,
+}
+
+impl LocalUpdateMetadata {
+    fn version_info(self) -> (Option<String>, Option<String>, Option<bool>) {
+        (self.version, self.update_url, self.cfg_disabled)
+    }
+}
+
 pub fn read_version_from_paths(
     updater_cfg: Option<&Path>,
-    version_files: &[std::path::PathBuf],
+    version_files: &[PathBuf],
 ) -> (Option<String>, Option<String>, Option<bool>) {
-    let mut update_url: Option<String> = None;
-    let mut cfg_disabled: Option<bool> = None;
+    local_update_metadata(updater_cfg, version_files).version_info()
+}
 
-    // First, try skunkcrafts_updater.cfg (higher priority)
-    if let Some(cfg_path) = updater_cfg {
-        if let Ok(content) = fs::read_to_string(cfg_path) {
-            let mut cfg_version: Option<String> = None;
-
-            for line in content.lines() {
-                let line = line.trim();
-                if line.is_empty() {
-                    continue;
-                }
-                if let Some((key, value_raw)) = line.split_once('|') {
-                    let value = value_raw.trim();
-                    if key.eq_ignore_ascii_case("version") {
-                        if !value.is_empty() {
-                            cfg_version = Some(value.to_string());
-                        }
-                    } else if key.eq_ignore_ascii_case("module") {
-                        if !value.is_empty() {
-                            update_url = Some(value.to_string());
-                        }
-                    } else if key.eq_ignore_ascii_case("disabled") {
-                        cfg_disabled = Some(value.eq_ignore_ascii_case("true") || value == "1");
-                    }
-                }
-            }
-
-            if cfg_version.is_some() {
-                return (cfg_version, update_url, cfg_disabled);
-            }
-        }
+fn local_update_metadata(
+    updater_cfg: Option<&Path>,
+    version_files: &[PathBuf],
+) -> LocalUpdateMetadata {
+    let mut info = LocalUpdateMetadata::default();
+    if let Some(text) = updater_cfg.and_then(|path| fs::read_to_string(path).ok()) {
+        let mut fields = skunk_updater::parse_cfg_lines(&text);
+        // Reconciliation persists the publisher's name in the product cfg. Read it
+        // before the list is sorted, including during offline and single-item scans.
+        info.name = fields.remove("name").filter(|s| !s.is_empty());
+        info.version = fields.remove("version").filter(|s| !s.is_empty());
+        info.update_url = fields.remove("module").filter(|s| !s.is_empty());
+        info.cfg_disabled = fields
+            .get("disabled")
+            .map(|s| s.eq_ignore_ascii_case("true") || s == "1");
     }
+    if info.version.is_none() {
+        info.version = version_from_files(version_files);
+    }
+    info
+}
 
+fn version_from_files(version_files: &[PathBuf]) -> Option<String> {
     // Fall back to version files
     let mut version_tokens: Vec<String> = Vec::new();
     let mut seen_tokens: HashSet<String> = HashSet::new();
@@ -867,19 +898,19 @@ pub fn read_version_from_paths(
         }
     }
     if !version_tokens.is_empty() {
-        return (Some(version_tokens.join("/")), update_url, cfg_disabled);
+        return Some(version_tokens.join("/"));
     }
 
     // Fallback: try to parse pure digit string (e.g., "020310" -> "2.3.10")
     if let Some(ref first_line) = first_line_fallback {
         if let Some(parsed) = try_parse_digit_version(first_line) {
-            return (Some(parsed), update_url, cfg_disabled);
+            return Some(parsed);
         }
         // Last resort: return the first line as-is
-        return (first_line_fallback, update_url, cfg_disabled);
+        return first_line_fallback;
     }
 
-    (None, update_url, cfg_disabled)
+    None
 }
 
 fn detect_update_provider(update_url: &str) -> &'static str {
@@ -893,9 +924,12 @@ fn detect_update_provider(update_url: &str) -> &'static str {
 /// Read version information from a folder (used by plugins where we don't have pre-collected paths)
 /// Returns (version, update_url, cfg_disabled) tuple
 pub fn read_version_info_with_url(folder: &Path) -> (Option<String>, Option<String>, Option<bool>) {
-    let read_dir = match fs::read_dir(folder) {
-        Ok(rd) => rd,
-        Err(_) => return (None, None, None),
+    folder_update_metadata(folder).version_info()
+}
+
+fn folder_update_metadata(folder: &Path) -> LocalUpdateMetadata {
+    let Ok(read_dir) = fs::read_dir(folder) else {
+        return LocalUpdateMetadata::default();
     };
 
     let mut updater_cfg_path: Option<std::path::PathBuf> = None;
@@ -936,19 +970,19 @@ pub fn read_version_info_with_url(folder: &Path) -> (Option<String>, Option<Stri
         }
     }
 
-    let (mut version, mut update_url, cfg_disabled) =
-        read_version_from_paths(updater_cfg_path.as_deref(), &version_file_paths);
+    let updater_cfg_path = updater_cfg_path.or_else(|| skunk_updater::local_config_path(folder));
+    let mut info = local_update_metadata(updater_cfg_path.as_deref(), &version_file_paths);
 
-    if update_url.is_none() && has_xupdater_hints {
+    if info.update_url.is_none() && has_xupdater_hints {
         if let Some(profile) = find_profile_in_folder(folder) {
-            update_url = Some(tag_host_as_update_url(&profile.host));
-            if version.is_none() {
-                version = profile.version_label.clone();
+            info.update_url = Some(tag_host_as_update_url(&profile.host));
+            if info.version.is_none() {
+                info.version = profile.version_label.clone();
             }
         }
     }
 
-    (version, update_url, cfg_disabled)
+    info
 }
 
 /// Check if a string contains a version-like pattern (digit(s).digit(s))
@@ -1069,7 +1103,12 @@ fn scan_single_plugin_folder(path: &Path, folder_name: &str) -> Option<PluginInf
     let (xpl_files, xfmp_files) = find_xpl_and_xfmp_files(path);
 
     // Skip if no plugin files found
-    if xpl_files.is_empty() && xfmp_files.is_empty() {
+    let shared = folder_name.eq_ignore_ascii_case("PythonPlugins")
+        || folder_name.eq_ignore_ascii_case("(disabled)");
+    if xpl_files.is_empty()
+        && xfmp_files.is_empty()
+        && (shared || skunk_updater::local_config_path(path).is_none())
+    {
         return None;
     }
 
@@ -1101,8 +1140,13 @@ fn scan_single_plugin_folder(path: &Path, folder_name: &str) -> Option<PluginInf
     };
 
     // Read version info with update URL
-    let (version, update_url, cfg_disabled) = read_version_info_with_url(path);
-    let update_provider = update_url
+    let info = if shared {
+        LocalUpdateMetadata::default()
+    } else {
+        folder_update_metadata(path)
+    };
+    let update_provider = info
+        .update_url
         .as_deref()
         .map(detect_update_provider)
         .map(str::to_string);
@@ -1139,17 +1183,17 @@ fn scan_single_plugin_folder(path: &Path, folder_name: &str) -> Option<PluginInf
 
     Some(PluginInfo {
         folder_name: folder_name.to_string(),
-        display_name: folder_name.to_string(),
+        display_name: info.name.unwrap_or_else(|| folder_name.to_string()),
         xpl_files: all_files,
         enabled,
         platform,
-        version,
-        update_url,
+        version: info.version,
+        update_url: info.update_url,
         update_provider,
         latest_version: None, // Will be populated by check_plugins_updates
         manual_update_url: None,
         has_update: false, // Will be set by check_plugins_updates
-        cfg_disabled,
+        cfg_disabled: info.cfg_disabled,
         has_scripts,
         script_count,
     })
@@ -1392,7 +1436,10 @@ pub fn toggle_management_item(
     let current_path = resolve_management_path(xplane_path, item_type, folder_name)?;
 
     match item_type {
-        "aircraft" => toggle_aircraft_files(&current_path, folder_name),
+        "aircraft" => {
+            let _operation = crate::patch_activity::begin(&current_path)?;
+            toggle_aircraft_files(&current_path, folder_name)
+        }
         "plugin" => toggle_plugin_files(&current_path, folder_name),
         _ => Err(anyhow!("Unknown item type: {}", item_type)),
     }
@@ -1400,6 +1447,7 @@ pub fn toggle_management_item(
 
 pub fn toggle_aircraft_folder(xplane_path: &Path, folder_name: &str) -> Result<AircraftInfo> {
     let folder_path = resolve_management_path(xplane_path, "aircraft", folder_name)?;
+    let _operation = crate::patch_activity::begin(&folder_path)?;
     toggle_aircraft_files(&folder_path, folder_name)?;
 
     let refreshed = rescan_aircraft_folder_entry(xplane_path, folder_name)?;
@@ -1415,6 +1463,7 @@ pub fn toggle_aircraft_acf_file(
     file_name: &str,
 ) -> Result<AircraftInfo> {
     let folder_path = resolve_management_path(xplane_path, "aircraft", folder_name)?;
+    let _operation = crate::patch_activity::begin(&folder_path)?;
 
     let source_path = resolve_aircraft_variant_file(&folder_path, file_name)?;
     let extension = aircraft_variant_extension(&source_path)
@@ -1656,6 +1705,9 @@ pub fn delete_management_item(
         delete_navdata_root_contents(&custom_data_path)?;
     } else {
         let target_path = resolve_management_path(xplane_path, item_type, folder_name)?;
+        let _operation = (item_type == "aircraft")
+            .then(|| crate::patch_activity::begin(&target_path))
+            .transpose()?;
         remove_dir_all_with_permission_fix(&target_path, folder_name)?;
     }
 
@@ -1751,225 +1803,226 @@ pub fn open_livery_folder(
     Ok(())
 }
 
-/// Check for aircraft updates by fetching remote skunkcrafts_updater.cfg files
-/// This function modifies the aircraft list in place, setting latest_version and has_update
+#[derive(Default)]
+pub(crate) struct BatchCheckOptions {
+    default: skunk_updater::CheckOptions,
+    by_folder: HashMap<String, skunk_updater::CheckOptions>,
+}
+
+impl BatchCheckOptions {
+    pub(crate) fn new(
+        default: Option<skunk_updater::CheckOptions>,
+        by_folder: Option<HashMap<String, skunk_updater::CheckOptions>>,
+    ) -> Self {
+        Self {
+            default: default.unwrap_or_default(),
+            by_folder: by_folder.unwrap_or_default(),
+        }
+    }
+
+    fn for_folder(&self, folder: &str) -> skunk_updater::CheckOptions {
+        match self.by_folder.get(folder) {
+            Some(item) => skunk_updater::CheckOptions {
+                crc_workers: item.crc_workers.or(self.default.crc_workers),
+                ..*item
+            },
+            None => self.default,
+        }
+    }
+}
+
+/// Checks the currently selected depot for each aircraft.
 pub async fn check_aircraft_updates(
     xplane_path: &Path,
     aircraft: &mut [AircraftInfo],
-    beta_folders: &HashSet<String>,
+    legacy_beta: &HashMap<String, bool>,
+    preferences: &BatchCheckOptions,
 ) {
-    use futures::future::join_all;
-
-    // Collect aircraft with update URLs
-    let update_tasks: Vec<_> = aircraft
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, a)| {
-            a.update_url.as_ref().and_then(|url| {
-                if a.update_provider.as_deref() == Some(zibo_updater::ZIBO_PROVIDER)
-                    || is_x_updater_url(url)
-                {
-                    None
-                } else {
-                    let use_beta = beta_folders.contains(&a.folder_name);
-                    resolve_update_check_url(xplane_path, "aircraft", &a.folder_name, url, use_beta)
-                        .map(|resolved_url| (idx, resolved_url))
-                }
-            })
-        })
-        .collect();
-    let zibo_indices: Vec<usize> = aircraft
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, aircraft)| {
-            (aircraft.update_provider.as_deref() == Some(zibo_updater::ZIBO_PROVIDER))
-                .then_some(idx)
-        })
-        .collect();
-
-    if !update_tasks.is_empty() {
-        // Fetch all remote configs in parallel
-        let fetch_futures: Vec<_> = update_tasks
-            .iter()
-            .map(|(_, url)| fetch_remote_version(url.clone()))
-            .collect();
-
-        let results = join_all(fetch_futures).await;
-
-        // Update aircraft with results
-        for ((idx, _), result) in update_tasks.into_iter().zip(results) {
-            if let Some(remote_version) = result {
-                let local_version = aircraft[idx].version.as_deref().unwrap_or("");
-                aircraft[idx].latest_version = Some(remote_version.clone());
-                aircraft[idx].has_update = remote_version != local_version;
-            }
-        }
+    if let Ok(client) = skunk_updater::update_client(Duration::from_secs(10)) {
+        let client = &client;
+        futures::future::join_all(
+            aircraft
+                .iter_mut()
+                .filter(|item| {
+                    item.update_provider.as_deref() != Some(zibo_updater::ZIBO_PROVIDER)
+                        && item
+                            .update_url
+                            .as_deref()
+                            .is_some_and(|url| !is_x_updater_url(url))
+                })
+                .map(|item| async move {
+                    let checked = check_skunk_version(
+                        client,
+                        xplane_path,
+                        "aircraft",
+                        &item.folder_name,
+                        legacy_beta.get(&item.folder_name).copied(),
+                        preferences.for_folder(&item.folder_name),
+                    )
+                    .await;
+                    if let Ok(Some(check)) = &checked {
+                        if let Some(name) = &check.name {
+                            item.display_name.clone_from(name);
+                        }
+                    }
+                    let (version, has_update, _) =
+                        checked_version_status(client, checked, item.version.as_deref(), None)
+                            .await;
+                    item.latest_version = version;
+                    item.has_update = has_update;
+                }),
+        )
+        .await;
     }
 
-    if !zibo_indices.is_empty() {
+    if aircraft
+        .iter()
+        .any(|item| item.update_provider.as_deref() == Some(zibo_updater::ZIBO_PROVIDER))
+    {
         if let Ok(remote_release) = zibo_updater::fetch_latest_release(None).await {
             let remote_version = remote_release.version_string();
-            for idx in zibo_indices {
-                aircraft[idx].latest_version = Some(remote_version.clone());
-                aircraft[idx].has_update = zibo_updater::should_offer_update(
-                    aircraft[idx].version.as_deref(),
-                    &remote_version,
-                );
+            for item in aircraft
+                .iter_mut()
+                .filter(|item| item.update_provider.as_deref() == Some(zibo_updater::ZIBO_PROVIDER))
+            {
+                item.latest_version = Some(remote_version.clone());
+                item.has_update =
+                    zibo_updater::should_offer_update(item.version.as_deref(), &remote_version);
             }
         }
     }
 }
 
-/// Check for plugin updates by fetching remote skunkcrafts_updater.cfg files
-/// This function modifies the plugins list in place, setting latest_version and has_update
+/// Checks the currently selected depot for each plugin.
 pub async fn check_plugins_updates(
     xplane_path: &Path,
     plugins: &mut [PluginInfo],
-    beta_folders: &HashSet<String>,
+    legacy_beta: &HashMap<String, bool>,
+    preferences: &BatchCheckOptions,
     check_migrations: bool,
 ) {
-    use futures::future::join_all;
-
-    // Collect plugins with update URLs
-    let update_tasks: Vec<_> = plugins
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, p)| {
-            p.update_url.as_ref().and_then(|url| {
-                if is_x_updater_url(url) {
-                    None
-                } else {
-                    let use_beta = beta_folders.contains(&p.folder_name);
-                    resolve_update_check_url(xplane_path, "plugin", &p.folder_name, url, use_beta)
-                        .map(|resolved_url| (idx, resolved_url))
-                }
-            })
-        })
-        .collect();
-
-    if update_tasks.is_empty() {
+    let Ok(client) = skunk_updater::update_client(Duration::from_secs(10)) else {
         return;
-    }
-
-    // Fetch all remote configs in parallel
-    let fetch_futures: Vec<_> = update_tasks
-        .iter()
-        .map(|(idx, url)| {
-            fetch_addon_version(url, plugins[*idx].version.as_deref(), check_migrations)
-        })
-        .collect();
-
-    let results = join_all(fetch_futures).await;
-
-    // Update plugins with results
-    for ((idx, _), result) in update_tasks.into_iter().zip(results) {
-        if let Some((version, has_update, manual_url)) = result {
-            plugins[idx].latest_version = Some(version);
-            plugins[idx].has_update = has_update;
-            plugins[idx].manual_update_url = manual_url;
-        }
-    }
+    };
+    let client = &client;
+    futures::future::join_all(
+        plugins
+            .iter_mut()
+            .filter(|item| {
+                item.update_url
+                    .as_deref()
+                    .is_some_and(|url| !is_x_updater_url(url))
+            })
+            .map(|item| async move {
+                let checked = check_skunk_version(
+                    client,
+                    xplane_path,
+                    "plugin",
+                    &item.folder_name,
+                    legacy_beta.get(&item.folder_name).copied(),
+                    preferences.for_folder(&item.folder_name),
+                )
+                .await;
+                if let Ok(Some(check)) = &checked {
+                    if let Some(name) = &check.name {
+                        item.display_name.clone_from(name);
+                    }
+                }
+                let migration = item
+                    .update_url
+                    .as_deref()
+                    .filter(|_| check_migrations)
+                    .and_then(migrated_opensam_module);
+                let (version, has_update, manual_url) =
+                    checked_version_status(client, checked, item.version.as_deref(), migration)
+                        .await;
+                item.latest_version = version;
+                item.has_update = has_update;
+                item.manual_update_url = manual_url;
+            }),
+    )
+    .await;
 }
 
-/// Check for scenery updates by fetching remote skunkcrafts_updater.cfg files.
-/// Modifies the entries slice in place, setting latest_version and has_update.
+/// Checks the currently selected depot for each scenery package.
 pub async fn check_scenery_updates(
     xplane_path: &Path,
     scenery: &mut [SceneryManagerEntry],
-    beta_folders: &HashSet<String>,
+    legacy_beta: &HashMap<String, bool>,
+    preferences: &BatchCheckOptions,
     check_migrations: bool,
 ) {
-    use futures::future::join_all;
-
-    let update_tasks: Vec<_> = scenery
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, entry)| {
-            entry.update_url.as_ref().and_then(|url| {
-                if is_x_updater_url(url) {
-                    None
-                } else {
-                    let use_beta = beta_folders.contains(&entry.folder_name);
-                    resolve_update_check_url(
-                        xplane_path,
-                        "scenery",
-                        &entry.folder_name,
-                        url,
-                        use_beta,
-                    )
-                    .map(|resolved_url| (idx, resolved_url))
-                }
-            })
-        })
-        .collect();
-
-    if update_tasks.is_empty() {
+    let Ok(client) = skunk_updater::update_client(Duration::from_secs(10)) else {
         return;
-    }
-
-    let fetch_futures: Vec<_> = update_tasks
-        .iter()
-        .map(|(idx, url)| {
-            fetch_addon_version(url, scenery[*idx].version.as_deref(), check_migrations)
-        })
-        .collect();
-
-    let results = join_all(fetch_futures).await;
-
-    for ((idx, _), result) in update_tasks.into_iter().zip(results) {
-        if let Some((version, has_update, manual_url)) = result {
-            scenery[idx].latest_version = Some(version);
-            scenery[idx].has_update = has_update;
-            scenery[idx].manual_update_url = manual_url;
-        }
-    }
+    };
+    let client = &client;
+    futures::future::join_all(
+        scenery
+            .iter_mut()
+            .filter(|item| {
+                item.update_url
+                    .as_deref()
+                    .is_some_and(|url| !is_x_updater_url(url))
+            })
+            .map(|item| async move {
+                let checked = check_skunk_version(
+                    client,
+                    xplane_path,
+                    "scenery",
+                    &item.folder_name,
+                    legacy_beta.get(&item.folder_name).copied(),
+                    preferences.for_folder(&item.folder_name),
+                )
+                .await;
+                let migration = item
+                    .update_url
+                    .as_deref()
+                    .filter(|_| check_migrations)
+                    .and_then(migrated_opensam_module);
+                let (version, has_update, manual_url) =
+                    checked_version_status(client, checked, item.version.as_deref(), migration)
+                        .await;
+                item.latest_version = version;
+                item.has_update = has_update;
+                item.manual_update_url = manual_url;
+            }),
+    )
+    .await;
 }
 
-fn resolve_update_check_url(
+async fn check_skunk_version(
+    client: &reqwest::Client,
     xplane_path: &Path,
     item_type: &str,
     folder_name: &str,
-    fallback_url: &str,
-    use_beta: bool,
-) -> Option<String> {
-    let fallback = fallback_url.trim();
-    if fallback.is_empty() {
-        return None;
-    }
-
-    if !use_beta {
-        return Some(fallback.to_string());
-    }
-
-    let target_path = match resolve_management_path(xplane_path, item_type, folder_name) {
-        Ok(path) => path,
-        Err(error) => {
-            logger::log_debug(
-                &format!(
-                    "Failed to resolve addon path for beta update check {}:{}: {}",
-                    item_type, folder_name, error
-                ),
-                Some("management"),
-                None,
-            );
-            return Some(fallback.to_string());
+    use_beta: Option<bool>,
+    preferences: skunk_updater::CheckOptions,
+) -> Result<Option<skunk_updater::CheckedVersion>> {
+    let result = match resolve_management_path(xplane_path, item_type, folder_name) {
+        Ok(target_path) => {
+            skunk_updater::check_local_version(
+                client,
+                xplane_path,
+                &target_path,
+                item_type,
+                use_beta,
+                preferences,
+            )
+            .await
         }
+        Err(error) => Err(error),
     };
-    match skunk_updater::resolve_local_module_url(&target_path, true) {
-        Ok(Some(module_url)) => Some(module_url),
-        Ok(None) => Some(fallback.to_string()),
-        Err(error) => {
-            logger::log_debug(
-                &format!(
-                    "Failed to resolve beta update URL for {}:{}: {}",
-                    item_type, folder_name, error
-                ),
-                Some("management"),
-                None,
-            );
-            Some(fallback.to_string())
-        }
+    if let Err(error) = &result {
+        logger::log_debug(
+            &format!(
+                "Unable to check SkunkCrafts depot for {}:{}: {}",
+                item_type, folder_name, error
+            ),
+            Some("management"),
+            None,
+        );
     }
+    result
 }
 
 fn migrated_opensam_module(url: &str) -> Option<&'static str> {
@@ -1984,71 +2037,40 @@ fn migrated_opensam_module(url: &str) -> Option<&'static str> {
     }
 }
 
-async fn fetch_addon_version(
-    url: &str,
+async fn checked_version_status(
+    client: &reqwest::Client,
+    checked: Result<Option<skunk_updater::CheckedVersion>>,
     installed: Option<&str>,
-    check_migrations: bool,
-) -> Option<(String, bool, Option<String>)> {
-    if let Some(version) = fetch_remote_version(url.to_owned()).await {
-        let has_update = Some(version.as_str()) != installed;
-        return Some((version, has_update, None));
+    migration: Option<&str>,
+) -> (Option<String>, bool, Option<String>) {
+    match checked {
+        Ok(Some(check)) => {
+            let has_update = !check.locked && check.has_update;
+            (Some(check.remote), has_update, None)
+        }
+        // Only a confirmed missing Main depot can trigger the existing manual migration.
+        Ok(None) => check_opensam_migration(client, migration, installed)
+            .await
+            .unwrap_or_default(),
+        Err(_) => (None, false, None),
     }
-    if !check_migrations {
-        return None;
-    }
-
-    let module = migrated_opensam_module(url)?;
-    let installed = semver::Version::parse(installed?.trim().trim_start_matches('v')).ok()?;
-    let version = fetch_remote_version(module.to_owned()).await?;
-    let latest = semver::Version::parse(version.trim_start_matches('v')).ok()?;
-    let has_update = latest > installed;
-    // The upstream release recommends a fresh installation when migrating from v4.
-    let manual_url = has_update.then(|| "https://github.com/hotbso/openSAM/releases/latest".into());
-    Some((version, has_update, manual_url))
 }
 
-/// Fetch remote version from skunkcrafts_updater.cfg
-async fn fetch_remote_version(base_url: String) -> Option<String> {
-    let url = format!("{}/skunkcrafts_updater.cfg", base_url.trim_end_matches('/'));
-
-    // Build client with system proxy support (reads from Windows system settings)
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .ok()?;
-
-    let response = client.get(&url).send().await.ok()?;
-
-    if !response.status().is_success() {
-        logger::log_debug(
-            &format!(
-                "Failed to fetch remote config: {} - {}",
-                url,
-                response.status()
-            ),
-            Some("management"),
-            None,
-        );
-        return None;
-    }
-
-    let content = response.text().await.ok()?;
-
-    // Parse version from config
-    for line in content.lines() {
-        let line = line.trim();
-        if line.to_lowercase().starts_with("version|") {
-            let parts: Vec<&str> = line.splitn(2, '|').collect();
-            if parts.len() == 2 {
-                let version = parts[1].trim();
-                if !version.is_empty() {
-                    return Some(version.to_string());
-                }
-            }
-        }
-    }
-
-    None
+async fn check_opensam_migration(
+    client: &reqwest::Client,
+    migration: Option<&str>,
+    installed: Option<&str>,
+) -> Option<(Option<String>, bool, Option<String>)> {
+    let module = migration?;
+    let installed = semver::Version::parse(installed?.trim().trim_start_matches('v')).ok()?;
+    let (version, locked) = skunk_updater::check_depot_version(client, module)
+        .await
+        .ok()??;
+    let latest = semver::Version::parse(version.trim_start_matches('v')).ok()?;
+    let has_update = !locked && latest > installed;
+    // The upstream release recommends a fresh installation when migrating from v4.
+    let manual_url = has_update.then(|| "https://github.com/hotbso/openSAM/releases/latest".into());
+    Some((Some(version), has_update, manual_url))
 }
 
 fn is_x_updater_url(url: &str) -> bool {
@@ -2066,10 +2088,8 @@ pub fn set_cfg_disabled(
 ) -> Result<()> {
     let folder_path = resolve_management_path(xplane_path, item_type, folder_name)?;
 
-    let cfg_path = folder_path.join("skunkcrafts_updater.cfg");
-
     // If cfg file doesn't exist, skip write per user preference
-    if !cfg_path.exists() {
+    let Some(cfg_path) = skunk_updater::local_config_path(&folder_path) else {
         logger::log_debug(
             &format!(
                 "No skunkcrafts_updater.cfg found for {}, skipping disabled write",
@@ -2079,7 +2099,7 @@ pub fn set_cfg_disabled(
             None,
         );
         return Ok(());
-    }
+    };
 
     // Read the existing file
     let content = fs::read_to_string(&cfg_path)?;
@@ -2490,21 +2510,9 @@ pub fn delete_aircraft_livery(
     aircraft_folder: &str,
     livery_folder: &str,
 ) -> Result<()> {
-    // Validate aircraft_folder: reject empty and ".."
-    if aircraft_folder.is_empty() || aircraft_folder.contains("..") {
-        return Err(anyhow!("Invalid aircraft folder name"));
-    }
-
-    // Validate livery_folder: single segment, no path separators
     validate_folder_name(livery_folder)?;
-
-    let aircraft_base = xplane_path.join("Aircraft");
-    let aircraft_path = aircraft_base.join(aircraft_folder);
-
-    if !aircraft_path.exists() {
-        return Err(anyhow!("Aircraft folder not found"));
-    }
-
+    let aircraft_path = resolve_management_path(xplane_path, "aircraft", aircraft_folder)?;
+    let _operation = crate::patch_activity::begin(&aircraft_path)?;
     let liveries_path = aircraft_path.join("liveries");
     let livery_path = liveries_path.join(livery_folder);
 
@@ -2723,12 +2731,185 @@ pub fn delete_lua_script(xplane_path: &Path, file_name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        delete_management_item, migrated_opensam_module, remove_dir_all_with_permission_fix,
-        resolve_management_path, scan_aircraft, scan_navdata, toggle_aircraft_acf_file,
+        check_aircraft_updates, delete_management_item, migrated_opensam_module,
+        remove_dir_all_with_permission_fix, rescan_aircraft_folder_entry, resolve_management_path,
+        scan_aircraft, scan_navdata, scan_plugins, toggle_aircraft_acf_file,
         toggle_aircraft_folder, toggle_management_item,
     };
+    use std::collections::HashMap;
     use std::fs;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
     use tempfile::tempdir;
+
+    #[test]
+    fn batch_check_uses_default_crc_worker_count_for_items_without_an_override() {
+        use super::BatchCheckOptions;
+        use crate::skunk_updater::CheckOptions;
+
+        let default = CheckOptions {
+            crc_workers: Some(8),
+            ..Default::default()
+        };
+        let options = BatchCheckOptions::new(
+            Some(default),
+            Some(HashMap::from([
+                ("inherits".into(), CheckOptions::default()),
+                (
+                    "overrides".into(),
+                    CheckOptions {
+                        crc_workers: Some(1),
+                        ..Default::default()
+                    },
+                ),
+            ])),
+        );
+        assert_eq!(options.for_folder("inherits").crc_workers, Some(8));
+        assert_eq!(options.for_folder("overrides").crc_workers, Some(1));
+        assert_eq!(options.for_folder("missing").crc_workers, Some(8));
+        assert_eq!(
+            BatchCheckOptions::new(None, None)
+                .for_folder("missing")
+                .crc_workers,
+            None
+        );
+    }
+
+    #[test]
+    fn detects_early_v4_cfg_in_aircraft_and_plugins() {
+        let root = tempdir().unwrap();
+        let aircraft = root.path().join("Aircraft/DemoPlane");
+        let plugin = root.path().join("Resources/plugins/DemoPlugin");
+        for folder in [&aircraft, &plugin] {
+            fs::create_dir_all(folder.join("skunkcrafts")).unwrap();
+            fs::write(
+                folder.join("skunkcrafts/updater.cfg"),
+                "module|https://example.test/depot\nversion|2.0b3\n",
+            )
+            .unwrap();
+        }
+        fs::write(aircraft.join("DemoPlane.acf"), "").unwrap();
+        fs::write(plugin.join("DemoPlugin.xpl"), "").unwrap();
+
+        let aircraft = scan_aircraft(root.path()).unwrap().entries.remove(0);
+        let plugin = scan_plugins(root.path()).unwrap().entries.remove(0);
+        assert_eq!(aircraft.version.as_deref(), Some("2.0b3"));
+        assert_eq!(plugin.version.as_deref(), Some("2.0b3"));
+        assert_eq!(aircraft.update_provider.as_deref(), Some("skunkcrafts"));
+        assert_eq!(plugin.update_provider.as_deref(), Some("skunkcrafts"));
+    }
+
+    #[tokio::test]
+    async fn aircraft_check_follows_migrated_v4_channel_and_clears_stale_status_if_missing() {
+        let root = tempdir().unwrap();
+        let folder = root.path().join("Aircraft/DemoPlane");
+        let selected_channel = folder.join("skunkcrafts/channels/Release candidate.cfg");
+        fs::create_dir_all(selected_channel.parent().unwrap()).unwrap();
+        fs::write(folder.join("DemoPlane.acf"), "").unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        fs::write(
+            folder.join("skunkcrafts_updater.cfg"),
+            format!("name|Previous product name\nmodule|{server}/main/\nversion|2.0b3\n"),
+        )
+        .unwrap();
+        fs::write(
+            folder.join("skunkcrafts/channel.cfg"),
+            "channel|Release candidate\n",
+        )
+        .unwrap();
+        fs::write(
+            &selected_channel,
+            format!("channel|Release candidate\nmodule|{server}/candidate/\nzone|custom\n"),
+        )
+        .unwrap();
+
+        let request = std::thread::spawn(move || {
+            let mut paths = Vec::new();
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                for line in reader.lines() {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                let version = if request.contains("/candidate/") {
+                    "2.0b3"
+                } else {
+                    "1.0r2"
+                };
+                let body = if request.contains("/skunkcrafts_updater.cfg?") {
+                    format!("name|Candidate aircraft\nmodule|{server}/main/\nversion|{version}\n")
+                } else {
+                    String::new()
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+                paths.push(request);
+            }
+            paths
+        });
+
+        let mut aircraft = scan_aircraft(root.path()).unwrap().entries;
+        assert_eq!(aircraft[0].display_name, "Previous product name");
+        aircraft[0].version = Some("2.0b2".into());
+        aircraft[0].latest_version = Some("1.0r2".into());
+        aircraft[0].has_update = true;
+        let legacy_beta = HashMap::from([("DemoPlane".to_string(), false)]);
+        check_aircraft_updates(
+            root.path(),
+            &mut aircraft,
+            &legacy_beta,
+            &Default::default(),
+        )
+        .await;
+        assert_eq!(aircraft[0].latest_version.as_deref(), Some("2.0b3"));
+        assert!(!aircraft[0].has_update);
+        assert!(request
+            .join()
+            .unwrap()
+            .iter()
+            .all(|path| path.contains("/candidate/")));
+        assert_eq!(aircraft[0].display_name, "Candidate aircraft");
+        // The mock depot has stopped. A full scan and a per-aircraft refresh
+        // must both render the same name before any subsequent network check.
+        assert_eq!(
+            scan_aircraft(root.path()).unwrap().entries[0].display_name,
+            "Candidate aircraft"
+        );
+        assert_eq!(
+            rescan_aircraft_folder_entry(root.path(), "DemoPlane")
+                .unwrap()
+                .display_name,
+            "Candidate aircraft"
+        );
+
+        fs::remove_file(selected_channel).unwrap();
+        aircraft[0].latest_version = Some("1.0r2".into());
+        aircraft[0].has_update = true;
+        check_aircraft_updates(
+            root.path(),
+            &mut aircraft,
+            &legacy_beta,
+            &Default::default(),
+        )
+        .await;
+        assert_eq!(aircraft[0].latest_version, None);
+        assert!(!aircraft[0].has_update);
+    }
 
     #[test]
     fn resolves_only_known_legacy_opensam_modules() {
@@ -2760,6 +2941,100 @@ mod tests {
     }
 
     #[test]
+    fn aircraft_with_missing_model_keeps_its_patch_manager_and_hides_snapshots() {
+        let xp = tempdir().unwrap();
+        let library = xp.path().join("Aircraft");
+        let aircraft = library.join("Vendor/Jet");
+        let session_id = "Lights_1234abcd";
+        let session = aircraft
+            .join(crate::patch_activity::RECORDS_DIR)
+            .join(session_id);
+        let snapshot = session.join("files/Jet.acf");
+        fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
+        fs::write(&snapshot, b"original aircraft").unwrap();
+        fs::write(
+            session.join("manifest_patch.json"),
+            serde_json::json!({
+                "entries": [{"backup": snapshot, "original": aircraft.join("Jet.acf")}],
+                "added_files": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // Discarded staging files and unrelated empty record collections are not aircraft.
+        let abandoned = library.join("Spare/_xfast_patch_backups/.tmp-old/files");
+        fs::create_dir_all(&abandoned).unwrap();
+        fs::write(abandoned.join("Other.acf"), b"old snapshot").unwrap();
+
+        let list = scan_aircraft(xp.path()).unwrap();
+        assert_eq!(list.total_count, 1);
+        let row = &list.entries[0];
+        assert_eq!(library.join(&row.folder_name), aircraft);
+        assert!(!row.enabled && row.acf_files.is_empty());
+        assert!(toggle_aircraft_folder(xp.path(), &row.folder_name).is_err());
+        let snapshot_folder = snapshot.parent().unwrap().strip_prefix(&library).unwrap();
+        assert!(
+            rescan_aircraft_folder_entry(xp.path(), snapshot_folder.to_str().unwrap()).is_err()
+        );
+        let patch =
+            crate::patch::list_aircraft_backups(xp.path().to_str().unwrap(), &row.folder_name)
+                .unwrap()
+                .pop()
+                .unwrap();
+        assert_eq!(patch.id, session_id);
+        assert!(patch.error.is_none());
+        crate::patch::restore_aircraft_backup(
+            xp.path().to_str().unwrap(),
+            &row.folder_name,
+            &patch.id,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(aircraft.join("Jet.acf")).unwrap(),
+            b"original aircraft"
+        );
+        assert!(
+            rescan_aircraft_folder_entry(xp.path(), &row.folder_name)
+                .unwrap()
+                .enabled
+        );
+    }
+
+    #[test]
+    fn updater_inventory_finds_seed_configs_and_respects_product_boundaries() {
+        let xp = tempfile::tempdir().unwrap();
+        let root = xp.path();
+        for path in [
+            "Aircraft/One/Two/Three/Four/Five/Six/Seven/Eight/Nine/Ten",
+            "Aircraft/Bootstrap",
+            "Aircraft/Unmanaged/Child",
+            "Resources/plugins/SeedPlugin",
+            "Resources/plugins/PythonPlugins",
+        ] {
+            let folder = root.join(path);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(
+                folder.join("skunkcrafts_updater.cfg"),
+                "module|https://example.test/demo\nversion|1",
+            )
+            .unwrap();
+        }
+        fs::write(root.join("Aircraft/Unmanaged/model.acf"), "").unwrap();
+        let aircraft = scan_aircraft(root).unwrap().entries;
+        assert_eq!(aircraft.len(), 3);
+        assert!(aircraft
+            .iter()
+            .any(|item| item.display_name == "Ten" && item.update_url.is_some()));
+        assert!(aircraft
+            .iter()
+            .any(|item| item.display_name == "Bootstrap" && item.acf_files.is_empty()));
+        let plugins = scan_plugins(root).unwrap().entries;
+        assert_eq!(plugins.len(), 1);
+        assert_eq!(plugins[0].folder_name, "SeedPlugin");
+    }
+
+    #[test]
     fn scan_aircraft_reports_multiple_acf_files_and_mixed_state() {
         let temp = tempdir().expect("failed to create tempdir");
         let aircraft_dir = temp.path().join("Aircraft").join("DemoPlane");
@@ -2773,6 +3048,32 @@ mod tests {
         assert_eq!(entry.acf_files.len(), 2);
         assert!(entry.enabled);
         assert!(entry.has_mixed_acf_states);
+    }
+
+    #[test]
+    fn aircraft_renames_and_removals_cannot_interleave_with_patch_file_writes() {
+        let xp = tempdir().unwrap();
+        let folder = xp.path().join("Aircraft/Jet");
+        fs::create_dir_all(folder.join("liveries/Blue")).unwrap();
+        fs::write(folder.join("Jet.acf"), b"installed model").unwrap();
+        let patch = crate::patch_activity::begin(&folder).unwrap();
+        assert!(toggle_aircraft_folder(xp.path(), "Jet").is_err());
+        assert!(toggle_aircraft_acf_file(xp.path(), "Jet", "Jet.acf").is_err());
+        assert!(toggle_management_item(xp.path(), "aircraft", "Jet").is_err());
+        assert!(super::delete_aircraft_livery(xp.path(), "Jet", "Blue").is_err());
+        assert!(delete_management_item(xp.path(), "aircraft", "Jet").is_err());
+        assert!(folder.join("liveries/Blue").is_dir());
+        assert_eq!(
+            fs::read(folder.join("Jet.acf")).unwrap(),
+            b"installed model"
+        );
+        assert!(!folder.join("Jet.xfma").exists());
+        drop(patch);
+        assert!(!toggle_aircraft_folder(xp.path(), "Jet").unwrap().enabled);
+        assert_eq!(
+            fs::read(folder.join("Jet.xfma")).unwrap(),
+            b"installed model"
+        );
     }
 
     #[test]

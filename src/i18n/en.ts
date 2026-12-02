@@ -2,13 +2,20 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import { doctorCenterMessages } from './doctorCenter.ts'
+import { startupAdMessages } from './startupAds.ts'
+
+import { skunkCatalogMessages } from './skunkCatalog.ts'
 
 export default {
+  skunk: skunkCatalogMessages.en,
+  startupAd: startupAdMessages.en,
   settingsPanels: settingsPanelMessages.en,
   settingsSetup: directoryMessages.en,
   healthDetails: healthDetailMessages.en,
   flightPlanDetails: flightPlanDetailMessages.en,
+  flightPlanner: flightPlannerMessages.en,
   flightPlans: {
     conflictTitle: 'Flight plan already exists',
     conflictDescription:
@@ -32,6 +39,7 @@ export default {
     confirmDelete: 'Permanently delete {name}?',
   },
   common: {
+    developedBy: 'Developed by {publisher}',
     home: 'Install',
     settings: 'Settings',
     save: 'Save',
@@ -111,6 +119,22 @@ export default {
     launchDirectly: 'Launch Directly',
     launchFailed: 'Failed to launch X-Plane',
     launchTimeout: 'X-Plane launch timed out. Please check if X-Plane is running properly.',
+    applicationControlBlocked: {
+      title: 'Windows blocked the X-Plane launch (4551)',
+      description:
+        'A Windows application control policy blocked this launch. Smart App Control or another policy may be responsible.',
+      eventLog:
+        '1. Open Event Viewer → Applications and Services Logs → Microsoft → Windows → CodeIntegrity → Operational.',
+      eventDetails:
+        '2. Find event 3077 at the time of this failed launch. Check these fields to identify the blocked file and policy:',
+      signatureDetails:
+        '3. For signature details, inspect event 3089 with the same Correlation ActivityID.',
+      resolution:
+        '4. Verify the blocked file’s source and digital signature with its publisher or your system administrator. Keep Windows security protections enabled.',
+      path: 'Launch target:',
+      systemError: 'Original system error:',
+      documentation: 'Microsoft diagnostic guide:',
+    },
     elevationRequired: {
       title: 'X-Plane launch failed: Administrator privileges required (Error 740)',
       causes: 'Possible causes:',
@@ -161,25 +185,58 @@ export default {
     Patch: 'Patch',
   },
   patch: {
-    backupAutoDeleteNotice: 'This backup will be deleted after the restore is verified.',
-    backupDeleted: 'Backup deleted',
+    actionHelpLabel: 'About “{action}”',
+    recoveryFiles: 'Temporary recovery files',
+    recoveryHint:
+      'An interrupted patch operation left temporary copies. You can keep them for manual recovery or delete them to free disk space.',
+    cleanupButton: 'Delete temporary copies',
+    cleanupHelp:
+      'First save any copies you may need for recovery. Only the selected temporary copies will be deleted. Your current aircraft files and other patch records stay in place.',
+    cleanupConfirm:
+      'Permanently delete the temporary recovery copies for {name}? The aircraft files and other patch records will stay in place.',
+    recoveryCleared: 'Deleted the temporary recovery copies for {name}',
+    managePatches: 'Manage patches',
+    installedPatches: 'Installed patches',
+    noPatches: 'No patches have been recorded for this aircraft.',
+    recordUnavailable: 'The patch record could not be read.',
+    protectPatch: 'Keep this patch during updates',
+    preserveHint:
+      'Patch protection is on for this aircraft’s update. Shared files are kept if any patch protects them. Other update items use their own protection settings.',
+    protectionOff:
+      '“{option}” is off for this aircraft’s update. Your choice for this patch is saved and still applies to other update items that have patch protection on.',
+    overwrittenFiles: 'Overwritten files ({count})',
+    noOriginals:
+      'No original copies were saved. Files overwritten by this patch cannot be restored.',
+    overlap: 'Resolve {name} first. This newer patch uses some of the same files.',
+    unreadableBlocker:
+      'Resolve the unreadable record for {name} first. Its affected files are unknown.',
+    legacyRestore:
+      'This older backup cannot detect later edits to overwritten files. Restoring it may replace those edits.',
+    interrupted:
+      'Installation was interrupted. Restore this patch to recover the saved originals and remove its unchanged additions.',
+    restorePatch: 'Restore patch',
+    afterRestore:
+      'After verification, the patch record, its backups and its update protection will be removed.',
+    forgetPatch: 'Remove record',
+    forgetHelp:
+      'This deletes the record and its backups of the original files. You can no longer restore files from this record. Your current aircraft files stay in place. Future updates may change them. An update item with patch protection on still skips files protected by another patch.',
+    forgetConfirm:
+      'Permanently remove the record for {name} and delete its backups? The files on the aircraft stay as they are. This patch will stop protecting them during updates.',
+    recordRemoved: 'Removed the patch record for {name}',
+    skippedFiles: 'Skipped {count} file | Skipped {count} files',
+    refreshRecords: 'Reload patch records',
     backupCleanupFailed: 'Restore verified, but backup deletion failed: {reason}',
-    addedFiles: '{count} added files',
-    removeAddedFiles: 'Also remove files added by the patch',
+    addedFiles: '{count} added file | {count} added files',
+    removeAddedFiles: 'Remove unchanged files added by this patch',
+    removeAddedFilesHelp:
+      'The patch overwrote any file already present at its mapped location in the aircraft folder. It added files at new paths. With this option on, restore deletes only added files whose contents match the fingerprint saved at installation. Changed files stay in place and missing files are skipped. With it off, added files are kept.',
     addedFilesNotRecorded: 'This backup did not record added files.',
     restoreRemoveConfirm:
       'Restore {backup} for {aircraft}? Added files will be removed only if unchanged.',
-    removedAddedFiles: 'Removed {count} added files',
-    skippedAddedFiles: 'Kept {count} changed files',
-    backupTitle: 'Patch backups',
-    backupFiles: '{count} backed-up files',
-    noBackups: 'No patch backups for this aircraft.',
-    backupUnavailable: 'Backup unavailable',
-    restoring: 'Restoring…',
-    restoreBackup: 'Restore patch backup…',
+    removedAddedFiles: 'Removed {count} added file | Removed {count} added files',
     restoreConfirm:
       'Restore files backed up in {backup} for {aircraft}? Files added by the patch will remain.',
-    restoreSuccess: 'Restored {count} backed-up files',
+    restoreSuccess: 'Restored {count} backed-up file | Restored {count} backed-up files',
     selectAircraft: 'Choose an aircraft',
     noReliableMatch: 'No clear match. Select the aircraft that this patch is for.',
     title: 'Install aircraft patch',
@@ -212,7 +269,8 @@ export default {
     aircraftRoot: 'aircraft root',
     unmappedHint: 'Unmapped folders — click to add a mapping:',
     backupLabel: 'Keep a patch backup',
-    backupHint: 'Saves overwritten files and records added files for restoration.',
+    backupHint:
+      'Save original copies for restoration. All installed patch files are recorded even when this is off.',
     preparing: 'Preparing…',
     install: 'Install patch',
     installAsPatch: 'Install as patch',
@@ -873,6 +931,18 @@ export default {
     ziboMajorCleanInstallHint:
       'This Zibo major update will install the latest full package, then automatically apply the newest patch for that version. Choose what to preserve first.',
     useBeta: 'Use Beta Channel',
+    skunkRunning: 'X-Plane is running from this installation.',
+    skunkWhenClosed: 'Update when X-Plane closes',
+    skunkUpdateAnyway: 'Update anyway',
+    skunkWaiting: 'Waiting for X-Plane to close',
+    skunkChangelog: 'Changelog',
+    skunkReadme: 'Readme',
+    skunkReinstall:
+      'Reinstall files published on this channel. Your ignore list and install-once files are preserved.',
+    removeChannel: 'Remove channel',
+    removeChannelPrompt: 'Remove {channel} and return to Main?',
+    skunkChannel: 'SkunkCrafts Channel',
+    skunkChannelChanged: 'The SkunkCrafts channel changed. Review the new plan before updating.',
     includeLiveries: 'Include Liveries',
     applyBlacklist: 'Apply Blacklist Deletes',
     rollbackOnFailure: 'Rollback On Failure',
@@ -895,6 +965,7 @@ export default {
     warnings: 'Warnings',
     refreshPlan: 'Refresh Plan',
     startUpdate: 'Update',
+    startRepair: 'Repair',
     updateAvailablePanel: 'Update available',
     repairRequired: 'Repair required',
     updating: 'Updating...',

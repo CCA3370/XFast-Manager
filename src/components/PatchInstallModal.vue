@@ -123,7 +123,7 @@
                       stroke-linecap="round"
                       stroke-linejoin="round"
                       stroke-width="2"
-                      d="M12 4v16m8-8H4"
+                      d="M6 3h8l4 4v13H6z M14 3v5h4 M9 12h6m-6 4h6"
                     />
                   </svg>
                   <span v-if="inferring || summarizing" class="text-gray-500 dark:text-gray-400">
@@ -134,26 +134,21 @@
                   </span>
                   <span v-else aria-hidden="true">—</span>
                 </div>
-                <div
-                  class="flex min-h-4 items-center gap-2 text-xs text-amber-700 dark:text-amber-300"
-                >
-                  <svg
-                    v-if="overwriteCount > 0"
-                    class="w-4 h-4 flex-shrink-0"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M12 9v2m0 4h.01M5 19h14a2 2 0 001.84-2.75L13.74 4a2 2 0 00-3.48 0L3.16 16.25A2 2 0 005 19z"
-                    />
-                  </svg>
-                  <span v-if="overwriteCount > 0" class="truncate">
-                    {{ $t('patch.filesOverwritten', { count: overwriteCount }) }}
-                  </span>
+                <div class="flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1 ps-6 text-xs">
+                  <template v-if="!inferring && !summarizing && totalFiles > 0">
+                    <span class="text-slate-600 dark:text-slate-300">
+                      {{ $t('patch.addedFiles', totalFiles - overwriteCount) }}
+                    </span>
+                    <span
+                      :class="
+                        overwriteCount > 0
+                          ? 'text-amber-700 dark:text-amber-300'
+                          : 'text-slate-600 dark:text-slate-300'
+                      "
+                    >
+                      {{ $t('patch.filesOverwritten', { count: overwriteCount }) }}
+                    </span>
+                  </template>
                 </div>
                 <label class="flex items-center gap-2 cursor-pointer pt-1">
                   <input
@@ -166,7 +161,7 @@
                     {{ $t('patch.backupLabel') }}
                   </span>
                 </label>
-                <p v-if="backupEnabled" class="text-[11px] text-gray-500 dark:text-gray-400 ml-6">
+                <p class="text-[11px] text-gray-500 dark:text-gray-400 ml-6">
                   {{ $t('patch.backupHint') }}
                 </p>
               </div>
@@ -357,7 +352,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAppStore } from '@/stores/app'
+import { useXplaneViewRoot } from '@/composables/useXplaneViewRoot'
 import { useToastStore } from '@/stores/toast'
 import PatchSourcePicker from './PatchSourcePicker.vue'
 import PatchDestinationInput from './PatchDestinationInput.vue'
@@ -383,11 +378,11 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void
-  (e: 'install', tasks: InstallTask[]): void
+  (e: 'install', tasks: InstallTask[], aircraftFolder: string): void
 }>()
 
 const { t } = useI18n()
-const store = useAppStore()
+const { xplanePath, isCurrentRoot } = useXplaneViewRoot()
 const toast = useToastStore()
 
 interface EditableMapping extends PatchMappingInput {
@@ -448,6 +443,7 @@ const usesRememberedMappings = computed(
 
 const canInstall = computed(
   () =>
+    isCurrentRoot() &&
     !!selectedFolder.value &&
     mappingsFolder.value === selectedFolder.value &&
     mappings.value.length > 0 &&
@@ -459,14 +455,12 @@ const canInstall = computed(
 )
 
 let summarizeTimer: ReturnType<typeof setTimeout> | null = null
-let mounted = true
 let inferenceRequest = 0
 let summaryRequest = 0
 let nextMappingId = 0
 let mappingKey = ''
 onMounted(runDetect)
 onUnmounted(() => {
-  mounted = false
   inferenceRequest++
   invalidateSummary()
 })
@@ -490,11 +484,12 @@ watch(
 )
 
 async function runDetect() {
+  if (!isCurrentRoot()) return
   detecting.value = true
   errorMsg.value = ''
   try {
-    const result = await detectPatchTargetAircraft(props.archivePath, store.xplanePath)
-    if (!mounted) return
+    const result = await detectPatchTargetAircraft(props.archivePath, xplanePath)
+    if (!isCurrentRoot()) return
     candidates.value = result.candidates
     recommendedFolder.value = result.recommendedFolder ?? null
 
@@ -511,15 +506,17 @@ async function runDetect() {
       await runInfer(selectedFolder.value)
     }
   } catch (e) {
-    if (mounted) errorMsg.value = getErrorMessage(e)
+    if (isCurrentRoot()) errorMsg.value = getErrorMessage(e)
   } finally {
-    if (mounted) detecting.value = false
+    if (isCurrentRoot()) detecting.value = false
   }
 }
 
 async function runInfer(folder: string) {
+  if (!isCurrentRoot()) return
   const request = ++inferenceRequest
-  const isCurrent = () => mounted && request === inferenceRequest && folder === selectedFolder.value
+  const isCurrent = () =>
+    isCurrentRoot() && request === inferenceRequest && folder === selectedFolder.value
   mappingsFolder.value = ''
   mappingKey = ''
   automaticMappings.value = []
@@ -538,7 +535,7 @@ async function runInfer(folder: string) {
   }
   errorMsg.value = ''
   try {
-    const plan = await inferPatchMappings(props.archivePath, store.xplanePath, folder)
+    const plan = await inferPatchMappings(props.archivePath, xplanePath, folder)
     if (!isCurrent()) return
     let remembered: PatchMappingInput[] | null = null
     let canRemember = true
@@ -601,7 +598,7 @@ function invalidateSummary() {
 function scheduleSummarize() {
   invalidateSummary()
   if (
-    !mounted ||
+    !isCurrentRoot() ||
     inferring.value ||
     mappingsFolder.value !== selectedFolder.value ||
     !selectedFolder.value
@@ -629,12 +626,13 @@ function scheduleSummarize() {
 async function runSummarize(request: number) {
   const folder = selectedFolder.value
   const inputs = mappingInputs.value
-  const isCurrent = () => mounted && request === summaryRequest && folder === selectedFolder.value
+  const isCurrent = () =>
+    isCurrentRoot() && request === summaryRequest && folder === selectedFolder.value
   if (!isCurrent() || !folder || !inputs.length) return
   try {
     const summary = await summarizePatchInstall({
       archivePath: props.archivePath,
-      xplanePath: store.xplanePath,
+      xplanePath,
       aircraftFolder: folder,
       mappings: inputs,
     })
@@ -680,23 +678,23 @@ async function confirmInstall() {
   try {
     const tasks = await buildPatchInstallTasks({
       archivePath: props.archivePath,
-      xplanePath: store.xplanePath,
+      xplanePath,
       aircraftFolder: selectedFolder.value,
       mappings: inputs,
       backupOverwritten: backupEnabled.value,
       expectedPlanId: planId.value,
     })
-    if (!mounted) return
+    if (!isCurrentRoot()) return
     if (mappingKey && JSON.stringify(memory) !== JSON.stringify(rememberedMappings.value)) {
       try {
         await savePatchMappings(mappingKey, memory)
       } catch {
-        if (mounted) toast.warning(t('patch.mappingMemoryError'))
+        if (isCurrentRoot()) toast.warning(t('patch.mappingMemoryError'))
       }
     }
-    if (mounted) emit('install', tasks)
+    if (isCurrentRoot()) emit('install', tasks, selectedFolder.value)
   } catch (e) {
-    if (mounted) {
+    if (isCurrentRoot()) {
       building.value = false
       scheduleSummarize()
       errorMsg.value = getErrorMessage(e)

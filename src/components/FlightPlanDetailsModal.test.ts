@@ -14,6 +14,35 @@ beforeEach(() => {
   api.invoke.mockResolvedValue({ points: [], sources: [], warnings: [] })
 })
 describe('automatic navigation and separate inspector sections', () => {
+  it('shows cruise and attainable peak data with the route summary for a short flight', async () => {
+    const plan = parsePlan(
+      'I\n1100 Version\nADEP KPAO\nADES KSQL\nNUMENR 2\n1 KPAO ADEP 4 37.46 -122.11\n1 KSQL ADES 5 37.51 -122.25',
+    )
+    const wrapper = mount(FlightPlanDetailsModal, {
+      props: {
+        name: 'KPAOKSQL.fms',
+        root: '/sim',
+        plan: {
+          ...plan,
+          track: plan.points,
+          profile: {
+            cruiseAltitude: 35000,
+            peakAltitude: 1071,
+            climbEndNm: 3.5,
+            descentStartNm: 3.5,
+            totalNm: 7.1,
+          },
+        },
+      },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const summary = document.querySelector('dialog [data-testid="route-text"]')?.closest('section')
+    expect(summary?.textContent).toContain('flightPlanner.shortPeak')
+    expect(summary?.textContent).toContain((35000).toLocaleString() + ' ft')
+    expect(summary?.textContent).toContain('3.5 NM')
+    wrapper.unmount()
+  })
   it('does not scan navigation for complete coordinates and separates waypoints from legs', async () => {
     const wrapper = mount(FlightPlanDetailsModal, {
       props: {

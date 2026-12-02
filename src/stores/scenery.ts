@@ -18,19 +18,8 @@ import { i18n } from '@/i18n'
 import type { SceneryCustomGroup, SceneryCustomGroupConfig } from '@/utils/scenerySmartGroups'
 
 const SCENERY_CUSTOM_GROUP_CONFIG_VERSION = 1
-const UPDATE_STATE_BY_PATH_LIMIT = 500
 
 type SceneryCustomGroupConfigsByPath = Record<string, SceneryCustomGroupConfig>
-type SceneryUpdateStateByPath = Record<
-  string,
-  Record<
-    string,
-    {
-      latestVersion?: string
-      hasUpdate: boolean
-    }
-  >
->
 
 function createEmptyCustomGroupConfig(): SceneryCustomGroupConfig {
   return {
@@ -125,7 +114,6 @@ export const useSceneryStore = defineStore('scenery', () => {
   const indexExists = ref(false)
   const needsDatabaseReset = ref(false)
   const customGroupConfigsByPath = ref<SceneryCustomGroupConfigsByPath>({})
-  const updateStateByPath = ref<SceneryUpdateStateByPath>({})
   const updateStateRevision = ref(0)
 
   // Track original state for change detection
@@ -205,43 +193,11 @@ export const useSceneryStore = defineStore('scenery', () => {
 
   const customGroups = computed(() => currentCustomGroupConfig.value.groups)
 
-  function currentPathKey(): string | null {
-    if (!appStore.xplanePath) return null
-    return getCustomGroupConfigPathKey(appStore.xplanePath)
-  }
-
-  function rememberSceneryUpdateState(entriesToRemember: SceneryManagerEntry[]) {
-    const pathKey = currentPathKey()
-    if (!pathKey) return
-
-    const current = { ...(updateStateByPath.value[pathKey] ?? {}) }
-    for (const entry of entriesToRemember) {
-      if (!entry.updateUrl && !entry.latestVersion && !entry.hasUpdate) continue
-      current[entry.folderName] = {
-        latestVersion: entry.latestVersion,
-        hasUpdate: entry.hasUpdate,
-      }
-    }
-
-    const orderedEntries = Object.entries(current)
-    const limitedEntries =
-      orderedEntries.length > UPDATE_STATE_BY_PATH_LIMIT
-        ? orderedEntries.slice(orderedEntries.length - UPDATE_STATE_BY_PATH_LIMIT)
-        : orderedEntries
-
-    updateStateByPath.value = {
-      ...updateStateByPath.value,
-      [pathKey]: Object.fromEntries(limitedEntries),
-    }
-    syncOriginalUpdateState(entriesToRemember)
-    updateStateRevision.value += 1
-  }
-
-  function syncOriginalUpdateState(entriesToRemember: SceneryManagerEntry[]) {
+  function syncOriginalUpdateState(checkedEntries: SceneryManagerEntry[]) {
     if (!originalEntries.value.length) return
 
     const updateStateByFolder = new Map(
-      entriesToRemember.map((entry) => [
+      checkedEntries.map((entry) => [
         entry.folderName,
         {
           latestVersion: entry.latestVersion,
@@ -257,26 +213,6 @@ export const useSceneryStore = defineStore('scenery', () => {
         ...entry,
         latestVersion: updateState.latestVersion,
         hasUpdate: updateState.hasUpdate,
-      }
-    })
-  }
-
-  function applyRememberedSceneryUpdateState(
-    entriesToHydrate: SceneryManagerEntry[],
-  ): SceneryManagerEntry[] {
-    const pathKey = currentPathKey()
-    if (!pathKey) return entriesToHydrate
-
-    const remembered = updateStateByPath.value[pathKey]
-    if (!remembered) return entriesToHydrate
-
-    return entriesToHydrate.map((entry) => {
-      const state = remembered[entry.folderName]
-      if (!state) return entry
-      return {
-        ...entry,
-        latestVersion: state.latestVersion,
-        hasUpdate: state.hasUpdate,
       }
     })
   }
@@ -338,11 +274,17 @@ export const useSceneryStore = defineStore('scenery', () => {
   })
 
   // Load scenery data from backend
+  let loadSequence = 0
+
   async function loadData() {
     if (!validateXPlanePath(error)) {
       indexExists.value = false
       return
     }
+
+    const context = appStore.captureXplaneContext()
+    const sequence = ++loadSequence
+    const isCurrent = () => context.isCurrent() && sequence === loadSequence
 
     // Set isLoading before any async operations
     isLoading.value = true
@@ -351,14 +293,13 @@ export const useSceneryStore = defineStore('scenery', () => {
     try {
       // Load index status first
       await loadIndexStatus()
+      if (!isCurrent()) return
 
       const result = await invoke<SceneryManagerData>('get_scenery_manager_data', {
-        xplanePath: appStore.xplanePath,
+        xplanePath: context.path,
       })
-      data.value = {
-        ...result,
-        entries: applyRememberedSceneryUpdateState(result.entries),
-      }
+      if (!isCurrent()) return
+      data.value = result
       // Store original state for change detection
       originalEntries.value = JSON.parse(JSON.stringify(data.value.entries))
       manualOrderChanged.value = false
@@ -368,6 +309,7 @@ export const useSceneryStore = defineStore('scenery', () => {
       // renders immediately while remote versions trickle in.
       void checkSceneryUpdates()
     } catch (e) {
+      if (!isCurrent()) return
       const errorStr = String(e)
       error.value = errorStr
       logError(`Failed to load scenery data: ${e}`, 'scenery')
@@ -382,7 +324,7 @@ export const useSceneryStore = defineStore('scenery', () => {
         needsDatabaseReset.value = true
       }
     } finally {
-      isLoading.value = false
+      if (isCurrent()) isLoading.value = false
     }
   }
 
@@ -392,21 +334,20 @@ export const useSceneryStore = defineStore('scenery', () => {
       return
     }
 
+    const context = appStore.captureXplaneContext()
     try {
       const status = await invoke<SceneryIndexStatus>('get_scenery_index_status', {
-        xplanePath: appStore.xplanePath,
+        xplanePath: context.path,
       })
-      indexExists.value = status.indexExists
+      if (context.isCurrent()) indexExists.value = status.indexExists
     } catch (e) {
+      if (!context.isCurrent()) return
       indexExists.value = false
       logError(`Failed to load scenery index status: ${e}`, 'scenery')
     }
   }
 
   // Check remote SkunkCrafts versions for the currently-loaded scenery entries.
-  // Mirrors checkAircraftUpdates / checkPluginsUpdates in the management store —
-  // shares the same in-memory update cache so refresh-cycles are deduped across
-  // tabs.
   async function checkSceneryUpdates(
     forceRefresh: boolean = false,
     showUpToDateToast: boolean = false,
@@ -414,24 +355,21 @@ export const useSceneryStore = defineStore('scenery', () => {
     if (!data.value || data.value.entries.length === 0) return
     if (!validateXPlanePath()) return
 
+    const context = appStore.captureXplaneContext()
     const managementStore = useManagementStore()
     const toastStore = useToastStore()
 
     isCheckingUpdates.value = true
     try {
-      await managementStore.loadAddonUpdateOptions()
-
       // forceRefresh: rescan local data first so any cfg version edits on disk are
       // picked up before re-checking remote.
       if (forceRefresh) {
         try {
           const result = await invoke<SceneryManagerData>('get_scenery_manager_data', {
-            xplanePath: appStore.xplanePath,
+            xplanePath: context.path,
           })
-          data.value = {
-            ...result,
-            entries: applyRememberedSceneryUpdateState(result.entries),
-          }
+          if (!context.isCurrent()) return
+          data.value = result
           originalEntries.value = JSON.parse(JSON.stringify(data.value.entries))
           manualOrderChanged.value = false
         } catch (e) {
@@ -439,11 +377,13 @@ export const useSceneryStore = defineStore('scenery', () => {
         }
       }
 
+      if (!context.isCurrent()) return
+
       // Use a Ref view of data.value.entries so the generic helper can mutate in place.
       const entriesRef = computed({
-        get: () => data.value?.entries ?? [],
+        get: () => (context.isCurrent() ? (data.value?.entries ?? []) : []),
         set: (next: SceneryManagerEntry[]) => {
-          if (data.value) data.value.entries = next
+          if (context.isCurrent() && data.value) data.value.entries = next
         },
       })
 
@@ -453,24 +393,29 @@ export const useSceneryStore = defineStore('scenery', () => {
         checkParamName: 'scenery',
         logName: 'scenery',
         itemType: 'scenery',
-        extraArgs: { xplanePath: appStore.xplanePath },
+        extraArgs: { xplanePath: context.path },
         forceRefresh,
       })
+      if (!context.isCurrent()) return
       if (showUpToDateToast && result.failed) {
         toastStore.error(t('management.checkFailed'))
       } else if (showUpToDateToast && result.checked && result.updateCount === 0) {
         toastStore.info(t('management.allUpToDate'))
       }
-      rememberSceneryUpdateState(data.value?.entries ?? [])
+      syncOriginalUpdateState(data.value?.entries ?? [])
+      updateStateRevision.value += 1
     } finally {
-      isCheckingUpdates.value = false
+      if (context.isCurrent()) isCheckingUpdates.value = false
     }
   }
 
   // Reset the database schema in-place and clear local state.
   async function resetDatabase() {
+    const context = appStore.captureXplaneContext()
+    if (!context.path) return false
     try {
-      await invoke('reset_and_reinitialize')
+      await invoke('reset_and_reinitialize', { xplanePath: context.path })
+      if (!context.isCurrent()) return true
       needsDatabaseReset.value = false
       error.value = null
       indexExists.value = false
@@ -480,7 +425,7 @@ export const useSceneryStore = defineStore('scenery', () => {
       return true
     } catch (e) {
       logError(`Failed to reset database: ${e}`, 'scenery')
-      error.value = String(e)
+      if (context.isCurrent()) error.value = String(e)
       return false
     }
   }
@@ -618,6 +563,7 @@ export const useSceneryStore = defineStore('scenery', () => {
       return
     }
 
+    const context = appStore.captureXplaneContext()
     isSaving.value = true
     error.value = null
 
@@ -646,22 +592,24 @@ export const useSceneryStore = defineStore('scenery', () => {
       }))
 
       await invoke('apply_scenery_changes', {
-        xplanePath: appStore.xplanePath,
+        xplanePath: context.path,
         entries: updates,
         reorder,
       })
 
+      if (!context.isCurrent() || !data.value) return
       // Update original state after successful save
       originalEntries.value = JSON.parse(JSON.stringify(normalizedEntries))
       manualOrderChanged.value = false
       // Mark as synced since we just wrote to ini
       data.value.needsSync = false
     } catch (e) {
+      if (!context.isCurrent()) return
       error.value = String(e)
       logError(`Failed to apply changes: ${e}`, 'scenery')
       throw e
     } finally {
-      isSaving.value = false
+      if (context.isCurrent()) isSaving.value = false
     }
   }
 
@@ -680,11 +628,13 @@ export const useSceneryStore = defineStore('scenery', () => {
       throw new Error(error.value!)
     }
 
+    const context = appStore.captureXplaneContext()
     try {
       await invoke('delete_scenery_folder', {
-        xplanePath: appStore.xplanePath,
+        xplanePath: context.path,
         folderName,
       })
+      if (!context.isCurrent()) return
 
       // Remove from local data
       if (data.value) {
@@ -716,6 +666,7 @@ export const useSceneryStore = defineStore('scenery', () => {
           sortOrder: index,
         }))
     } catch (e) {
+      if (!context.isCurrent()) return
       // Parse structured error if available
       const apiError = parseApiError(e)
       if (apiError) {
@@ -764,12 +715,23 @@ export const useSceneryStore = defineStore('scenery', () => {
 
   // Clear store state
   function clear() {
+    loadSequence += 1
+    if (recalcTimer !== null) {
+      clearTimeout(recalcTimer)
+      recalcTimer = null
+    }
+    indexExists.value = false
+    isLoading.value = false
+    isSaving.value = false
+    isCheckingUpdates.value = false
     manualOrderChanged.value = false
     data.value = null
     originalEntries.value = []
     error.value = null
     needsDatabaseReset.value = false
   }
+
+  watch(() => appStore.xplanePath, clear, { flush: 'sync' })
 
   return {
     // State

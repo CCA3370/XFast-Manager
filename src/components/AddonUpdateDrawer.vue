@@ -1,32 +1,42 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { useI18n } from 'vue-i18n'
 import { useManagementStore } from '@/stores/management'
+import { useAppStore } from '@/stores/app'
 import { useModalStore } from '@/stores/modal'
 import { useToastStore } from '@/stores/toast'
-import type { AddonUpdateDrawerTask, AddonUpdatePlan, AddonUpdateOptions } from '@/types'
-
-interface AddonUpdateProgressEvent {
-  itemType: string
-  folderName: string
-  stage: string
-  status: string
-  percentage: number
-  processedBytes: number
-  totalBytes: number
-  speedBytesPerSec: number
-  message?: string | null
-}
+import SelectDropdown from './SelectDropdown.vue'
+import ToggleSwitch from './ToggleSwitch.vue'
+import HelpTooltip from './HelpTooltip.vue'
+import {
+  addonDownloadItemKey,
+  getUpdateProvider,
+  patchChangeAffectsProduct,
+} from '@/utils/addonUpdatePreferences'
+import type { AddonDownloadOptions } from '@/services/addonDownloadPreferences'
+import type {
+  AddonUpdateDrawerTask,
+  AddonUpdatePlan,
+  AddonUpdateProgressEvent,
+  AddonUpdateOptions,
+  SkunkChannelChoices,
+} from '@/types'
 
 interface TaskUiState {
   plan: AddonUpdatePlan | null
+  legacyBetaEnabled?: boolean
+  skunkChannels?: SkunkChannelChoices
   loadingPlan: boolean
+  planRevision: number
+  savingPreference: boolean
   planError: string
   progress: number
   speedBytes: number
   status: 'idle' | 'planning' | 'installing' | 'completed' | 'failed' | 'cancelled'
+  runningPrompt: boolean
+  waitingForSimulator: boolean
   installing: boolean
   message: string
   ziboPreserveLiveries: boolean
@@ -47,6 +57,11 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const managementStore = useManagementStore()
+const appStore = useAppStore()
+const generation = appStore.xplaneGeneration
+const installation = appStore.captureXplaneContext()
+let disposed = false
+const isCurrent = () => !disposed && installation.isCurrent()
 const modalStore = useModalStore()
 const toast = useToastStore()
 
@@ -57,7 +72,7 @@ const maxSheetHeight = ref(560)
 const sheetHeight = ref(500)
 const isResizing = ref(false)
 const isCollapsed = ref(false)
-const drawerShellRef = ref<HTMLElement | null>(null)
+const drawerOverlay = ref<HTMLElement | null>(null)
 let dragStartY = 0
 let dragStartHeight = 0
 let dragStartedCollapsed = false
@@ -65,21 +80,49 @@ let preDragExpandedHeight = 500
 
 const expandedTaskKey = ref('')
 const taskStateMap = ref<Record<string, TaskUiState>>({})
-const preferenceSaving = ref(false)
-const preferenceRefreshPending = ref(false)
+type RunningChoice = AddonUpdateOptions['runningAction']
+const runningChoices = new Map<string, (choice: RunningChoice) => void>()
+const patchHelpPrefix = useId()
 const freshInstallDialogTask = ref<AddonUpdateDrawerTask | null>(null)
 const freshInstallPreserveLiveries = ref(true)
 const freshInstallPreserveConfigFiles = ref(true)
-let preferenceMutationToken = 0
-let preferenceRefreshTimer: ReturnType<typeof setTimeout> | null = null
 let unlistenAddonUpdateProgress: UnlistenFn | null = null
 
 function taskKeyOf(task: Pick<AddonUpdateDrawerTask, 'itemType' | 'folderName'>): string {
   return `${task.itemType}:${task.folderName}`
 }
 
+function patchHelpId(task: AddonUpdateDrawerTask) {
+  return patchHelpPrefix + '-' + encodeURIComponent(taskKeyOf(task))
+}
+
 const taskCards = computed(() => props.tasks || [])
 const taskKeySet = computed(() => new Set(taskCards.value.map((task) => taskKeyOf(task))))
+const taskTypeLabels: Record<AddonUpdateDrawerTask['itemType'], string> = {
+  aircraft: 'addonType.Aircraft',
+  plugin: 'addonType.Plugin',
+  scenery: 'addonType.Scenery',
+  livery: 'addonType.Livery',
+  other: 'sceneryManager.categoryOther',
+  custom: 'csl.custom',
+}
+
+function taskTitle(task: AddonUpdateDrawerTask) {
+  return (
+    taskStateMap.value[taskKeyOf(task)]?.plan?.productName || task.displayName || task.folderName
+  )
+}
+
+const repeatedTitles = computed(() => {
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const task of taskCards.value) {
+    const title = taskTitle(task).trim().toLowerCase()
+    if (seen.has(title)) repeated.add(title)
+    seen.add(title)
+  }
+  return repeated
+})
 
 const effectiveSheetHeight = computed(() => {
   if (isResizing.value) return Math.round(sheetHeight.value)
@@ -90,10 +133,14 @@ function createTaskState(): TaskUiState {
   return {
     plan: null,
     loadingPlan: false,
+    planRevision: 0,
+    savingPreference: false,
     planError: '',
     progress: 0,
     speedBytes: 0,
     status: 'idle',
+    runningPrompt: false,
+    waitingForSimulator: false,
     installing: false,
     message: '',
     ziboPreserveLiveries: true,
@@ -118,6 +165,7 @@ function syncTaskStates() {
     const key = taskKeyOf(task)
     next[key] = taskStateMap.value[key] || createTaskState()
   }
+  for (const key of runningChoices.keys()) if (!next[key]) resolveRunningChoice(key)
   taskStateMap.value = next
 
   if (!taskCards.value.length) {
@@ -203,12 +251,14 @@ function hasInstallingTasks(): boolean {
 }
 
 async function requestCancelAndClose() {
+  if (!isCurrent()) return
+  for (const key of runningChoices.keys()) resolveRunningChoice(key)
   try {
     await invoke('cancel_installation')
   } catch {
     // Ignore cancellation errors when closing the drawer.
   } finally {
-    emit('update:show', false)
+    if (isCurrent()) emit('update:show', false)
   }
 }
 
@@ -241,8 +291,7 @@ function onGlobalPointerDown(event: PointerEvent) {
   if (!props.show || isCollapsed.value) return
   const target = event.target as Node | null
   if (!target) return
-  const shell = drawerShellRef.value
-  if (!shell || shell.contains(target)) return
+  if (!drawerOverlay.value || drawerOverlay.value.contains(target)) return
   collapseDrawerFromOutside()
 }
 
@@ -258,10 +307,10 @@ function formatBytes(bytes: number): string {
   return `${value.toFixed(value >= 10 || idx === 0 ? 0 : 1)} ${units[idx]}`
 }
 
-function prettyVersion(value?: string | null): string {
+function prettyVersion(value: string | null | undefined, provider: string | undefined): string {
   const raw = String(value || '').trim()
   if (!raw) return '-'
-  if (/^\d{6}$/.test(raw)) {
+  if (provider === 'x-updater' && /^\d{6}$/.test(raw)) {
     const major = String(Number(raw.slice(0, 2)))
     const minor = String(Number(raw.slice(2, 4)))
     const patch = String(Number(raw.slice(4, 6)))
@@ -271,22 +320,36 @@ function prettyVersion(value?: string | null): string {
 }
 
 function localVersion(task: AddonUpdateDrawerTask, state: TaskUiState): string {
-  return prettyVersion(state.plan?.localVersion || task.initialLocalVersion)
+  return prettyVersion(state.plan?.localVersion || task.initialLocalVersion, state.plan?.provider)
 }
 
 function remoteVersion(task: AddonUpdateDrawerTask, state: TaskUiState): string {
-  return prettyVersion(state.plan?.remoteVersion || task.initialTargetVersion)
+  return prettyVersion(state.plan?.remoteVersion || task.initialTargetVersion, state.plan?.provider)
 }
 
-function planNeedsAction(plan: AddonUpdatePlan | null | undefined): boolean {
-  if (!plan) return false
-  if (plan.manualDownloadUrl) return true
-  if (plan.hasUpdate) return true
-  if ((plan.estimatedDownloadBytes || 0) > 0) return true
-  if ((plan.addFiles?.length || 0) > 0) return true
-  if ((plan.replaceFiles?.length || 0) > 0) return true
-  if ((plan.deleteFiles?.length || 0) > 0) return true
-  return false
+const installInfo = {
+  current: {
+    label: 'management.updateUpToDate',
+    color: 'text-emerald-600 dark:text-emerald-400 font-semibold',
+  },
+  repair: {
+    label: 'management.repairRequired',
+    color: 'text-amber-600 dark:text-amber-300 font-semibold',
+  },
+  update: { label: 'management.updateAvailablePanel', color: 'text-slate-800 dark:text-slate-100' },
+} as const
+
+function planStatus(plan: AddonUpdatePlan | null | undefined): keyof typeof installInfo {
+  if (!plan) return 'current'
+  if (plan.manualDownloadUrl) return 'update'
+  const hasFileChanges =
+    plan.addFiles?.length ||
+    plan.replaceFiles?.length ||
+    plan.deleteFiles?.length ||
+    plan.estimatedDownloadBytes > 0
+  const sameVersion = !!plan.localVersion && plan.localVersion === plan.remoteVersion
+  if (hasFileChanges && (sameVersion || !plan.hasUpdate)) return 'repair'
+  return plan.hasUpdate ? 'update' : 'current'
 }
 
 function isZiboMajorCleanPlan(plan: AddonUpdatePlan | null | undefined): boolean {
@@ -313,17 +376,14 @@ function manualDownloadHint(plan: AddonUpdatePlan | null | undefined): string {
   return t('management.ziboManualDownloadHint')
 }
 
-function taskHasUpdate(task: AddonUpdateDrawerTask, state: TaskUiState): boolean {
-  if (state.plan) return planNeedsAction(state.plan)
-  const local = String(task.initialLocalVersion || '').trim()
-  const remote = String(task.initialTargetVersion || '').trim()
-  if (!remote) return false
-  if (!local) return true
-  return local !== remote
+function hasVersionChange(task: AddonUpdateDrawerTask, state: TaskUiState): boolean {
+  const local = state.plan?.localVersion || task.initialLocalVersion
+  const remote = state.plan?.remoteVersion || task.initialTargetVersion
+  return !!remote && local !== remote
 }
 
 function localVersionTextClass(task: AddonUpdateDrawerTask, state: TaskUiState): string {
-  if (taskHasUpdate(task, state)) return 'text-amber-600 dark:text-amber-400 font-medium'
+  if (hasVersionChange(task, state)) return 'text-amber-600 dark:text-amber-400 font-medium'
   return 'text-emerald-600 dark:text-emerald-400 font-medium'
 }
 
@@ -341,101 +401,167 @@ async function openManualDownload(url?: string | null) {
   }
 }
 
-function clearPreferenceRefreshTimer() {
-  if (!preferenceRefreshTimer) return
-  clearTimeout(preferenceRefreshTimer)
-  preferenceRefreshTimer = null
-}
-
-async function refreshAllTaskPlansAfterPreferenceChange() {
-  const targets = [...taskCards.value]
-  if (!targets.length) {
-    preferenceRefreshPending.value = false
-    return
-  }
-
-  await Promise.allSettled(
-    targets.map(async (task) => {
-      const state = stateFor(task)
-      if (state.installing) return
-      state.planError = ''
-      await loadPlanForTask(task, true)
-    }),
-  )
-  preferenceRefreshPending.value = false
-}
-
-async function refreshTaskPlanAfterPreferenceChange(task: AddonUpdateDrawerTask) {
-  const state = stateFor(task)
-  if (state.installing) {
-    preferenceRefreshPending.value = false
-    return
-  }
-
+function invalidateTaskPlan(task: AddonUpdateDrawerTask) {
+  const state = taskStateMap.value[taskKeyOf(task)]
+  if (!state) return
+  state.planRevision++
+  state.plan = null
   state.planError = ''
-  await loadPlanForTask(task, true)
-  preferenceRefreshPending.value = false
+  if (freshInstallDialogTask.value && taskKeyOf(freshInstallDialogTask.value) === taskKeyOf(task)) {
+    cancelFreshInstall()
+  }
+  if (props.show && !state.installing && !state.loadingPlan) void loadPlanForTask(task)
 }
 
-async function setTaskBetaPreference(task: AddonUpdateDrawerTask, value: boolean) {
-  const token = ++preferenceMutationToken
-  preferenceSaving.value = true
-  clearPreferenceRefreshTimer()
-  preferenceRefreshPending.value = true
+function isCurrentTask(task: AddonUpdateDrawerTask, state: TaskUiState) {
+  return isCurrent() && taskStateMap.value[taskKeyOf(task)] === state
+}
+
+async function setTaskBetaPreference(task: AddonUpdateDrawerTask, event: Event) {
+  if (!isCurrent() || taskUpdateOptionsDisabled(task)) return
+  const input = event.target as HTMLInputElement
+  const state = stateFor(task)
+  const enabled = input.checked
+  state.savingPreference = true
   try {
-    await managementStore.setAddonUpdateItemBetaPreference(task.itemType, task.folderName, value)
-    if (token === preferenceMutationToken) {
-      await refreshTaskPlanAfterPreferenceChange(task)
+    await managementStore.setAddonUpdateItemBetaPreference(task.itemType, task.folderName, enabled)
+    if (!isCurrentTask(task, state)) return
+    state.legacyBetaEnabled = enabled
+    invalidateTaskPlan(task)
+  } catch (error) {
+    if (isCurrentTask(task, state)) {
+      input.checked = state.legacyBetaEnabled ?? false
+      toast.error(t('management.updateFailed') + ': ' + String(error))
     }
-  } catch {
-    if (token === preferenceMutationToken) {
-      preferenceRefreshPending.value = false
-      preferenceSaving.value = false
-    }
-    return
   } finally {
-    if (token === preferenceMutationToken) {
-      preferenceSaving.value = false
-    }
+    state.savingPreference = false
   }
 }
 
-async function setPreference(key: 'includeLiveries', value: boolean) {
-  const token = ++preferenceMutationToken
-  preferenceSaving.value = true
-  clearPreferenceRefreshTimer()
-  preferenceRefreshPending.value = true
-  try {
-    await managementStore.setAddonUpdateOptions({ [key]: value } as Partial<AddonUpdateOptions>)
-  } catch {
-    if (token === preferenceMutationToken) {
-      preferenceRefreshPending.value = false
-      preferenceSaving.value = false
-    }
+async function setTaskChannel(task: AddonUpdateDrawerTask, channel: string | number) {
+  const state = stateFor(task)
+  const choices = state.skunkChannels
+  if (
+    typeof channel !== 'string' ||
+    !choices ||
+    channel === choices.selected ||
+    !isCurrent() ||
+    taskUpdateOptionsDisabled(task)
+  )
     return
-  } finally {
-    if (token === preferenceMutationToken) {
-      preferenceSaving.value = false
+  state.savingPreference = true
+  try {
+    await managementStore.setSkunkChannel(task.itemType, task.folderName, channel)
+    if (!isCurrentTask(task, state)) return
+    state.skunkChannels = { ...choices, selected: channel }
+    state.progress = 0
+    state.message = ''
+    invalidateTaskPlan(task)
+  } catch (error) {
+    if (isCurrentTask(task, state)) {
+      toast.error(t('management.updateFailed') + ': ' + String(error))
     }
+  } finally {
+    state.savingPreference = false
   }
-
-  preferenceRefreshTimer = setTimeout(() => {
-    if (token !== preferenceMutationToken) return
-    preferenceRefreshTimer = null
-    void refreshAllTaskPlansAfterPreferenceChange()
-  }, 1000)
 }
 
-function taskUpdateOptionsDisabled(
+type DownloadPreference = keyof AddonDownloadOptions
+
+function showsPatchProtection(task: AddonUpdateDrawerTask) {
+  if (!patchChangeAffectsProduct(task.itemType, task.folderName)) return false
+  const state = stateFor(task)
+  if (state.plan) return state.plan.provider === 'manifest'
+  if (!state.planError) return false
+  // An unreadable inventory must leave the switch reachable even on the first check.
+  if (task.updateProvider) return task.updateProvider === 'skunkcrafts'
+  if (task.itemType !== 'aircraft') return false
+  const aircraft = managementStore.aircraft.find((entry) => entry.folderName === task.folderName)
+  return getUpdateProvider(aircraft ?? {}) === 'skunkcrafts'
+}
+
+function downloadPreferences(task: AddonUpdateDrawerTask) {
+  const plan = stateFor(task).plan
+  const saved = managementStore.getAddonDownloadOptions(task.itemType, task.folderName)
+  const options: { key: DownloadPreference; label: string; checked: boolean }[] = []
+  if (plan && task.itemType === 'aircraft') {
+    options.push({
+      key: 'includeLiveries',
+      label: 'management.includeLiveries',
+      checked: plan.liveryUpdates ?? saved.includeLiveries,
+    })
+  }
+  if (plan?.provider === 'manifest') {
+    options.push({
+      key: 'applyBlacklist',
+      label: 'management.applyBlacklist',
+      checked: saved.applyBlacklist,
+    })
+  }
+  if (showsPatchProtection(task)) {
+    options.push({
+      key: 'preserveInstalledPatches',
+      label: 'skunk.preserveInstalledPatches',
+      checked: saved.preserveInstalledPatches,
+    })
+  }
+  return options
+}
+
+async function setDownloadPreference(
   task: AddonUpdateDrawerTask,
-  includePreferenceState = true,
-): boolean {
+  key: DownloadPreference,
+  enabled: boolean,
+) {
+  if (!isCurrent() || taskUpdateOptionsDisabled(task)) return
+  const state = stateFor(task)
+  state.savingPreference = true
+  try {
+    await managementStore.setAddonDownloadOption(task.itemType, task.folderName, key, enabled)
+  } catch (error) {
+    if (isCurrentTask(task, state)) toast.error(String(error))
+  } finally {
+    state.savingPreference = false
+  }
+}
+
+function taskUpdateOptionsDisabled(task: AddonUpdateDrawerTask): boolean {
   const state = stateFor(task)
   return (
     state.loadingPlan ||
     state.installing ||
-    (includePreferenceState && (preferenceSaving.value || preferenceRefreshPending.value))
+    state.savingPreference ||
+    managementStore.isExecutingAddonUpdate(task.itemType, task.folderName)
   )
+}
+
+function skunkChannelOptions(state: TaskUiState) {
+  const choices = state.skunkChannels
+  if (!choices) return []
+  const source = state.plan?.activeChannel
+  // When Main has no depot yet, SkunkCrafts can serve a public channel while still following Main.
+  const mainLabel =
+    choices.selected === 'stable' && source && choices.channels.includes(source)
+      ? `${choices.mainLabel} (${source})`
+      : choices.mainLabel
+  return [
+    { value: 'stable', label: mainLabel },
+    ...choices.channels.map((name) => ({ value: name, label: name })),
+  ]
+}
+
+function changelogSections(plan: AddonUpdatePlan | null) {
+  const blocks = plan?.notes?.changelog?.trim().split(/\r?\n\s*\r?\n/) ?? []
+  const installed = blocks.findIndex(
+    (block) => block.split(/\r?\n/, 1)[0]?.trim() === plan?.localVersion,
+  )
+  return blocks.map((text, index) => ({
+    text:
+      index === installed
+        ? text.replace(/^[^\r\n]+/, (version) => version + ' (' + t('home.installed') + ')')
+        : text,
+    newer: installed > index,
+  }))
 }
 
 function isCancelledError(error: unknown): boolean {
@@ -446,28 +572,53 @@ function isCancelledError(error: unknown): boolean {
 
 async function loadPlanForTask(task: AddonUpdateDrawerTask, force = false) {
   const key = taskKeyOf(task)
+  if (!isCurrent() || !taskKeySet.value.has(key)) return
   const state = ensureTaskState(key)
   if (state.loadingPlan) return
   if (state.plan && !force) return
 
+  const revision = state.planRevision
+  const currentPlan = () => isCurrentTask(task, state) && state.planRevision === revision
   state.loadingPlan = true
   state.planError = ''
   state.status = state.status === 'installing' ? 'installing' : 'planning'
 
   try {
     const plan = await managementStore.buildAddonUpdatePlan(task.itemType, task.folderName)
+    if (!currentPlan()) return
     state.plan = plan
-    if (!planNeedsAction(plan) && !plan.remoteLocked) {
+    state.skunkChannels = plan.skunkChannels
+    state.legacyBetaEnabled = plan.hasBetaConfig ? !!plan.legacyBetaEnabled : undefined
+    if (planStatus(plan) === 'current' && !plan.remoteLocked) {
       state.progress = 100
       state.status = 'completed'
     } else if (state.status !== 'installing') {
       state.status = 'idle'
     }
   } catch (e) {
+    if (!currentPlan()) return
+    state.plan = null
     state.planError = String(e)
     state.status = 'failed'
+    if (!state.skunkChannels && state.legacyBetaEnabled === undefined) {
+      // Local choices are still available when the current depot cannot build a plan.
+      const choices = await managementStore
+        .getSkunkChannelChoices(task.itemType, task.folderName)
+        .catch(() => null)
+      if (currentPlan()) state.skunkChannels = choices ?? undefined
+    }
   } finally {
     state.loadingPlan = false
+    // A setting or patch may change while the old preview is reading files.
+    // Wait for that read to finish before building one preview for the latest choices.
+    if (
+      isCurrentTask(task, state) &&
+      revision !== state.planRevision &&
+      props.show &&
+      !state.installing
+    ) {
+      void loadPlanForTask(task, true)
+    }
   }
 }
 
@@ -485,16 +636,69 @@ function toggleTaskDetails(task: AddonUpdateDrawerTask) {
   }
 }
 
+async function handleInstallError(task: AddonUpdateDrawerTask, state: TaskUiState, error: unknown) {
+  state.installing = false
+  state.speedBytes = 0
+  if (isCancelledError(error)) {
+    state.status = 'cancelled'
+    return
+  }
+  state.status = 'failed'
+  const message = String(error)
+  const channelChanged =
+    message === 'SkunkCrafts update channel changed. Review the new plan before updating.'
+  state.planError = channelChanged ? t('management.skunkChannelChanged') : message
+  if (!isCurrent()) return
+  toast.error(t('management.updateFailed') + ': ' + state.planError)
+  if (channelChanged) await loadPlanForTask(task, true)
+}
+
+function resolveRunningChoice(key: string, choice?: RunningChoice) {
+  const resolve = runningChoices.get(key)
+  runningChoices.delete(key)
+  resolve?.(choice)
+}
+
+async function executeWithRunningChoice(
+  task: AddonUpdateDrawerTask,
+  options: Partial<AddonUpdateOptions>,
+) {
+  try {
+    return await managementStore.executeAddonUpdate(task.itemType, task.folderName, options)
+  } catch (error) {
+    if (!String(error).includes('SKUNK_XPLANE_RUNNING')) throw error
+  }
+  const key = taskKeyOf(task)
+  if (!isCurrent() || !props.show || !taskKeySet.value.has(key)) throw new Error('Update cancelled')
+  const state = stateFor(task)
+  state.runningPrompt = true
+  state.installing = true
+  state.status = 'installing'
+  const action = await new Promise<RunningChoice>((resolve) => runningChoices.set(key, resolve))
+  state.runningPrompt = false
+  if (!action || !isCurrent() || !taskKeySet.value.has(key)) throw new Error('Update cancelled')
+  state.waitingForSimulator = action === 'wait'
+  try {
+    return await managementStore.executeAddonUpdate(task.itemType, task.folderName, {
+      ...options,
+      runningAction: action,
+    })
+  } finally {
+    state.waitingForSimulator = false
+  }
+}
+
 async function startUpdate(task: AddonUpdateDrawerTask) {
+  if (!isCurrent()) return
   const key = taskKeyOf(task)
   const state = ensureTaskState(key)
-  if (state.loadingPlan || state.installing) return
+  if (taskUpdateOptionsDisabled(task)) return
 
   if (!state.plan) {
     await loadPlanForTask(task, false)
   }
 
-  if (!state.plan) return
+  if (!isCurrentTask(task, state) || !state.plan || taskUpdateOptionsDisabled(task)) return
   if (state.plan.remoteLocked) {
     toast.warning(t('management.remoteLocked'))
     return
@@ -505,7 +709,7 @@ async function startUpdate(task: AddonUpdateDrawerTask) {
     return
   }
 
-  if (!planNeedsAction(state.plan)) {
+  if (planStatus(state.plan) === 'current') {
     state.progress = 100
     state.status = 'completed'
     toast.info(t('management.updateUpToDate'))
@@ -520,13 +724,15 @@ async function startUpdate(task: AddonUpdateDrawerTask) {
   state.message = ''
 
   try {
-    const result = await managementStore.executeAddonUpdate(task.itemType, task.folderName, {
+    const result = await executeWithRunningChoice(task, {
+      expectedSkunkModule: state.plan.provider === 'manifest' ? state.plan.remoteModule : undefined,
       ...(isZiboMajorCleanPlan(state.plan) && {
         freshInstall: true,
         preserveLiveries: state.ziboPreserveLiveries,
         preserveConfigFiles: state.ziboPreserveConfigFiles,
       }),
     })
+    if (!isCurrent()) return
     state.progress = 100
     state.installing = false
     state.status = 'completed'
@@ -540,21 +746,18 @@ async function startUpdate(task: AddonUpdateDrawerTask) {
     emit('updated')
     await loadPlanForTask(task, true)
   } catch (e) {
-    state.installing = false
-    state.speedBytes = 0
-    if (isCancelledError(e)) {
-      state.status = 'cancelled'
-      return
-    }
-    state.status = 'failed'
-    state.planError = String(e)
-    toast.error(t('management.updateFailed') + ': ' + String(e))
+    await handleInstallError(task, state, e)
   }
 }
 
 async function cancelTask(task: AddonUpdateDrawerTask) {
+  if (!isCurrent()) return
   const key = taskKeyOf(task)
   const state = ensureTaskState(key)
+  if (runningChoices.has(key)) {
+    resolveRunningChoice(key)
+    return
+  }
   try {
     await invoke('cancel_installation')
   } catch {
@@ -576,13 +779,15 @@ function cancelFreshInstall() {
 }
 
 async function confirmFreshInstall() {
+  if (!isCurrent() || !props.show) return
   const task = freshInstallDialogTask.value
   if (!task) return
   freshInstallDialogTask.value = null
 
   const key = taskKeyOf(task)
   const state = ensureTaskState(key)
-  if (state.installing) return
+  const plan = state.plan
+  if (!plan || taskUpdateOptionsDisabled(task) || plan.remoteLocked) return
 
   state.installing = true
   state.status = 'installing'
@@ -593,13 +798,15 @@ async function confirmFreshInstall() {
 
   try {
     const isAircraft = task.itemType === 'aircraft'
-    const result = await managementStore.executeAddonUpdate(task.itemType, task.folderName, {
+    const result = await executeWithRunningChoice(task, {
       freshInstall: true,
+      expectedSkunkModule: plan.provider === 'manifest' ? plan.remoteModule : undefined,
       ...(isAircraft && {
         preserveLiveries: freshInstallPreserveLiveries.value,
         preserveConfigFiles: freshInstallPreserveConfigFiles.value,
       }),
     })
+    if (!isCurrent()) return
     state.progress = 100
     state.installing = false
     state.status = 'completed'
@@ -613,14 +820,7 @@ async function confirmFreshInstall() {
     emit('updated')
     await loadPlanForTask(task, true)
   } catch (e) {
-    state.installing = false
-    if (String(e).toLowerCase().includes('cancelled')) {
-      state.status = 'cancelled'
-      return
-    }
-    state.status = 'failed'
-    state.planError = String(e)
-    toast.error(t('management.updateFailed') + ': ' + String(e))
+    await handleInstallError(task, state, e)
   }
 }
 
@@ -653,6 +853,7 @@ function applyAddonProgressEvent(event: AddonUpdateProgressEvent) {
     if (status === 'started' || status === 'in_progress' || status === 'running') {
       state.installing = true
       state.status = 'installing'
+      state.waitingForSimulator = false
       state.progress = Math.max(state.progress, totalBytes > 0 && processedBytes <= 0 ? 0 : percent)
       const nextSpeed = Math.max(0, Number(event.speedBytesPerSec || 0))
       state.speedBytes =
@@ -685,16 +886,23 @@ onMounted(async () => {
   unlistenAddonUpdateProgress = await listen<AddonUpdateProgressEvent>(
     'addon-update-progress',
     (event) => {
-      if (!props.show) return
-      if (!event.payload) return
-      applyAddonProgressEvent(event.payload)
+      const progress = event.payload
+      if (!isCurrent() || !props.show || !progress || progress.xplanePath !== installation.path)
+        return
+      if (progress.rootGeneration !== generation) return
+      applyAddonProgressEvent(progress)
     },
   )
+  if (!isCurrent()) {
+    unlistenAddonUpdateProgress?.()
+    unlistenAddonUpdateProgress = null
+  }
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  for (const key of runningChoices.keys()) resolveRunningChoice(key)
   stopResize()
-  clearPreferenceRefreshTimer()
   if (unlistenAddonUpdateProgress) {
     unlistenAddonUpdateProgress()
     unlistenAddonUpdateProgress = null
@@ -713,6 +921,33 @@ watch(
 )
 
 watch(
+  () => managementStore.lastAircraftPatchChange,
+  (change) => {
+    if (!change || !isCurrent()) return
+    for (const task of taskCards.value) {
+      if (patchChangeAffectsProduct(task.itemType, task.folderName, change.folderName)) {
+        invalidateTaskPlan(task)
+      }
+    }
+  },
+  { flush: 'sync' },
+)
+
+watch(
+  () => managementStore.lastAddonDownloadChange,
+  (change) => {
+    if (!change || !isCurrent()) return
+    const changedKey = addonDownloadItemKey(installation.path, change.itemType, change.folderName)
+    for (const task of taskCards.value) {
+      if (addonDownloadItemKey(installation.path, task.itemType, task.folderName) === changedKey) {
+        invalidateTaskPlan(task)
+      }
+    }
+  },
+  { flush: 'sync' },
+)
+
+watch(
   () => props.activeTaskKey,
   (key) => {
     if (!key) return
@@ -726,14 +961,13 @@ watch(
   () => props.show,
   (open) => {
     if (!open) {
+      for (const key of runningChoices.keys()) resolveRunningChoice(key)
       stopResize()
-      preferenceRefreshPending.value = false
-      clearPreferenceRefreshTimer()
+      cancelFreshInstall()
       return
     }
     resetSheetHeight()
     syncTaskStates()
-    void managementStore.loadAddonUpdateOptions()
     primePlansForVisibleTasks()
   },
 )
@@ -742,10 +976,9 @@ watch(
 <template>
   <Teleport to="body">
     <Transition name="drawer-overlay">
-      <div v-if="show" class="fixed inset-0 z-[120] pointer-events-none">
+      <div v-if="show" ref="drawerOverlay" class="fixed inset-0 z-[120] pointer-events-none">
         <div class="absolute inset-x-0 bottom-0 px-2 pb-2 sm:px-4 sm:pb-4 pointer-events-none">
           <div
-            ref="drawerShellRef"
             class="drawer-shell mx-auto w-full max-w-5xl pointer-events-auto rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/95 shadow-2xl overflow-hidden flex flex-col transition-[height] duration-200 ease-out"
             :style="{ height: `${effectiveSheetHeight}px` }"
           >
@@ -800,7 +1033,14 @@ watch(
                         <p
                           class="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate"
                         >
-                          {{ task.displayName || task.folderName }}
+                          {{ taskTitle(task) }}
+                        </p>
+                        <p
+                          v-if="repeatedTitles.has(taskTitle(task).trim().toLowerCase())"
+                          :title="task.folderName"
+                          class="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-300"
+                        >
+                          {{ t(taskTypeLabels[task.itemType]) }} · <bdi>{{ task.folderName }}</bdi>
                         </p>
                         <p class="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
                           {{ t('management.currentVersionLabel') }}
@@ -809,7 +1049,7 @@ watch(
                           </span>
                           <span
                             :class="
-                              taskHasUpdate(task, stateFor(task))
+                              hasVersionChange(task, stateFor(task))
                                 ? 'text-slate-500 dark:text-slate-400'
                                 : 'text-emerald-600 dark:text-emerald-400'
                             "
@@ -839,12 +1079,7 @@ watch(
                             stateFor(task).plan?.provider !== 'zibo'
                           "
                           class="px-3 py-1.5 rounded-lg text-xs text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50"
-                          :disabled="
-                            stateFor(task).loadingPlan ||
-                            stateFor(task).installing ||
-                            preferenceSaving ||
-                            preferenceRefreshPending
-                          "
+                          :disabled="taskUpdateOptionsDisabled(task)"
                           @click.stop="showFreshInstallDialog(task)"
                         >
                           {{ t('management.freshInstallToggle') }}
@@ -863,21 +1098,20 @@ watch(
                           v-if="
                             !stateFor(task).loadingPlan &&
                             !stateFor(task).plan?.manualDownloadUrl &&
-                            (!stateFor(task).plan || planNeedsAction(stateFor(task).plan))
+                            (!stateFor(task).plan || planStatus(stateFor(task).plan) !== 'current')
                           "
                           class="px-3 py-1.5 rounded-lg text-xs text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50"
-                          :disabled="
-                            stateFor(task).loadingPlan ||
-                            stateFor(task).installing ||
-                            preferenceSaving ||
-                            preferenceRefreshPending
-                          "
+                          :disabled="taskUpdateOptionsDisabled(task)"
                           @click.stop="startUpdate(task)"
                         >
                           {{
                             stateFor(task).installing
                               ? t('management.updating')
-                              : t('management.startUpdate')
+                              : t(
+                                  planStatus(stateFor(task).plan) === 'repair'
+                                    ? 'management.startRepair'
+                                    : 'management.startUpdate',
+                                )
                           }}
                         </button>
                       </div>
@@ -906,6 +1140,39 @@ watch(
                       </span>
                     </div>
                   </button>
+
+                  <div
+                    v-if="stateFor(task).runningPrompt"
+                    class="p-3 text-sm bg-amber-50 dark:bg-amber-950"
+                    role="group"
+                    :aria-label="t('management.skunkRunning')"
+                  >
+                    <p>{{ t('management.skunkRunning') }}</p>
+                    <div class="mt-2 flex flex-wrap gap-3">
+                      <button
+                        class="font-semibold text-sky-700 dark:text-sky-300"
+                        @click="resolveRunningChoice(taskKeyOf(task), 'wait')"
+                      >
+                        {{ t('management.skunkWhenClosed') }}
+                      </button>
+                      <button
+                        class="text-amber-700 dark:text-amber-300"
+                        @click="resolveRunningChoice(taskKeyOf(task), 'force')"
+                      >
+                        {{ t('management.skunkUpdateAnyway') }}
+                      </button>
+                      <button @click="resolveRunningChoice(taskKeyOf(task))">
+                        {{ t('common.cancel') }}
+                      </button>
+                    </div>
+                  </div>
+                  <p
+                    v-else-if="stateFor(task).waitingForSimulator"
+                    role="status"
+                    class="p-3 text-sm"
+                  >
+                    {{ t('management.skunkWaiting') }}
+                  </p>
 
                   <Transition name="task-detail">
                     <div
@@ -949,11 +1216,21 @@ watch(
                         </p>
                       </div>
 
-                      <div v-else-if="stateFor(task).plan" class="mt-2 space-y-3">
+                      <div
+                        v-if="
+                          !stateFor(task).loadingPlan &&
+                          (stateFor(task).plan ||
+                            stateFor(task).skunkChannels ||
+                            stateFor(task).legacyBetaEnabled !== undefined ||
+                            showsPatchProtection(task))
+                        "
+                        class="mt-2 space-y-3"
+                      >
                         <div
                           class="grid gap-2 text-xs [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))]"
                         >
                           <div
+                            v-if="stateFor(task).plan"
                             class="min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 p-2"
                           >
                             <p class="text-[12px] font-medium text-slate-500 dark:text-slate-400">
@@ -961,24 +1238,13 @@ watch(
                             </p>
                             <p
                               class="mt-1.5 text-sm leading-5"
-                              :class="
-                                planNeedsAction(stateFor(task).plan)
-                                  ? stateFor(task).plan?.hasUpdate
-                                    ? 'text-slate-800 dark:text-slate-100'
-                                    : 'text-amber-600 dark:text-amber-300 font-semibold'
-                                  : 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                              "
+                              :class="installInfo[planStatus(stateFor(task).plan)].color"
                             >
-                              {{
-                                planNeedsAction(stateFor(task).plan)
-                                  ? stateFor(task).plan?.hasUpdate
-                                    ? t('management.updateAvailablePanel')
-                                    : t('management.repairRequired')
-                                  : t('management.updateUpToDate')
-                              }}
+                              {{ t(installInfo[planStatus(stateFor(task).plan)].label) }}
                             </p>
                           </div>
                           <div
+                            v-if="stateFor(task).plan"
                             class="min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 p-2"
                           >
                             <p class="text-[12px] font-medium text-slate-500 dark:text-slate-400">
@@ -992,8 +1258,58 @@ watch(
                           </div>
                           <div
                             v-if="
-                              stateFor(task).plan?.provider !== 'zibo' &&
-                              (task.itemType === 'aircraft' || stateFor(task).plan?.hasBetaConfig)
+                              stateFor(task).skunkChannels || stateFor(task).plan?.activeChannel
+                            "
+                            class="min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 p-2"
+                          >
+                            <p class="text-[12px] font-medium text-slate-500 dark:text-slate-400">
+                              {{ t('management.skunkChannel') }}
+                            </p>
+                            <SelectDropdown
+                              v-if="
+                                stateFor(task).skunkChannels &&
+                                (stateFor(task).skunkChannels?.channels.length ||
+                                  !stateFor(task).skunkChannels?.selected)
+                              "
+                              :aria-label="t('management.skunkChannel')"
+                              :model-value="stateFor(task).skunkChannels?.selected ?? ''"
+                              :options="skunkChannelOptions(stateFor(task))"
+                              :disabled="taskUpdateOptionsDisabled(task)"
+                              class="mt-1.5"
+                              :popup-target="drawerOverlay"
+                              @update:model-value="setTaskChannel(task, $event)"
+                            >
+                              <template #marker="{ value }">
+                                <span
+                                  v-if="value"
+                                  aria-hidden="true"
+                                  class="ms-0.5 size-1.5 shrink-0 rounded-full ring-2"
+                                  :class="
+                                    value === 'stable'
+                                      ? 'bg-sky-500 ring-sky-500/15 dark:bg-sky-400'
+                                      : 'bg-amber-500 ring-amber-500/15 dark:bg-amber-400'
+                                  "
+                                />
+                              </template>
+                            </SelectDropdown>
+                            <p
+                              v-else
+                              class="mt-1.5 break-words text-sm leading-5 font-semibold text-slate-800 dark:text-slate-100"
+                            >
+                              {{
+                                stateFor(task).plan?.activeChannel ||
+                                stateFor(task).skunkChannels?.mainLabel
+                              }}
+                            </p>
+                          </div>
+                          <div
+                            v-if="
+                              stateFor(task).plan?.provider === 'manifest' ||
+                              showsPatchProtection(task) ||
+                              stateFor(task).legacyBetaEnabled !== undefined ||
+                              (stateFor(task).plan &&
+                                stateFor(task).plan?.provider !== 'zibo' &&
+                                task.itemType === 'aircraft')
                             "
                             class="min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-gradient-to-br from-slate-50 to-white dark:from-slate-800/70 dark:to-slate-900/50 p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-none"
                           >
@@ -1002,7 +1318,7 @@ watch(
                             </p>
                             <div class="mt-2 space-y-2">
                               <label
-                                v-if="stateFor(task).plan?.hasBetaConfig"
+                                v-if="stateFor(task).legacyBetaEnabled !== undefined"
                                 class="group flex items-center gap-2.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white/85 dark:bg-slate-900/45 px-2.5 py-2 text-[12px] text-slate-700 dark:text-slate-300"
                                 :class="
                                   taskUpdateOptionsDisabled(task)
@@ -1013,53 +1329,56 @@ watch(
                                 <input
                                   type="checkbox"
                                   class="peer sr-only"
-                                  :checked="
-                                    managementStore.isAddonUpdateBetaEnabled(
-                                      task.itemType,
-                                      task.folderName,
-                                    )
-                                  "
+                                  :checked="stateFor(task).legacyBetaEnabled"
                                   :disabled="taskUpdateOptionsDisabled(task)"
-                                  @change="
-                                    setTaskBetaPreference(
-                                      task,
-                                      ($event.target as HTMLInputElement).checked,
-                                    )
-                                  "
+                                  @change="setTaskBetaPreference(task, $event)"
                                 />
                                 <span
                                   class="relative h-5 w-9 shrink-0 rounded-full border border-slate-300 bg-slate-200 transition-colors duration-200 dark:border-slate-600 dark:bg-slate-700 after:absolute after:left-[2px] after:top-[2px] after:h-3.5 after:w-3.5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:duration-200 peer-checked:border-emerald-500 peer-checked:bg-emerald-500 peer-checked:after:translate-x-4 peer-disabled:opacity-60"
                                 ></span>
                                 <span class="font-semibold">{{ t('management.useBeta') }}</span>
                               </label>
-                              <label
-                                v-if="task.itemType === 'aircraft'"
+                              <div
+                                v-for="option in downloadPreferences(task)"
+                                :key="option.key"
                                 class="group flex items-center gap-2.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white/85 dark:bg-slate-900/45 px-2.5 py-2 text-[12px] text-slate-700 dark:text-slate-300"
                                 :class="
                                   taskUpdateOptionsDisabled(task)
                                     ? 'cursor-not-allowed opacity-60'
-                                    : 'cursor-pointer transition-all hover:border-emerald-300/70 dark:hover:border-emerald-600/60'
+                                    : 'transition-all hover:border-emerald-300/70 dark:hover:border-emerald-600/60'
                                 "
                               >
-                                <input
-                                  type="checkbox"
-                                  class="peer sr-only"
-                                  :checked="managementStore.addonUpdateOptions.includeLiveries"
-                                  :disabled="taskUpdateOptionsDisabled(task)"
-                                  @change="
-                                    setPreference(
-                                      'includeLiveries',
-                                      ($event.target as HTMLInputElement).checked,
-                                    )
-                                  "
+                                <label
+                                  class="flex min-w-0 flex-1 items-center gap-2.5"
+                                  :class="{
+                                    'cursor-pointer': !taskUpdateOptionsDisabled(task),
+                                  }"
+                                >
+                                  <ToggleSwitch
+                                    :model-value="option.checked"
+                                    :aria-label="t(option.label)"
+                                    :aria-describedby="
+                                      option.key === 'preserveInstalledPatches'
+                                        ? patchHelpId(task)
+                                        : undefined
+                                    "
+                                    active-class="bg-emerald-500"
+                                    inactive-class="bg-slate-300 dark:bg-slate-600"
+                                    :disabled="taskUpdateOptionsDisabled(task)"
+                                    @update:model-value="
+                                      setDownloadPreference(task, option.key, $event)
+                                    "
+                                  />
+                                  <span class="font-semibold">{{ t(option.label) }}</span>
+                                </label>
+                                <HelpTooltip
+                                  v-if="option.key === 'preserveInstalledPatches'"
+                                  :id="patchHelpId(task)"
+                                  :target="drawerOverlay"
+                                  :label="t('common.info')"
+                                  :text="t('skunk.preserveInstalledPatchesHelp')"
                                 />
-                                <span
-                                  class="relative h-5 w-9 shrink-0 rounded-full border border-slate-300 bg-slate-200 transition-colors duration-200 dark:border-slate-600 dark:bg-slate-700 after:absolute after:left-[2px] after:top-[2px] after:h-3.5 after:w-3.5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:duration-200 peer-checked:border-emerald-500 peer-checked:bg-emerald-500 peer-checked:after:translate-x-4 peer-disabled:opacity-60"
-                                ></span>
-                                <span class="font-semibold">{{
-                                  t('management.includeLiveries')
-                                }}</span>
-                              </label>
+                              </div>
                             </div>
                           </div>
                           <div
@@ -1076,7 +1395,7 @@ watch(
                               <label
                                 class="group flex items-center gap-2.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white/85 dark:bg-slate-900/45 px-2.5 py-2 text-[12px] text-slate-700 dark:text-slate-300"
                                 :class="
-                                  taskUpdateOptionsDisabled(task, false)
+                                  taskUpdateOptionsDisabled(task)
                                     ? 'cursor-not-allowed opacity-60'
                                     : 'cursor-pointer transition-all hover:border-emerald-300/70 dark:hover:border-emerald-600/60'
                                 "
@@ -1085,7 +1404,7 @@ watch(
                                   type="checkbox"
                                   class="peer sr-only"
                                   :checked="stateFor(task).ziboPreserveLiveries"
-                                  :disabled="taskUpdateOptionsDisabled(task, false)"
+                                  :disabled="taskUpdateOptionsDisabled(task)"
                                   @change="
                                     stateFor(task).ziboPreserveLiveries = (
                                       $event.target as HTMLInputElement
@@ -1102,7 +1421,7 @@ watch(
                               <label
                                 class="group flex items-center gap-2.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white/85 dark:bg-slate-900/45 px-2.5 py-2 text-[12px] text-slate-700 dark:text-slate-300"
                                 :class="
-                                  taskUpdateOptionsDisabled(task, false)
+                                  taskUpdateOptionsDisabled(task)
                                     ? 'cursor-not-allowed opacity-60'
                                     : 'cursor-pointer transition-all hover:border-emerald-300/70 dark:hover:border-emerald-600/60'
                                 "
@@ -1111,7 +1430,7 @@ watch(
                                   type="checkbox"
                                   class="peer sr-only"
                                   :checked="stateFor(task).ziboPreserveConfigFiles"
-                                  :disabled="taskUpdateOptionsDisabled(task, false)"
+                                  :disabled="taskUpdateOptionsDisabled(task)"
                                   @change="
                                     stateFor(task).ziboPreserveConfigFiles = (
                                       $event.target as HTMLInputElement
@@ -1150,7 +1469,57 @@ watch(
                           </button>
                         </div>
 
-                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                        <details
+                          v-if="stateFor(task).plan?.notes?.changelog"
+                          class="rounded-md border border-slate-200 p-2 dark:border-slate-700"
+                        >
+                          <summary class="cursor-pointer text-xs font-semibold">
+                            {{ t('management.skunkChangelog') }}
+                          </summary>
+                          <pre
+                            v-for="(section, index) in changelogSections(stateFor(task).plan)"
+                            :key="index"
+                            class="mt-2 whitespace-pre-wrap break-words font-mono text-xs"
+                            :class="{ 'text-sky-700 dark:text-sky-300': section.newer }"
+                            >{{ section.text }}</pre
+                          >
+                        </details>
+                        <details
+                          v-if="stateFor(task).plan?.notes?.readme"
+                          class="rounded-md border border-slate-200 p-2 dark:border-slate-700"
+                        >
+                          <summary class="cursor-pointer text-xs font-semibold">
+                            {{ t('management.skunkReadme') }}
+                          </summary>
+                          <pre class="mt-2 whitespace-pre-wrap break-words font-mono text-xs">{{
+                            stateFor(task).plan?.notes?.readme
+                          }}</pre>
+                        </details>
+
+                        <div
+                          v-if="
+                            stateFor(task).plan?.ignoredFiles?.length ||
+                            stateFor(task).plan?.addFiles?.length ||
+                            stateFor(task).plan?.replaceFiles?.length ||
+                            stateFor(task).plan?.deleteFiles?.length
+                          "
+                          class="grid grid-cols-1 lg:grid-cols-2 gap-2"
+                        >
+                          <details
+                            v-if="stateFor(task).plan?.ignoredFiles?.length"
+                            class="rounded-lg border border-slate-200 p-2 text-xs dark:border-slate-700"
+                          >
+                            <summary class="cursor-pointer font-semibold">
+                              {{ t('management.filesToSkip') }} ({{
+                                stateFor(task).plan?.ignoredFiles?.length
+                              }})
+                            </summary>
+                            <ul class="mt-1 max-h-32 overflow-auto font-mono">
+                              <li v-for="file in stateFor(task).plan?.ignoredFiles" :key="file">
+                                {{ file }}
+                              </li>
+                            </ul>
+                          </details>
                           <div
                             v-if="(stateFor(task).plan?.addFiles?.length || 0) > 0"
                             class="rounded-lg border border-slate-200 dark:border-slate-700 p-2"
@@ -1227,6 +1596,7 @@ watch(
 
                         <p
                           v-if="
+                            stateFor(task).plan &&
                             stateFor(task).plan?.provider !== 'zibo' &&
                             (stateFor(task).plan?.addFiles?.length || 0) === 0 &&
                             (stateFor(task).plan?.replaceFiles?.length || 0) === 0 &&
@@ -1238,7 +1608,14 @@ watch(
                         </p>
                       </div>
 
-                      <p v-else class="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                      <p
+                        v-if="
+                          !stateFor(task).loadingPlan &&
+                          !stateFor(task).planError &&
+                          !stateFor(task).plan
+                        "
+                        class="mt-2 text-xs text-slate-500 dark:text-slate-400"
+                      >
                         {{ t('management.noPlanYet') }}
                       </p>
                     </div>
@@ -1267,9 +1644,11 @@ watch(
           </h3>
           <p class="mt-2 text-sm text-slate-600 dark:text-slate-400">
             {{
-              freshInstallDialogTask?.itemType === 'aircraft'
-                ? t('management.freshInstallDialogMessage')
-                : t('management.freshInstallDialogMessageGeneric')
+              stateFor(freshInstallDialogTask).plan?.provider === 'manifest'
+                ? t('management.skunkReinstall')
+                : freshInstallDialogTask?.itemType === 'aircraft'
+                  ? t('management.freshInstallDialogMessage')
+                  : t('management.freshInstallDialogMessageGeneric')
             }}
           </p>
 
@@ -1295,7 +1674,12 @@ watch(
               <span
                 class="relative h-5 w-9 shrink-0 rounded-full border border-slate-300 bg-slate-200 transition-colors duration-200 dark:border-slate-600 dark:bg-slate-700 after:absolute after:left-[2px] after:top-[2px] after:h-3.5 after:w-3.5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:duration-200 peer-checked:border-amber-500 peer-checked:bg-amber-500 peer-checked:after:translate-x-4"
               ></span>
-              <span class="font-medium">{{ t('management.preserveConfigFiles') }}</span>
+              <span class="font-medium"
+                >{{ t('management.preserveConfigFiles')
+                }}<template v-if="stateFor(freshInstallDialogTask).plan?.provider === 'manifest'">
+                  (*_prefs.txt)</template
+                ></span
+              >
             </label>
           </div>
 

@@ -43,7 +43,7 @@ pub async fn is_schema_compatible(conn: &DatabaseConnection) -> Result<bool, Api
     Ok(count >= 2)
 }
 
-/// Drop all managed tables and re-run migrations on the existing connection.
+/// Recreate the scenery index while preserving the user's saved presets.
 /// Used to recover from an incompatible schema without restarting the process.
 pub async fn reset_schema(conn: &DatabaseConnection) -> Result<(), ApiError> {
     // Disable FK constraints so we can drop in any order.
@@ -61,7 +61,6 @@ pub async fn reset_schema(conn: &DatabaseConnection) -> Result<(), ApiError> {
         "index_metadata",
         "scenery_packages",
         "activity_log",
-        "addon_presets",
         "gateway_installs",
         "schema_version",   // legacy rusqlite version table
         "seaql_migrations", // reset migration tracking so migration 001 re-runs

@@ -2186,15 +2186,22 @@ pub async fn build_update_plan(
             .install_mode
             .as_ref()
             .map(|mode| mode.as_plan_value().to_string()),
+        notes: None,
+        product_name: None,
+        livery_updates: None,
         remote_locked: false,
         has_update: context.has_update,
         estimated_download_bytes: context.estimated_download_bytes,
         add_files: Vec::new(),
         replace_files: Vec::new(),
         delete_files: Vec::new(),
+        ignored_files: Vec::new(),
         skip_files: Vec::new(),
         warnings: context.warnings,
         has_beta_config: false,
+        active_channel: None,
+        skunk_channels: None,
+        legacy_beta_enabled: false,
     };
 
     emit_progress_event(
@@ -4157,18 +4164,9 @@ mod tests {
     #[test]
     fn full_package_download_mode_follows_settings() {
         let disabled = AddonUpdateOptions {
-            use_beta: false,
-            include_liveries: false,
-            apply_blacklist: false,
-            rollback_on_failure: false,
-            parallel_downloads: None,
-            channel: None,
-            fresh_install: false,
-            preserve_liveries: false,
-            preserve_config_files: false,
             chunked_download_enabled: Some(false),
             threads_per_task: Some(8),
-            total_threads: None,
+            ..Default::default()
         };
         assert!(matches!(
             zibo_full_package_download_mode(&disabled),

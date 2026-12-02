@@ -7,3 +7,23 @@ export function isDrawerUpdatable(item: { updateUrl?: string; updateProvider?: s
   const value = (item.updateUrl || '').trim().toLowerCase()
   return !!value && !value.startsWith('x-updater:')
 }
+
+export function isBatchUpdateCandidate(
+  item: {
+    updateUrl?: string
+    updateProvider?: string
+    latestVersion?: string
+    hasUpdate: boolean
+    cfgDisabled?: boolean
+    updateCheckFailed?: boolean
+  },
+  locked: boolean,
+): boolean {
+  return (
+    isDrawerUpdatable(item) &&
+    !locked &&
+    !item.cfgDisabled &&
+    !item.updateCheckFailed &&
+    (item.hasUpdate || !item.latestVersion)
+  )
+}

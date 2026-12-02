@@ -29,26 +29,27 @@
 
     <div class="min-h-0 flex-1 overflow-y-auto pb-4 pr-1">
       <section v-show="activeGroup === 'xplane'" id="settings-xplane" :class="panel">
-          <XplaneDirectoryForm />
-          <CollapsibleSection :title="t('settingsPanels.advanced')">
-            <label
-              for="launch-args"
-              class="block text-sm font-medium text-gray-900 dark:text-gray-100"
-            >
-              {{ t('settings.xplaneLaunchArgs') }}
-            </label>
-            <input
-              id="launch-args"
-              v-model="launchArgsInput"
-              type="text"
-              :class="inputStyle"
-              :placeholder="t('settings.xplaneLaunchArgsPlaceholder')"
-              aria-describedby="launch-args-help"
-              @blur="handleLaunchArgsBlur"
-              @keydown.enter.prevent="handleLaunchArgsBlur"
-            />
-            <p id="launch-args-help" :class="helpStyle">{{ t('settings.xplaneLaunchArgsDesc') }}</p>
-          </CollapsibleSection>
+        <XplaneDirectoryForm />
+        <CollapsibleSection :title="t('settingsPanels.advanced')">
+          <label
+            for="launch-args"
+            class="block text-sm font-medium text-gray-900 dark:text-gray-100"
+          >
+            {{ t('settings.xplaneLaunchArgs') }}
+          </label>
+          <input
+            id="launch-args"
+            v-model="launchArgsInput"
+            type="text"
+            :class="inputStyle"
+            :placeholder="t('settings.xplaneLaunchArgsPlaceholder')"
+            aria-describedby="launch-args-help"
+            :disabled="!store.xplanePath || store.xplaneLaunchArgsLoading"
+            @blur="handleLaunchArgsBlur"
+            @keydown.enter.prevent="handleLaunchArgsBlur"
+          />
+          <p id="launch-args-help" :class="helpStyle">{{ t('settings.xplaneLaunchArgsDesc') }}</p>
+        </CollapsibleSection>
       </section>
 
       <section v-show="activeGroup === 'installation'" id="settings-installation" :class="panel">
@@ -315,6 +316,21 @@
                 />
               </div>
             </label>
+            <label class="block text-sm font-medium text-gray-900 dark:text-gray-100">
+              {{ t('skunk.crcWorkers') }}
+              <div class="mt-1">
+                <SelectDropdown
+                  :model-value="managementStore.addonUpdateOptions.crcWorkers ?? 0"
+                  :options="[{ value: 0, label: t('csl.default') }, ...downloadLimitOptions(32)]"
+                  :aria-label="t('skunk.crcWorkers')"
+                  @update:model-value="
+                    managementStore.setAddonUpdateOptions({
+                      crcWorkers: Number($event) || undefined,
+                    })
+                  "
+                />
+              </div>
+            </label>
           </div>
           <p class="mt-3" :class="helpStyle">{{ t('settings.chunkedDownloadNote') }}</p>
         </CollapsibleSection>
@@ -391,8 +407,11 @@
           />
           <div>
             <h2 :class="sectionTitle">XFast Manager</h2>
+            <p class="text-sm font-medium text-gray-700 dark:text-gray-200">
+              {{ t('common.developedBy', { publisher: APP_PUBLISHER }) }}
+            </p>
             <p :class="helpStyle">
-              <span v-if="appVersion">v{{ appVersion }} · </span>© 2026 3370Tech
+              <span v-if="appVersion">v{{ appVersion }} · </span>© 2026 {{ APP_PUBLISHER }}
             </p>
           </div>
         </div>
@@ -418,7 +437,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import CollapsibleSection from '@/components/CollapsibleSection.vue'
@@ -426,6 +445,7 @@ import FlightPlanImportPreference from '@/components/FlightPlanImportPreference.
 import SelectDropdown from '@/components/SelectDropdown.vue'
 import SettingToggle from '@/components/SettingToggle.vue'
 import XplaneDirectoryForm from '@/components/XplaneDirectoryForm.vue'
+import { APP_PUBLISHER } from '@/constants/appPublisher'
 import { logger, logDebug, logError } from '@/services/logger'
 import { useAppStore, type LogLevel } from '@/stores/app'
 import { useManagementStore } from '@/stores/management'
@@ -435,6 +455,7 @@ import { useToastStore } from '@/stores/toast'
 import { useUpdateStore } from '@/stores/update'
 import { AddonType, getErrorMessage } from '@/types'
 import { validateGlobPattern } from '@/utils/validation'
+import { xplanePathKey } from '@/utils/xplaneStorage'
 
 const { t } = useI18n()
 const store = useAppStore()
@@ -472,6 +493,13 @@ const primaryStyle =
   'inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-all duration-150 hover:bg-blue-700 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500'
 
 const launchArgsInput = ref(store.xplaneLaunchArgs)
+watch(
+  [() => store.xplanePath, () => store.xplaneLaunchArgs],
+  () => {
+    launchArgsInput.value = store.xplaneLaunchArgs
+  },
+  { flush: 'sync' },
+)
 const isProcessing = ref(false)
 const savingDeleteSource = ref(false)
 const appVersion = ref('')
@@ -548,7 +576,14 @@ function toggleAllPreferences(enabled: boolean) {
 
 async function handleLaunchArgsBlur() {
   const value = launchArgsInput.value.trim()
-  if (value !== store.xplaneLaunchArgs) await store.setXplaneLaunchArgs(value)
+  if (value !== store.xplaneLaunchArgs) {
+    const installation = store.captureXplaneContext()
+    try {
+      await store.setXplaneLaunchArgs(value)
+    } catch (error) {
+      if (installation.isCurrent()) modal.showError(error)
+    }
+  }
 }
 
 function addPattern() {
@@ -689,7 +724,8 @@ async function handleCopyLogs() {
 }
 
 const savingAutoSort = ref(false)
-const isRebuilding = ref(false)
+const rebuildingPaths = ref(new Set<string>())
+const isRebuilding = computed(() => rebuildingPaths.value.has(xplanePathKey(store.xplanePath)))
 
 function confirmAutoSort(enabled: boolean) {
   if (!enabled) {
@@ -720,16 +756,19 @@ async function saveAutoSort(enabled: boolean) {
 }
 
 async function handleRebuildIndex() {
-  if (isRebuilding.value || !store.xplanePath) return
-  isRebuilding.value = true
+  const root = store.captureXplaneContext()
+  const key = xplanePathKey(root.path)
+  if (!key || rebuildingPaths.value.has(key)) return
+  rebuildingPaths.value.add(key)
   try {
-    await invoke('rebuild_scenery_index', { xplanePath: store.xplanePath })
+    await invoke('rebuild_scenery_index', { xplanePath: root.path })
+    if (!root.isCurrent()) return
     await sceneryStore.loadData()
-    toast.success(t('settings.indexRebuilt'))
+    if (root.isCurrent()) toast.success(t('settings.indexRebuilt'))
   } catch (e) {
-    modal.showError(t('settings.indexRebuildFailed') + ': ' + String(e))
+    if (root.isCurrent()) modal.showError(t('settings.indexRebuildFailed') + ': ' + String(e))
   } finally {
-    isRebuilding.value = false
+    rebuildingPaths.value.delete(key)
   }
 }
 

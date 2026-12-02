@@ -343,6 +343,7 @@ impl Installer {
         use rayon::prelude::*;
 
         let entries = zip_install_entries(zip, internal_root);
+        let target = prepare_install_directory(target)?;
         let files: Vec<_> = entries
             .iter()
             .filter(|entry| !entry.source.is_directory)
@@ -359,7 +360,7 @@ impl Installer {
             .collect();
         for directory in directories {
             let directory = target.join(directory);
-            validate_archive_parent(target, &directory)?;
+            validate_archive_parent(&target, &directory)?;
             fs::create_dir_all(directory)?;
         }
 
@@ -406,7 +407,7 @@ impl Installer {
             if outpath.is_file() {
                 let _ = remove_readonly_attribute(&outpath);
             }
-            output.persist(&outpath)?;
+            persist_install_file(output, &outpath)?;
             Ok(())
         };
 
@@ -423,7 +424,7 @@ impl Installer {
             destinations.insert(key)
         });
         if let Some(pool) =
-            archive_worker_pool(&zip.source_path, target).filter(|_| unique && files.len() > 1)
+            archive_worker_pool(&zip.source_path, &target).filter(|_| unique && files.len() > 1)
         {
             pool.install(|| {
                 files.par_iter().try_for_each_init(
@@ -454,8 +455,9 @@ impl Installer {
     ) -> Result<()> {
         use rayon::prelude::*;
         use sha2::{Digest, Sha256};
+        use std::io;
         package.check_source()?;
-        fs::create_dir_all(target)?;
+        let target = prepare_install_directory(target)?;
         let entries = sevenz_install_entries(package, internal_root);
         anyhow::ensure!(!entries.is_empty(), "No files match the selected 7z root");
         let mut files = HashMap::new();
@@ -473,7 +475,7 @@ impl Installer {
         }
         for directory in directories {
             let directory = target.join(directory);
-            validate_archive_parent(target, &directory)?;
+            validate_archive_parent(&target, &directory)?;
             fs::create_dir_all(directory)?;
         }
         let groups = package.groups(files.keys().copied());
@@ -519,7 +521,7 @@ impl Installer {
                         if destination.is_file() {
                             let _ = remove_readonly_attribute(&destination);
                         }
-                        output.persist(&destination).map_err(|error| error.error)?;
+                        persist_install_file(output, &destination).map_err(io::Error::other)?;
                         if let Some(hasher) = hasher {
                             let path = relative.to_string_lossy().replace('\\', "/");
                             ctx.inline_hashes.lock().unwrap().insert(
@@ -546,7 +548,7 @@ impl Installer {
             })
         });
         let pool = (unique && groups.len() > 1)
-            .then(|| source_path.and_then(|source| archive_worker_pool(source, target)))
+            .then(|| source_path.and_then(|source| archive_worker_pool(source, &target)))
             .flatten();
         if let Some(pool) = pool {
             pool.install(|| {
@@ -830,7 +832,7 @@ impl Installer {
         ctx: &ProgressContext,
         password: Option<&str>,
     ) -> Result<()> {
-        fs::create_dir_all(target)?;
+        let target = prepare_install_directory(target)?;
         let mut reader = crate::rar_stream::RarStream::open(archive, password)?;
         let mut files = 0;
         let mut directories = std::collections::HashSet::new();
@@ -844,7 +846,7 @@ impl Installer {
             let path = target.join(&relative);
             let parent = path.parent().context("Missing RAR output parent")?;
             if directories.insert(parent.to_path_buf()) {
-                validate_archive_parent(target, parent)?;
+                validate_archive_parent(&target, parent)?;
                 fs::create_dir_all(parent)?;
             }
             let mut output = tempfile::NamedTempFile::new_in(parent)?;
@@ -875,7 +877,7 @@ impl Installer {
             if path.is_file() {
                 let _ = remove_readonly_attribute(&path);
             }
-            output.persist(path)?;
+            persist_install_file(output, &path)?;
             if let Some(hasher) = hasher {
                 let path = relative.to_string_lossy().replace('\\', "/");
                 ctx.inline_hashes.lock().unwrap().insert(

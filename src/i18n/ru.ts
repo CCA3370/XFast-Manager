@@ -2,14 +2,21 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
+import { startupAdMessages } from './startupAds.ts'
+
+import { skunkCatalogMessages } from './skunkCatalog.ts'
 
 export default {
+  skunk: skunkCatalogMessages.ru,
+  startupAd: startupAdMessages.ru,
   settingsPanels: settingsPanelMessages.ru,
   settingsSetup: directoryMessages.ru,
   healthDetails: healthDetailMessages.ru,
   flightPlanDetails: flightPlanDetailMessages.ru,
+  flightPlanner: flightPlannerMessages.ru,
   flightPlans: {
     conflictTitle: 'План полёта уже существует',
     conflictDescription:
@@ -33,6 +40,7 @@ export default {
     confirmDelete: 'Удалить {name} навсегда?',
   },
   common: {
+    developedBy: 'Разработано {publisher}',
     home: 'Установить',
     settings: 'Настройки',
     save: 'Сохранить',
@@ -113,6 +121,22 @@ export default {
     launchFailed: 'Не удалось запустить X-Plane',
     launchTimeout:
       'Время ожидания запуска X-Plane истекло. Проверьте, что X-Plane работает корректно.',
+    applicationControlBlocked: {
+      title: 'Windows заблокировала запуск X-Plane (4551)',
+      description:
+        'Политика контроля приложений Windows заблокировала этот запуск. Причиной может быть Smart App Control или другая политика.',
+      eventLog:
+        '1. Откройте «Просмотр событий» → «Журналы приложений и служб» → Microsoft → Windows → CodeIntegrity → Operational.',
+      eventDetails:
+        '2. Найдите событие 3077 за время неудачного запуска. Проверьте эти поля, чтобы определить заблокированный файл и политику:',
+      signatureDetails:
+        '3. Сведения о подписи смотрите в событии 3089 с тем же значением Correlation ActivityID.',
+      resolution:
+        '4. Проверьте источник и цифровую подпись заблокированного файла вместе с его издателем или системным администратором. Не отключайте средства защиты Windows.',
+      path: 'Цель запуска:',
+      systemError: 'Исходная ошибка системы:',
+      documentation: 'Руководство Microsoft по диагностике:',
+    },
     elevationRequired: {
       title: 'Не удалось запустить X-Plane: требуются права администратора (ошибка 740)',
       causes: 'Возможные причины:',
@@ -163,22 +187,55 @@ export default {
     Patch: 'Патч',
   },
   patch: {
-    backupAutoDeleteNotice: 'Эта копия будет удалена после проверки восстановления.',
-    backupDeleted: 'Резервная копия удалена',
+    actionHelpLabel: 'Справка о действии «{action}»',
+    recoveryFiles: 'Временные файлы восстановления',
+    recoveryHint:
+      'После прерванной операции с патчем остались временные копии. Их можно оставить для ручного восстановления или удалить, чтобы освободить место.',
+    cleanupButton: 'Удалить временные копии',
+    cleanupHelp:
+      'Сначала сохраните копии, которые могут понадобиться для восстановления. Будут удалены только выбранные временные копии. Текущие файлы самолёта и записи о других патчах сохранятся.',
+    cleanupConfirm:
+      'Безвозвратно удалить временные копии для восстановления {name}? Файлы самолёта и записи о других патчах останутся на месте.',
+    recoveryCleared: 'Временные копии для восстановления {name} удалены',
+    managePatches: 'Управление патчами',
+    installedPatches: 'Установленные патчи',
+    noPatches: 'Для этого самолёта нет записей об установленных патчах.',
+    recordUnavailable: 'Не удалось прочитать запись о патче.',
+    protectPatch: 'Сохранять этот патч при обновлении',
+    preserveHint:
+      'Для обновления этого самолёта включена защита патчей. Общий файл сохранится, если его защищает хотя бы один патч. У других элементов обновления свои настройки защиты.',
+    protectionOff:
+      'Для обновления этого самолёта параметр «{option}» выключен. Выбор для этого патча сохранён и по-прежнему действует для других элементов с включённой защитой.',
+    overwrittenFiles: 'Перезаписанные файлы ({count})',
+    noOriginals: 'Исходные файлы не были сохранены. Восстановить перезаписанные файлы нельзя.',
+    overlap:
+      'Сначала разберитесь с патчем {name}. Он установлен позже и затрагивает часть тех же файлов.',
+    unreadableBlocker:
+      'Сначала разберитесь с нечитаемой записью о {name}. Неизвестно, какие файлы она затрагивает.',
+    legacyRestore:
+      'Эта старая резервная копия не позволяет обнаружить последующие изменения файлов. Восстановление может их перезаписать.',
+    interrupted:
+      'Установка была прервана. Восстановите патч, чтобы вернуть сохранённые оригиналы и удалить неизменённые добавленные файлы.',
+    restorePatch: 'Восстановить патч',
+    afterRestore:
+      'После проверки запись о патче, его резервные копии и защита при обновлениях будут удалены.',
+    forgetPatch: 'Удалить запись',
+    forgetHelp:
+      'Запись и сохранённые в ней копии исходных файлов будут удалены. Восстановить файлы из этой записи больше не получится. Текущие файлы самолёта сохранятся, но последующие обновления могут их изменить. Элементы с включённой защитой продолжат пропускать файлы, которые защищает другой патч.',
+    forgetConfirm:
+      'Удалить запись о {name} и его резервные копии без возможности восстановления? Файлы самолёта останутся на месте. Этот патч больше не будет защищать их при обновлениях.',
+    recordRemoved: 'Запись о патче {name} удалена',
+    skippedFiles: 'Пропущенные файлы ({count})',
+    refreshRecords: 'Перечитать записи о патчах',
     backupCleanupFailed: 'Восстановление проверено, но не удалось удалить копию: {reason}',
     addedFiles: 'Добавлено файлов: {count}',
-    removeAddedFiles: 'Также удалить файлы, добавленные патчем',
+    removeAddedFiles: 'Удалить добавленные этим патчем файлы, которые не были изменены',
+    removeAddedFilesHelp:
+      'Если до установки по указанному пути в папке самолёта уже был файл, патч перезаписал его. Если файла не было, патч добавил его. С этой отметкой при восстановлении удаляются только добавленные файлы, контрольная сумма которых совпадает с записанной при установке. Изменённые файлы сохраняются, отсутствующие пропускаются. Без отметки добавленные файлы остаются на месте.',
     addedFilesNotRecorded: 'В этой копии не записаны добавленные файлы.',
     restoreRemoveConfirm:
       'Восстановить {backup} для {aircraft}? Будут удалены только неизменённые добавленные файлы.',
     removedAddedFiles: 'Удалено добавленных файлов: {count}',
-    skippedAddedFiles: 'Сохранено изменённых файлов: {count}',
-    backupTitle: 'Резервные копии патчей',
-    backupFiles: 'Файлов в копии: {count}',
-    noBackups: 'Для этого самолёта нет резервных копий патчей.',
-    backupUnavailable: 'Копия недоступна',
-    restoring: 'Восстановление…',
-    restoreBackup: 'Восстановить резервную копию патча…',
     restoreConfirm:
       'Восстановить файлы из {backup} для {aircraft}? Файлы, добавленные патчем, сохранятся.',
     restoreSuccess: 'Восстановлено файлов: {count}',
@@ -217,7 +274,7 @@ export default {
     unmappedHint: 'Несопоставленные папки — нажмите, чтобы добавить сопоставление:',
     backupLabel: 'Сохранить резервную копию патча',
     backupHint:
-      'Сохраняет перезаписанные файлы и записывает список добавленных файлов для восстановления.',
+      'Сохраняет исходные файлы для восстановления. Все установленные файлы патча регистрируются, даже если эта настройка выключена.',
     preparing: 'Подготовка…',
     install: 'Установить патч',
     installAsPatch: 'Установить как патч',
@@ -888,6 +945,18 @@ export default {
     ziboMajorCleanInstallHint:
       'Это крупное обновление Zibo сначала установит соответствующий полный пакет, а затем автоматически применит последний патч для этой версии. Сначала выберите, что нужно сохранить.',
     useBeta: 'Использовать бета-канал',
+    skunkRunning: 'X-Plane запущен из этой установки.',
+    skunkWhenClosed: 'Обновить после выхода',
+    skunkUpdateAnyway: 'Всё равно обновить',
+    skunkWaiting: 'Ожидание выхода из X-Plane',
+    skunkChangelog: 'История изменений',
+    skunkReadme: 'Описание',
+    skunkReinstall:
+      'Переустановить файлы этого канала. Исключённые файлы и файлы однократной установки будут сохранены.',
+    removeChannel: 'Удалить канал',
+    removeChannelPrompt: 'Удалить канал {channel} и вернуться на основной?',
+    skunkChannel: 'Канал SkunkCrafts',
+    skunkChannelChanged: 'Канал SkunkCrafts изменился. Просмотрите новый план перед обновлением.',
     includeLiveries: 'Включить ливреи',
     applyBlacklist: 'Применить удаления по чёрному списку',
     rollbackOnFailure: 'Откатывать при ошибке',
@@ -910,6 +979,7 @@ export default {
     warnings: 'Предупреждения',
     refreshPlan: 'Обновить план',
     startUpdate: 'Обновить',
+    startRepair: 'Восстановить',
     updateAvailablePanel: 'Доступно обновление',
     repairRequired: 'Требуется восстановление',
     updating: 'Обновление...',

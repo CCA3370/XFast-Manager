@@ -1,9 +1,46 @@
 import { describe, expect, it, vi } from 'vitest'
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
-import { parsePlan, distance, legs, enrichPlan, mapCoordinates } from './flightPlanDetails'
+import {
+  parsePlan,
+  distance,
+  legs,
+  enrichPlan,
+  mapCoordinates,
+  flightPlanRouteText,
+} from './flightPlanDetails'
 const modern =
   'I\n1100 Version\nCYCLE 2611\nADEP KAAA\nADES KBBB\nSID TEST1\nNUMENR 3\n1 KAAA ADEP 100 0 179\n11 FIX DRCT 30000 0 -179\n1 KBBB ADES 200 1 -178\n'
 describe('FMS inspection', () => {
+  it('compresses consecutive airway segments while retaining every direct leg and both procedure joins', () => {
+    const raw = [
+      'I',
+      '1100 Version',
+      'CYCLE 2608',
+      'ADEP KAAA',
+      'SID SID1',
+      'SIDTRANS A',
+      'ADES KBBB',
+      'STAR STAR2',
+      'STARTRANS F',
+      'NUMENR 8',
+      '1 KAAA ADEP 0 0 0',
+      '11 A DRCT 0 0 1',
+      '11 B J1 0 0 2',
+      '11 C J1 0 0 3',
+      '11 D J2 0 0 4',
+      '11 E DRCT 0 0 5',
+      '11 F DRCT 0 0 6',
+      '1 KBBB ADES 0 0 7',
+    ].join('\n')
+    expect(flightPlanRouteText(parsePlan(raw))).toBe('KAAA SID1 A J1 C J2 D DCT E DCT F STAR2 KBBB')
+    expect(
+      flightPlanRouteText(
+        parsePlan(
+          'I\n1100 Version\nADEP KAAA\nADES KBBB\nNUMENR 2\n1 KAAA ADEP 0 0 0\n1 KBBB ADES 0 0 7',
+        ),
+      ),
+    ).toBe('KAAA DCT KBBB')
+  })
   it('parses current FMS metadata, heights, airway and BOM/CRLF', () => {
     const p = parsePlan('\uFEFF' + modern.replaceAll('\n', '\r\n'))
     expect(p.version).toBe(1100)

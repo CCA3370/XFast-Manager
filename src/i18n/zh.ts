@@ -2,14 +2,21 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
+import { startupAdMessages } from './startupAds.ts'
+
+import { skunkCatalogMessages } from './skunkCatalog.ts'
 
 export default {
+  skunk: skunkCatalogMessages.zh,
+  startupAd: startupAdMessages.zh,
   settingsPanels: settingsPanelMessages.zh,
   settingsSetup: directoryMessages.zh,
   healthDetails: healthDetailMessages.zh,
   flightPlanDetails: flightPlanDetailMessages.zh,
+  flightPlanner: flightPlannerMessages.zh,
   flightPlans: {
     conflictTitle: '飞行计划文件名冲突',
     conflictDescription:
@@ -33,6 +40,7 @@ export default {
     confirmDelete: '永久删除 {name}？',
   },
   common: {
+    developedBy: '由 {publisher} 开发',
     home: '安装',
     settings: '设置',
     save: '保存',
@@ -110,6 +118,21 @@ export default {
     launchDirectly: '直接启动',
     launchFailed: '启动 X-Plane 失败',
     launchTimeout: '启动 X-Plane 超时，请检查 X-Plane 是否正常运行',
+    applicationControlBlocked: {
+      title: 'Windows 阻止了 X-Plane 启动（4551）',
+      description:
+        'Windows 应用控制策略阻止了此次启动，可能与智能应用控制（Smart App Control）或其他应用控制策略有关。',
+      eventLog:
+        '1. 打开“事件查看器” →“应用程序和服务日志” → Microsoft → Windows → CodeIntegrity → Operational。',
+      eventDetails:
+        '2. 查找与此次启动失败时间对应的事件 3077，检查以下字段，确认被阻止的文件及策略：',
+      signatureDetails: '3. 如需进一步检查签名，查看具有相同 Correlation ActivityID 的事件 3089。',
+      resolution:
+        '4. 联系被阻止文件的发布者或系统管理员，核实文件来源及数字签名。请保持 Windows 安全防护启用。',
+      path: '启动目标：',
+      systemError: '原始系统错误：',
+      documentation: 'Microsoft 诊断说明：',
+    },
     elevationRequired: {
       title: 'X-Plane 启动失败：需要管理员权限（错误 740）',
       causes: '可能的原因：',
@@ -159,21 +182,48 @@ export default {
     Patch: '补丁',
   },
   patch: {
-    backupAutoDeleteNotice: '恢复结果校验通过后，这份备份会自动删除。',
-    backupDeleted: '已删除备份',
+    actionHelpLabel: '“{action}”操作说明',
+    recoveryFiles: '临时恢复文件',
+    recoveryHint:
+      '一次补丁操作中断后留下了临时副本。可以保留它们供手动恢复，也可以删除以释放磁盘空间。',
+    cleanupButton: '删除临时副本',
+    cleanupHelp:
+      '请先另存恢复时可能用到的副本。此操作只删除选中的临时恢复副本，机模当前的文件和其他补丁记录都会保留。',
+    cleanupConfirm: '确定永久删除“{name}”的临时恢复副本吗？机模当前的文件和其他补丁记录都会保留。',
+    recoveryCleared: '已删除“{name}”的临时恢复副本',
+    managePatches: '管理补丁',
+    installedPatches: '已安装的补丁',
+    noPatches: '此机模暂无补丁安装记录。',
+    recordUnavailable: '无法读取这条补丁记录。',
+    protectPatch: '更新时保留此补丁',
+    preserveHint:
+      '此机模的更新已开启补丁保护。只要有一个补丁开启保护，它们共用的文件就会保留。其他更新项使用各自的保护开关。',
+    protectionOff:
+      '此机模更新项的“{option}”已关闭。这里的选择会保存，其他涉及这些文件且开启补丁保护的更新项仍会按此选择处理。',
+    overwrittenFiles: '覆盖文件（{count}）',
+    noOriginals: '安装时未备份原文件，无法还原此补丁覆盖的文件。',
+    overlap: '请先处理后安装的补丁“{name}”。两个补丁修改了相同的文件。',
+    unreadableBlocker: '请先处理无法读取的补丁记录“{name}”，目前无法确定它修改了哪些文件。',
+    legacyRestore: '这份旧备份无法识别覆盖文件在安装后的改动。还原可能覆盖这些改动。',
+    interrupted: '补丁安装中断。还原会恢复备份的原文件，并移除内容仍与补丁一致的新增文件。',
+    restorePatch: '还原补丁',
+    afterRestore: '校验通过后会移除补丁记录和备份，此补丁的更新保护也会结束。',
+    forgetPatch: '移除记录',
+    forgetHelp:
+      '移除记录会一并删除它保存的原文件备份，之后无法再通过这条记录还原。机模当前的文件会保留，后续更新可能修改这些文件。开启补丁保护的更新项仍会跳过受其他补丁保护的共享文件。',
+    forgetConfirm:
+      '确定永久移除“{name}”的记录并删除其备份吗？机模当前的文件会保留，此补丁的更新保护将结束。',
+    recordRemoved: '已移除“{name}”的补丁记录',
+    skippedFiles: '已跳过 {count} 个文件',
+    refreshRecords: '重新加载补丁记录',
     backupCleanupFailed: '恢复已校验，但未能完全删除备份：{reason}',
-    addedFiles: '补丁新增了 {count} 个文件',
-    removeAddedFiles: '同时删除补丁新增的文件',
+    addedFiles: '新增文件（{count}）',
+    removeAddedFiles: '删除此补丁新增且内容未变的文件',
+    removeAddedFilesHelp:
+      '以补丁映射到机模的实际目标路径为准。安装前该位置已有文件就算覆盖，原先没有就算新增。勾选后，还原时会核对新增文件的内容指纹，与安装时一致才删除。后来改过的会保留，已经缺失的会跳过。未勾选时会保留新增文件。',
     addedFilesNotRecorded: '此备份未记录补丁新增的文件。',
     restoreRemoveConfirm: '要为 {aircraft} 恢复 {backup} 吗？只有内容未改变的新增文件会被删除。',
     removedAddedFiles: '已删除 {count} 个新增文件',
-    skippedAddedFiles: '已保留 {count} 个后来改动的文件',
-    backupTitle: '补丁备份',
-    backupFiles: '{count} 个备份文件',
-    noBackups: '此机模暂无补丁备份。',
-    backupUnavailable: '备份不可用',
-    restoring: '正在恢复…',
-    restoreBackup: '恢复补丁备份…',
     restoreConfirm: '要为 {aircraft} 恢复 {backup} 中的文件吗？补丁新增的文件会保留。',
     restoreSuccess: '已恢复 {count} 个备份文件',
     selectAircraft: '请选择机模',
@@ -208,7 +258,7 @@ export default {
     aircraftRoot: '机型根目录',
     unmappedHint: '未映射的目录——点击以添加映射：',
     backupLabel: '保留补丁备份',
-    backupHint: '保存被覆盖的文件，并记录新增文件，方便恢复。',
+    backupHint: '保存原文件以便还原。关闭此项也会记录补丁安装的全部文件。',
     preparing: '正在准备…',
     install: '安装补丁',
     installAsPatch: '作为补丁安装',
@@ -816,6 +866,17 @@ export default {
     ziboMajorCleanInstallHint:
       '此 Zibo 大版本更新将先安装对应全量包，再自动覆盖该版本的最新补丁。请先选择要保留的内容。',
     useBeta: '使用测试版通道',
+    skunkRunning: '此安装目录的 X-Plane 正在运行。',
+    skunkWhenClosed: '关闭 X-Plane 后更新',
+    skunkUpdateAnyway: '仍然更新',
+    skunkWaiting: '正在等待 X-Plane 关闭',
+    skunkChangelog: '更新日志',
+    skunkReadme: '说明文件',
+    skunkReinstall: '重新安装当前频道发布的文件。将保留忽略列表中的文件和已安装的一次性文件。',
+    removeChannel: '移除频道',
+    removeChannelPrompt: '移除 {channel} 并返回主频道？',
+    skunkChannel: 'SkunkCrafts 通道',
+    skunkChannelChanged: 'SkunkCrafts 通道已更改。请确认新的更新计划后再更新。',
     includeLiveries: '包含涂装',
     applyBlacklist: '执行黑名单删除',
     rollbackOnFailure: '失败自动回滚',
@@ -836,6 +897,7 @@ export default {
     warnings: '警告',
     refreshPlan: '刷新计划',
     startUpdate: '更新',
+    startRepair: '修复',
     updateAvailablePanel: '有可用更新',
     repairRequired: '需要修复',
     updating: '更新中...',

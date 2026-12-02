@@ -2,14 +2,21 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
+import { startupAdMessages } from './startupAds.ts'
+
+import { skunkCatalogMessages } from './skunkCatalog.ts'
 
 export default {
+  skunk: skunkCatalogMessages.fr,
+  startupAd: startupAdMessages.fr,
   settingsPanels: settingsPanelMessages.fr,
   settingsSetup: directoryMessages.fr,
   healthDetails: healthDetailMessages.fr,
   flightPlanDetails: flightPlanDetailMessages.fr,
+  flightPlanner: flightPlannerMessages.fr,
   flightPlans: {
     conflictTitle: 'Le plan de vol existe déjà',
     conflictDescription:
@@ -33,6 +40,7 @@ export default {
     confirmDelete: 'Supprimer définitivement {name} ?',
   },
   common: {
+    developedBy: 'Développé par {publisher}',
     home: 'Installer',
     settings: 'Paramètres',
     save: 'Enregistrer',
@@ -115,6 +123,22 @@ export default {
     launchFailed: 'Échec du lancement de X-Plane',
     launchTimeout:
       'Le lancement de X-Plane a expiré. Veuillez vérifier si X-Plane fonctionne correctement.',
+    applicationControlBlocked: {
+      title: 'Windows a bloqué le lancement de X-Plane (4551)',
+      description:
+        'Une stratégie de contrôle des applications Windows a bloqué ce lancement. Smart App Control ou une autre stratégie peut en être la cause.',
+      eventLog:
+        '1. Ouvrez l’Observateur d’événements → Journaux des applications et des services → Microsoft → Windows → CodeIntegrity → Operational.',
+      eventDetails:
+        '2. Recherchez l’événement 3077 à l’heure de cet échec. Vérifiez ces champs pour identifier le fichier bloqué et la stratégie :',
+      signatureDetails:
+        '3. Pour les détails de signature, consultez l’événement 3089 ayant le même Correlation ActivityID.',
+      resolution:
+        '4. Vérifiez la provenance et la signature numérique du fichier bloqué auprès de son éditeur ou de votre administrateur système. Laissez les protections de sécurité Windows activées.',
+      path: 'Cible du lancement :',
+      systemError: 'Erreur système d’origine :',
+      documentation: 'Guide de diagnostic Microsoft :',
+    },
     elevationRequired: {
       title: "Échec du lancement de X-Plane : privilèges d'administrateur requis (Erreur 740)",
       causes: 'Causes possibles :',
@@ -165,27 +189,60 @@ export default {
     Patch: 'Correctif',
   },
   patch: {
-    backupAutoDeleteNotice:
-      'Cette sauvegarde sera supprimée après vérification de la restauration.',
-    backupDeleted: 'Sauvegarde supprimée',
+    actionHelpLabel: 'À propos de « {action} »',
+    recoveryFiles: 'Fichiers temporaires de récupération',
+    recoveryHint:
+      'Une opération interrompue a laissé des copies temporaires. Vous pouvez les conserver pour une récupération manuelle ou les supprimer pour libérer de l’espace.',
+    cleanupButton: 'Supprimer les copies temporaires',
+    cleanupHelp:
+      'Conservez d’abord les copies dont vous pourriez avoir besoin pour la récupération. Seules les copies temporaires sélectionnées seront supprimées. Les fichiers actuels de l’avion et les autres fiches de correctifs seront conservés.',
+    cleanupConfirm:
+      'Supprimer définitivement les copies temporaires de récupération de {name} ? Les fichiers de l’avion et les autres fiches de correctifs seront conservés.',
+    recoveryCleared: 'Les copies temporaires de récupération de {name} ont été supprimées',
+    managePatches: 'Gérer les correctifs',
+    installedPatches: 'Correctifs installés',
+    noPatches: 'Aucun correctif n’a été enregistré pour cet avion.',
+    recordUnavailable: 'Impossible de lire la fiche du correctif.',
+    protectPatch: 'Conserver ce correctif lors des mises à jour',
+    preserveHint:
+      'La protection des correctifs est active pour la mise à jour de cet avion. Un fichier partagé est conservé si au moins un correctif le protège. Chaque autre élément a son propre réglage de protection.',
+    protectionOff:
+      'L’option « {option} » est désactivée pour la mise à jour de cet avion. Votre choix pour ce correctif est enregistré et reste valable pour les autres éléments dont la protection est active.',
+    overwrittenFiles: 'Fichiers remplacés ({count})',
+    noOriginals:
+      'Les originaux n’ont pas été sauvegardés. Les fichiers remplacés ne peuvent pas être restaurés.',
+    overlap:
+      'Traitez d’abord {name}. Ce correctif plus récent utilise certains des mêmes fichiers.',
+    unreadableBlocker:
+      'Traitez d’abord la fiche illisible de {name}. Les fichiers concernés sont inconnus.',
+    legacyRestore:
+      'Cette ancienne sauvegarde ne détecte pas les modifications ultérieures des fichiers remplacés. La restauration risque de les écraser.',
+    interrupted:
+      'L’installation a été interrompue. Restaurez le correctif pour récupérer les originaux sauvegardés et supprimer les ajouts restés intacts.',
+    restorePatch: 'Restaurer le correctif',
+    afterRestore:
+      'Après vérification, la fiche, les sauvegardes et la protection de ce correctif seront supprimées.',
+    forgetPatch: 'Supprimer la fiche',
+    forgetHelp:
+      'Supprimer cette fiche efface aussi les copies des fichiers d’origine qu’elle contient. Vous ne pourrez plus restaurer de fichiers depuis cette fiche. Les fichiers actuels de l’avion sont conservés. Les prochaines mises à jour pourront les modifier. Les éléments dont la protection est active continueront d’ignorer les fichiers protégés par un autre correctif.',
+    forgetConfirm:
+      'Supprimer définitivement la fiche et les sauvegardes de {name} ? Les fichiers de l’avion resteront tels quels. Ce correctif cessera de les protéger lors des mises à jour.',
+    recordRemoved: 'La fiche de {name} a été supprimée',
+    skippedFiles: '{count} fichier ignoré | {count} fichiers ignorés',
+    refreshRecords: 'Recharger les fiches',
     backupCleanupFailed:
       'Restauration vérifiée, mais la suppression de la sauvegarde a échoué : {reason}',
-    addedFiles: '{count} fichiers ajoutés',
-    removeAddedFiles: 'Supprimer aussi les fichiers ajoutés par le correctif',
+    addedFiles: '{count} fichier ajouté | {count} fichiers ajoutés',
+    removeAddedFiles: 'Supprimer les fichiers ajoutés par ce correctif et restés intacts',
+    removeAddedFilesHelp:
+      'Si un fichier existait déjà à l’emplacement prévu dans le dossier de l’avion avant l’installation, le correctif l’a remplacé. Sinon, il l’a ajouté. Avec cette option, la restauration ne supprime que les fichiers ajoutés dont l’empreinte correspond à celle enregistrée à l’installation. Les fichiers modifiés sont conservés et les fichiers absents sont ignorés. Sans cette option, les fichiers ajoutés sont conservés.',
     addedFilesNotRecorded: 'Cette sauvegarde ne répertorie pas les fichiers ajoutés.',
     restoreRemoveConfirm:
       'Restaurer {backup} pour {aircraft} ? Seuls les fichiers ajoutés et inchangés seront supprimés.',
-    removedAddedFiles: '{count} fichiers ajoutés supprimés',
-    skippedAddedFiles: '{count} fichiers modifiés conservés',
-    backupTitle: 'Sauvegardes de correctifs',
-    backupFiles: '{count} fichiers sauvegardés',
-    noBackups: 'Aucune sauvegarde de correctif pour cet avion.',
-    backupUnavailable: 'Sauvegarde indisponible',
-    restoring: 'Restauration…',
-    restoreBackup: 'Restaurer la sauvegarde du correctif…',
+    removedAddedFiles: '{count} fichier ajouté supprimé | {count} fichiers ajoutés supprimés',
     restoreConfirm:
       'Restaurer les fichiers de {backup} pour {aircraft} ? Les fichiers ajoutés par le correctif seront conservés.',
-    restoreSuccess: '{count} fichiers sauvegardés restaurés',
+    restoreSuccess: '{count} fichier sauvegardé restauré | {count} fichiers sauvegardés restaurés',
     selectAircraft: 'Choisir un avion',
     noReliableMatch:
       'Aucune correspondance claire. Sélectionnez l’avion auquel ce correctif est destiné.',
@@ -221,7 +278,7 @@ export default {
     unmappedHint: 'Dossiers non affectés — cliquez pour ajouter une affectation :',
     backupLabel: 'Conserver une sauvegarde du correctif',
     backupHint:
-      'Sauvegarde les fichiers écrasés et répertorie les fichiers ajoutés pour la restauration.',
+      'Sauvegarde les originaux pour la restauration. Tous les fichiers du correctif sont enregistrés même si cette option est désactivée.',
     preparing: 'Préparation…',
     install: 'Installer le correctif',
     installAsPatch: 'Installer comme correctif',
@@ -900,6 +957,19 @@ export default {
     ziboMajorCleanInstallHint:
       "Cette mise à jour majeure de Zibo installera d'abord le package complet correspondant, puis appliquera automatiquement le dernier correctif de cette version. Choisissez d'abord ce que vous souhaitez conserver.",
     useBeta: 'Utiliser le canal bêta',
+    skunkRunning: 'X-Plane utilise cette installation.',
+    skunkWhenClosed: 'Mettre à jour à la fermeture',
+    skunkUpdateAnyway: 'Mettre à jour quand même',
+    skunkWaiting: 'En attente de la fermeture de X-Plane',
+    skunkChangelog: 'Historique',
+    skunkReadme: 'Lisez-moi',
+    skunkReinstall:
+      'Réinstaller les fichiers de ce canal. Les fichiers ignorés et ceux installés une seule fois sont conservés.',
+    removeChannel: 'Supprimer le canal',
+    removeChannelPrompt: 'Supprimer {channel} et revenir au canal principal ?',
+    skunkChannel: 'Canal SkunkCrafts',
+    skunkChannelChanged:
+      'Le canal SkunkCrafts a changé. Consultez le nouveau plan avant la mise à jour.',
     includeLiveries: 'Inclure les livrées',
     applyBlacklist: 'Appliquer les suppressions de la liste noire',
     rollbackOnFailure: "Restauration en cas d'échec",
@@ -922,6 +992,7 @@ export default {
     warnings: 'Avertissements',
     refreshPlan: 'Plan de rafraîchissement',
     startUpdate: 'Mise à jour',
+    startRepair: 'Réparer',
     updateAvailablePanel: 'Mise à jour disponible',
     repairRequired: 'Réparation requise',
     updating: 'Mise à jour...',

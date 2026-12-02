@@ -5,14 +5,16 @@ import { useRoute, useRouter } from 'vue-router'
 import { useManagementStore, isProtectedAircraft } from '@/stores/management'
 import { useToastStore } from '@/stores/toast'
 import { useAppStore } from '@/stores/app'
+import { useXplaneViewRoot } from '@/composables/useXplaneViewRoot'
 import { useModalStore } from '@/stores/modal'
 import { useAddonUpdateDrawerStore } from '@/stores/addonUpdateDrawer'
 import { usePatchStore } from '@/stores/patch'
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
 import { getNavdataCycleStatus } from '@/utils/airac'
-import { isDrawerUpdatable } from '@/utils/addonUpdate'
+import { useLockStore } from '@/stores/lock'
+import { isBatchUpdateCandidate, isDrawerUpdatable } from '@/utils/addonUpdate'
 import AircraftAcfManagerModal from '@/components/AircraftAcfManagerModal.vue'
-import PatchBackupModal from '@/components/PatchBackupModal.vue'
+import PatchManager from '@/components/PatchManager.vue'
 import ManagementEntryCard from '@/components/ManagementEntryCard.vue'
 import SceneryTab from '@/views/SceneryTab.vue'
 import {
@@ -21,7 +23,6 @@ import {
   type ManagementTab,
   type ManagementItemType,
   type NavdataBackupInfo,
-  type PatchRestoreResult,
   type AddonUpdatableItemType,
   type AddonUpdateDrawerTask,
 } from '@/types'
@@ -30,8 +31,10 @@ const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const managementStore = useManagementStore()
+const lockStore = useLockStore()
 const toastStore = useToastStore()
 const appStore = useAppStore()
+const { xplanePath, isCurrentRoot } = useXplaneViewRoot()
 const modalStore = useModalStore()
 const patchStore = usePatchStore()
 const addonUpdateDrawerStore = useAddonUpdateDrawerStore()
@@ -58,7 +61,7 @@ const togglingAcfItems = ref<Set<string>>(new Set())
 const acfManagerFolderName = ref<string | null>(null)
 const acfManagerAircraft = ref<AircraftInfo | null>(null)
 const pendingCloseAcfManager = ref(false)
-const patchBackupTarget = ref<{
+const patchManagerTarget = ref<{
   xplanePath: string
   folderName: string
   displayName: string
@@ -137,25 +140,25 @@ watch(
 )
 
 async function loadTabData(tab: ManagementTab) {
-  if (!appStore.xplanePath) return
+  if (!isCurrentRoot()) return
 
   try {
     switch (tab) {
       case 'aircraft':
         await managementStore.loadAircraft()
-        if (managementStore.error) {
+        if (isCurrentRoot() && managementStore.error) {
           toastStore.warning(t('management.scanFailed') + ': ' + managementStore.error)
         }
         break
       case 'plugin':
         await managementStore.loadPlugins()
-        if (managementStore.error) {
+        if (isCurrentRoot() && managementStore.error) {
           toastStore.warning(t('management.scanFailed') + ': ' + managementStore.error)
         }
         break
       case 'navdata':
         await managementStore.loadNavdata()
-        if (managementStore.error) {
+        if (isCurrentRoot() && managementStore.error) {
           toastStore.warning(t('management.scanFailed') + ': ' + managementStore.error)
         }
         break
@@ -164,6 +167,7 @@ async function loadTabData(tab: ManagementTab) {
         break
     }
   } catch (e) {
+    if (!isCurrentRoot()) return
     toastStore.warning(t('management.scanFailed') + ': ' + String(e))
   }
 }
@@ -290,13 +294,8 @@ function toggleSelect(folderName: string) {
 
 const isBatchProcessing = ref(false)
 
-const skunkUpdatableAircraftCount = computed(() => {
-  return managementStore.sortedAircraft.filter((item) => isDrawerUpdatable(item)).length
-})
-
-const skunkUpdatablePluginCount = computed(() => {
-  return managementStore.sortedPlugins.filter((item) => isDrawerUpdatable(item)).length
-})
+const skunkUpdatableAircraftCount = computed(() => buildUpdateAllTargets('aircraft').length)
+const skunkUpdatablePluginCount = computed(() => buildUpdateAllTargets('plugin').length)
 
 const currentSkunkUpdatableCount = computed(() => {
   if (activeTab.value === 'aircraft') return skunkUpdatableAircraftCount.value
@@ -342,6 +341,7 @@ const canBatchDeleteSelected = computed(() => {
 })
 
 function handleBatchUpdateSelected() {
+  if (!isCurrentRoot()) return
   if (!canBatchUpdateSelected.value) return
 
   const firstTask = selectedSkunkUpdateTasks.value[0]
@@ -352,6 +352,7 @@ function handleBatchUpdateSelected() {
 }
 
 async function runBatchDeleteSelected() {
+  if (!isCurrentRoot()) return
   if (!canBatchDeleteSelected.value) return
 
   const itemType = activeTab.value as ManagementItemType
@@ -361,6 +362,7 @@ async function runBatchDeleteSelected() {
   isBatchProcessing.value = true
   try {
     const result = await managementStore.batchDeleteItems(itemType, folderNames)
+    if (!isCurrentRoot()) return
     const failedNames = new Set(result.failed.map((failure) => failure.folderName))
 
     if (itemType === 'aircraft') {
@@ -412,6 +414,7 @@ function handleBatchDeleteSelected() {
 }
 
 async function batchSetEnabled(enabled: boolean) {
+  if (!isCurrentRoot()) return
   if (isBatchProcessing.value) return
   const itemType = activeTab.value as ManagementItemType
   const folderNames = [...currentSelected.value]
@@ -420,7 +423,9 @@ async function batchSetEnabled(enabled: boolean) {
   try {
     await managementStore.batchSetEnabled(itemType, folderNames, enabled)
   } catch (e) {
+    if (!isCurrentRoot()) return
     await loadTabData(activeTab.value)
+    if (!isCurrentRoot()) return
     modalStore.showError(t('management.toggleFailed') + ': ' + String(e))
   } finally {
     isBatchProcessing.value = false
@@ -434,22 +439,11 @@ async function batchSetEnabled(enabled: boolean) {
 }
 
 function buildUpdateAllTargets(tab: 'aircraft' | 'plugin'): AddonUpdateDrawerTask[] {
-  if (tab === 'aircraft') {
-    return managementStore.sortedAircraft
-      .filter((item) => isDrawerUpdatable(item))
-      .map((item) => ({
-        itemType: 'aircraft' as const,
-        folderName: item.folderName,
-        displayName: item.displayName,
-        initialLocalVersion: item.version || '',
-        initialTargetVersion: item.latestVersion || '',
-      }))
-  }
-
-  return managementStore.sortedPlugins
-    .filter((item) => isDrawerUpdatable(item))
+  const entries = tab === 'aircraft' ? filteredAircraft.value : filteredPlugins.value
+  return entries
+    .filter((item) => isBatchUpdateCandidate(item, lockStore.isLocked(tab, item.folderName)))
     .map((item) => ({
-      itemType: 'plugin' as const,
+      itemType: tab,
       folderName: item.folderName,
       displayName: item.displayName,
       initialLocalVersion: item.version || '',
@@ -458,6 +452,7 @@ function buildUpdateAllTargets(tab: 'aircraft' | 'plugin'): AddonUpdateDrawerTas
 }
 
 function runUpdateAll(tab: 'aircraft' | 'plugin') {
+  if (!isCurrentRoot()) return
   const targets = buildUpdateAllTargets(tab)
 
   if (targets.length === 0) {
@@ -498,6 +493,7 @@ function showStaleManagementItemMessage() {
 
 // Handle toggle for non-scenery items
 async function handleToggleEnabled(itemType: ManagementItemType, folderName: string) {
+  if (!isCurrentRoot()) return
   // Prevent rapid clicks
   const key = `${itemType}:${folderName}`
   if (togglingItems.value.has(key)) {
@@ -508,8 +504,10 @@ async function handleToggleEnabled(itemType: ManagementItemType, folderName: str
   try {
     await managementStore.toggleEnabled(itemType, folderName)
   } catch (e) {
+    if (!isCurrentRoot()) return
     // Reload to get the actual state
     await loadTabData(itemType)
+    if (!isCurrentRoot()) return
     if (parseApiError(e)?.code === 'not_found') {
       showStaleManagementItemMessage()
       return
@@ -522,22 +520,27 @@ async function handleToggleEnabled(itemType: ManagementItemType, folderName: str
 
 // Handle delete for non-scenery items
 async function handleDelete(itemType: ManagementItemType, folderName: string) {
+  if (!isCurrentRoot()) return
   try {
     await managementStore.deleteItem(itemType, folderName)
+    if (!isCurrentRoot()) return
     toastStore.success(t('management.deleteSuccess'))
   } catch (e) {
-    modalStore.showError(t('management.deleteFailed') + ': ' + String(e))
+    if (isCurrentRoot()) modalStore.showError(t('management.deleteFailed') + ': ' + String(e))
   }
 }
 
 // Handle open folder for non-scenery items
 async function handleOpenFolder(itemType: ManagementItemType, folderName: string) {
+  if (!isCurrentRoot()) return
   try {
     await managementStore.openFolder(itemType, folderName)
   } catch (e) {
+    if (!isCurrentRoot()) return
     const apiError = parseApiError(e)
     if (apiError?.code === 'not_found') {
       await loadTabData(itemType)
+      if (!isCurrentRoot()) return
       showStaleManagementItemMessage()
       return
     }
@@ -553,20 +556,22 @@ function handleViewLiveries(folderName: string) {
 // Pick a patch archive for this aircraft, then open the patch flow on Home
 // (which hosts the install progress overlay) pre-targeted to this aircraft.
 async function handleInstallPatch(folderName: string) {
+  if (!isCurrentRoot()) return
   const selected = await openFileDialog({
     multiple: false,
     directory: false,
     filters: [{ name: 'Archives', extensions: ['zip', '7z', 'rar'] }],
   })
   const archive = Array.isArray(selected) ? selected[0] : selected
-  if (!archive) return
+  if (!isCurrentRoot() || !archive) return
   patchStore.open(archive, folderName)
   router.push('/')
 }
 
-function handleRestorePatch(folderName: string) {
-  patchBackupTarget.value = {
-    xplanePath: appStore.xplanePath,
+function handleManagePatches(folderName: string) {
+  if (!isCurrentRoot()) return
+  patchManagerTarget.value = {
+    xplanePath,
     folderName,
     displayName:
       managementStore.aircraft.find((item) => item.folderName === folderName)?.displayName ||
@@ -574,27 +579,22 @@ function handleRestorePatch(folderName: string) {
   }
 }
 
-async function handlePatchRestored(result: PatchRestoreResult) {
-  patchBackupTarget.value = null
-  const messages = []
-  if (result.restoredCount)
-    messages.push(t('patch.restoreSuccess', { count: result.restoredCount }))
-  if (result.removedCount)
-    messages.push(t('patch.removedAddedFiles', { count: result.removedCount }))
-  if (result.skippedCount) {
-    messages.push(t('patch.skippedAddedFiles', { count: result.skippedCount }))
+async function handlePatchChanged(action: 'protection' | 'restore' | 'forget' | 'cleanup') {
+  const target = patchManagerTarget.value
+  if (!target || !isCurrentRoot()) return
+  const aircraft = managementStore.aircraft.find((item) => item.folderName === target.folderName)
+  if (action !== 'protection' && !aircraft?.acfFiles.length) {
+    // Restoring or forgetting the final record can make a recovery-only row flyable or remove it.
+    await loadTabData('aircraft')
+  } else if (action === 'restore') {
+    try {
+      await managementStore.refreshAircraftFolder(target.folderName)
+    } catch (error) {
+      if (isCurrentRoot()) toastStore.warning(t('management.scanFailed') + ' · ' + String(error))
+    }
   }
-  if (result.backupCleanupError) {
-    messages.push(t('patch.backupCleanupFailed', { reason: result.backupCleanupError }))
-  } else {
-    messages.push(t('patch.backupDeleted'))
-  }
-  if (result.skippedCount || result.backupCleanupError) {
-    toastStore.warning(messages.join(' · '))
-  } else {
-    toastStore.success(messages.join(' · '))
-  }
-  await loadTabData('aircraft')
+  if (action !== 'cleanup' && isCurrentRoot())
+    managementStore.invalidateAircraftPatchPlans(target.folderName)
 }
 
 function cloneAircraftInfo(aircraft: AircraftInfo): AircraftInfo {
@@ -616,6 +616,7 @@ function clearAcfManagerState() {
 }
 
 async function handleManageAcfFiles(folderName: string) {
+  if (!isCurrentRoot()) return
   const syncToken = ++acfManagerSyncToken
   acfManagerFolderName.value = folderName
   pendingCloseAcfManager.value = false
@@ -629,8 +630,10 @@ async function handleManageAcfFiles(folderName: string) {
       setAcfManagerAircraftState(refreshed)
     }
   } catch (e) {
+    if (!isCurrentRoot()) return
     if (parseApiError(e)?.code === 'not_found') {
       await loadTabData('aircraft')
+      if (!isCurrentRoot()) return
       clearAcfManagerState()
       showStaleManagementItemMessage()
       return
@@ -665,6 +668,7 @@ function handleCloseAcfManager() {
 }
 
 async function handleToggleAircraftAcfFile(fileName: string) {
+  if (!isCurrentRoot()) return
   const folderName = acfManagerFolderName.value
   if (!folderName) return
 
@@ -681,8 +685,10 @@ async function handleToggleAircraftAcfFile(fileName: string) {
       setAcfManagerAircraftState(updated)
     }
   } catch (e) {
+    if (!isCurrentRoot()) return
     if (parseApiError(e)?.code === 'not_found') {
       await loadTabData('aircraft')
+      if (!isCurrentRoot()) return
       clearAcfManagerState()
       showStaleManagementItemMessage()
       return
@@ -707,6 +713,7 @@ function handleViewScripts(_folderName: string) {
 
 // Handle manual check updates for aircraft/plugin tabs
 async function handleCheckUpdates() {
+  if (!isCurrentRoot()) return
   if (managementStore.isCheckingUpdates) return
 
   if (activeTab.value === 'aircraft') {
@@ -723,6 +730,7 @@ function handleOpenUpdate(
   currentVersion?: string,
   latestVersion?: string,
 ) {
+  if (!isCurrentRoot()) return
   const task: AddonUpdateDrawerTask = {
     itemType,
     folderName,
@@ -742,6 +750,7 @@ function getNavdataBackup(providerName: string): NavdataBackupInfo | null {
 
 // Handle restore navdata backup
 function handleRestoreBackup(backupInfo: NavdataBackupInfo) {
+  if (!isCurrentRoot()) return
   const cycle = backupInfo.verification.cycle || backupInfo.verification.airac || ''
   const backupTime = new Date(backupInfo.verification.backupTime).toLocaleString()
   // Truncate long provider names
@@ -757,10 +766,11 @@ function handleRestoreBackup(backupInfo: NavdataBackupInfo) {
     cancelText: t('common.cancel'),
     type: 'warning',
     onConfirm: async () => {
+      if (!isCurrentRoot()) return
       try {
         await managementStore.restoreNavdataBackup(backupInfo.folderName)
       } catch (e) {
-        modalStore.showError(String(e))
+        if (isCurrentRoot()) modalStore.showError(String(e))
       }
     },
     onCancel: () => {},
@@ -1262,7 +1272,7 @@ const isLoading = computed(() => {
                   :is-toggling="togglingItems.has(`aircraft:${item.folderName}`)"
                   :selected="selectedAircraft.has(item.folderName)"
                   :show-checkbox="selectionMode"
-                  :is-protected="isProtectedAircraft(item.displayName)"
+                  :is-protected="isProtectedAircraft(item.folderName)"
                   @toggle-enabled="(fn) => handleToggleEnabled('aircraft', fn)"
                   @delete="(fn) => handleDelete('aircraft', fn)"
                   @open-folder="(fn) => handleOpenFolder('aircraft', fn)"
@@ -1270,7 +1280,7 @@ const isLoading = computed(() => {
                   @view-liveries="handleViewLiveries"
                   @toggle-select="toggleSelect"
                   @install-patch="handleInstallPatch"
-                  @restore-patch="handleRestorePatch"
+                  @manage-patches="handleManagePatches"
                   @update="
                     (fn) =>
                       handleOpenUpdate(
@@ -1350,13 +1360,18 @@ const isLoading = computed(() => {
         </Transition>
       </div>
     </template>
-    <PatchBackupModal
-      v-if="patchBackupTarget"
-      :xplane-path="patchBackupTarget.xplanePath"
-      :aircraft-folder="patchBackupTarget.folderName"
-      :aircraft-name="patchBackupTarget.displayName"
-      @close="patchBackupTarget = null"
-      @restored="handlePatchRestored"
+    <PatchManager
+      v-if="patchManagerTarget"
+      :key="patchManagerTarget.folderName"
+      :xplane-path="patchManagerTarget.xplanePath"
+      :aircraft-folder="patchManagerTarget.folderName"
+      :aircraft-name="patchManagerTarget.displayName"
+      :aircraft-protection-enabled="
+        managementStore.getAddonDownloadOptions('aircraft', patchManagerTarget.folderName)
+          .preserveInstalledPatches
+      "
+      @close="patchManagerTarget = null"
+      @changed="handlePatchChanged"
     />
     <AircraftAcfManagerModal
       :aircraft="acfManagerAircraft"

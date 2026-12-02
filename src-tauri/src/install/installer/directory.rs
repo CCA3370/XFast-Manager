@@ -85,7 +85,7 @@ impl DirectoryPlan {
             "Source directory is no longer available: {}",
             self.source.display()
         );
-        fs::create_dir_all(target)?;
+        let target = prepare_install_directory(target)?;
         for directory in &self.directories {
             check_copy_cancelled(control)?;
             fs::create_dir_all(target.join(directory))?;
@@ -98,7 +98,7 @@ impl DirectoryPlan {
             })
         };
         let hashes: Vec<Option<FileHash>> =
-            if let Some(pool) = super::archive_worker_pool(&self.source, target) {
+            if let Some(pool) = super::archive_worker_pool(&self.source, &target) {
                 pool.install(|| {
                     self.files
                         .par_iter()
@@ -181,7 +181,7 @@ impl DirectoryFile {
         if target.is_file() {
             let _ = remove_readonly_attribute(target);
         }
-        output.persist(target)?;
+        persist_install_file(output, target)?;
         let _ = remove_readonly_attribute(target);
         Ok(hasher.map(|hasher| FileHash {
             path: self.path.to_string_lossy().replace('\\', "/"),
@@ -204,6 +204,26 @@ pub(super) fn check_copy_cancelled(control: &TaskControl) -> std::io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn planned_copy_persists_files_beyond_the_legacy_windows_path_limit() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let relative = Path::new(&"a".repeat(120))
+            .join("b".repeat(120))
+            .join("panel.png");
+        let source_file = source.path().join(&relative);
+        fs::create_dir_all(source_file.parent().unwrap()).unwrap();
+        fs::write(&source_file, b"aircraft texture").unwrap();
+        let destination = target.path().join(&relative);
+        assert!(destination.as_os_str().len() > 260);
+
+        let control = TaskControl::new();
+        let plan = DirectoryPlan::read(source.path(), &control).unwrap();
+        plan.copy(target.path(), &control, true, |_, _| {}).unwrap();
+        assert_eq!(fs::read(destination).unwrap(), b"aircraft texture");
+    }
 
     #[test]
     fn planned_copy_hashes_only_installed_files_and_verifies_the_destination() {

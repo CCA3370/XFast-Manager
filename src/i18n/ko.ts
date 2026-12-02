@@ -2,14 +2,21 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
+import { startupAdMessages } from './startupAds.ts'
+
+import { skunkCatalogMessages } from './skunkCatalog.ts'
 
 export default {
+  skunk: skunkCatalogMessages.ko,
+  startupAd: startupAdMessages.ko,
   settingsPanels: settingsPanelMessages.ko,
   settingsSetup: directoryMessages.ko,
   healthDetails: healthDetailMessages.ko,
   flightPlanDetails: flightPlanDetailMessages.ko,
+  flightPlanner: flightPlannerMessages.ko,
   flightPlans: {
     conflictTitle: '같은 이름의 비행 계획이 있습니다',
     conflictDescription:
@@ -33,6 +40,7 @@ export default {
     confirmDelete: '{name}을 영구 삭제할까요?',
   },
   common: {
+    developedBy: '{publisher}에서 개발',
     home: '설치',
     settings: '설정',
     save: '저장',
@@ -113,6 +121,22 @@ export default {
     launchFailed: 'X-Plane 실행에 실패했습니다',
     launchTimeout:
       'X-Plane 실행 시간이 초과되었습니다. X-Plane이 정상적으로 실행 중인지 확인하세요.',
+    applicationControlBlocked: {
+      title: 'Windows가 X-Plane 실행을 차단했습니다(4551)',
+      description:
+        'Windows 애플리케이션 제어 정책이 이번 실행을 차단했습니다. Smart App Control 또는 다른 정책이 원인일 수 있습니다.',
+      eventLog:
+        '1. 이벤트 뷰어 → 응용 프로그램 및 서비스 로그 → Microsoft → Windows → CodeIntegrity → Operational을 여세요.',
+      eventDetails:
+        '2. 실행에 실패한 시각의 이벤트 3077을 찾으세요. 다음 필드를 확인하여 차단된 파일과 정책을 파악하세요:',
+      signatureDetails:
+        '3. 서명에 대한 자세한 내용은 Correlation ActivityID가 같은 이벤트 3089에서 확인하세요.',
+      resolution:
+        '4. 차단된 파일의 게시자 또는 시스템 관리자에게 파일 출처와 디지털 서명을 확인하세요. Windows 보안 보호는 활성화된 상태로 유지하세요.',
+      path: '실행 대상:',
+      systemError: '원래 시스템 오류:',
+      documentation: 'Microsoft 진단 안내:',
+    },
     elevationRequired: {
       title: 'X-Plane 실행 실패: 관리자 권한이 필요합니다 (오류 740)',
       causes: '가능한 원인:',
@@ -163,22 +187,54 @@ export default {
     Patch: '패치',
   },
   patch: {
-    backupAutoDeleteNotice: '복원이 검증되면 이 백업을 삭제합니다.',
-    backupDeleted: '백업을 삭제했습니다',
+    actionHelpLabel: '‘{action}’ 도움말',
+    recoveryFiles: '임시 복구 파일',
+    recoveryHint:
+      '패치 작업이 중단되면서 임시 복사본이 남았습니다. 수동 복구용으로 보관하거나 삭제하여 디스크 공간을 확보할 수 있습니다.',
+    cleanupButton: '임시 복사본 삭제',
+    cleanupHelp:
+      '복구에 필요한 복사본은 먼저 다른 곳에 보관하세요. 선택한 임시 복구 복사본만 삭제합니다. 현재 항공기 파일과 다른 패치 기록은 그대로 유지됩니다.',
+    cleanupConfirm:
+      '‘{name}’의 임시 복구 복사본을 영구적으로 삭제할까요? 항공기 파일과 다른 패치 기록은 유지됩니다.',
+    recoveryCleared: '‘{name}’의 임시 복구 복사본을 삭제했습니다',
+    managePatches: '패치 관리',
+    installedPatches: '설치된 패치',
+    noPatches: '이 항공기에 기록된 패치가 없습니다.',
+    recordUnavailable: '패치 기록을 읽을 수 없습니다.',
+    protectPatch: '업데이트 시 이 패치 유지',
+    preserveHint:
+      '이 항공기의 업데이트에는 패치 보호가 켜져 있습니다. 공유 파일은 하나의 패치라도 보호하면 유지됩니다. 다른 업데이트 항목은 각각의 보호 설정을 따릅니다.',
+    protectionOff:
+      '이 항공기의 업데이트에서는 ‘{option}’ 옵션이 꺼져 있습니다. 이 패치의 선택은 저장되며, 패치 보호가 켜진 다른 업데이트 항목에는 계속 적용됩니다.',
+    overwrittenFiles: '덮어쓴 파일({count}개)',
+    noOriginals: '원본을 백업하지 않아 이 패치가 덮어쓴 파일을 복원할 수 없습니다.',
+    overlap:
+      '나중에 설치된 패치 ‘{name}’의 기록을 먼저 처리하세요. 두 패치가 일부 파일을 함께 사용합니다.',
+    unreadableBlocker:
+      '먼저 읽을 수 없는 기록 ‘{name}’을 처리하세요. 어떤 파일에 영향을 주는지 확인할 수 없습니다.',
+    legacyRestore:
+      '이전 버전의 백업은 덮어쓴 파일의 후속 변경 사항을 감지할 수 없습니다. 복원하면 해당 변경 사항이 사라질 수 있습니다.',
+    interrupted:
+      '설치가 중단되었습니다. 패치를 복원하면 저장된 원본을 복구하고 추가된 파일 중 변경되지 않은 파일을 제거합니다.',
+    restorePatch: '패치 복원',
+    afterRestore: '확인 후 패치 기록과 백업을 삭제하고 이 패치의 업데이트 보호를 해제합니다.',
+    forgetPatch: '패치 기록 삭제',
+    forgetHelp:
+      '이 기록과 여기에 보관한 원본 파일의 백업을 삭제합니다. 이후 이 기록으로는 파일을 복원할 수 없습니다. 현재 항공기 파일은 그대로 유지되며 이후 업데이트에서 변경될 수 있습니다. 패치 보호가 켜진 업데이트 항목은 다른 패치가 보호하는 파일을 계속 건너뜁니다.',
+    forgetConfirm:
+      '‘{name}’의 기록과 백업을 영구적으로 삭제할까요? 항공기 파일은 그대로 유지되며 이 패치의 업데이트 보호는 해제됩니다.',
+    recordRemoved: '‘{name}’의 패치 기록을 삭제했습니다',
+    skippedFiles: '파일 {count}개를 건너뛰었습니다',
+    refreshRecords: '패치 기록 새로고침',
     backupCleanupFailed: '복원은 검증했으나 백업을 삭제하지 못했습니다: {reason}',
     addedFiles: '추가된 파일 {count}개',
-    removeAddedFiles: '패치로 추가된 파일도 삭제',
+    removeAddedFiles: '이 패치가 추가한 파일 중 변경되지 않은 파일 제거',
+    removeAddedFilesHelp:
+      '설치 전에 항공기 폴더의 지정된 대상 경로에 파일이 있었다면 덮어쓴 파일로, 없었다면 새로 추가한 파일로 기록합니다. 이 옵션을 선택하면 복원할 때 추가된 파일의 체크섬을 설치 당시의 기록과 비교해 일치하는 파일만 삭제합니다. 변경된 파일은 유지하고 이미 없는 파일은 건너뜁니다. 선택하지 않으면 추가된 파일을 유지합니다.',
     addedFilesNotRecorded: '이 백업에는 추가된 파일이 기록되지 않았습니다.',
     restoreRemoveConfirm:
       '{aircraft}의 {backup}을 복원하시겠습니까? 변경되지 않은 추가 파일만 삭제됩니다.',
     removedAddedFiles: '추가된 파일 {count}개를 삭제했습니다',
-    skippedAddedFiles: '변경된 파일 {count}개를 유지했습니다',
-    backupTitle: '패치 백업',
-    backupFiles: '백업 파일 {count}개',
-    noBackups: '이 항공기의 패치 백업이 없습니다.',
-    backupUnavailable: '백업을 사용할 수 없음',
-    restoring: '복원 중…',
-    restoreBackup: '패치 백업 복원…',
     restoreConfirm:
       '{aircraft}의 {backup}에 백업된 파일을 복원하시겠습니까? 패치로 추가한 파일은 유지됩니다.',
     restoreSuccess: '백업 파일 {count}개를 복원했습니다',
@@ -214,7 +270,8 @@ export default {
     aircraftRoot: '항공기 루트',
     unmappedHint: '매핑되지 않은 폴더 — 클릭하여 매핑을 추가하세요:',
     backupLabel: '패치 백업 보관',
-    backupHint: '덮어쓴 파일을 보관하고 복원에 필요한 추가 파일을 기록합니다.',
+    backupHint:
+      '복원에 필요한 원본 파일을 저장합니다. 이 옵션을 꺼도 패치에서 설치한 모든 파일은 기록됩니다.',
     preparing: '준비 중…',
     install: '패치 설치',
     installAsPatch: '패치로 설치',
@@ -865,6 +922,19 @@ export default {
     ziboMajorCleanInstallHint:
       '이번 Zibo 주요 업데이트는 먼저 해당 전체 패키지를 설치한 뒤, 그 버전에 맞는 최신 패치를 자동으로 적용합니다. 먼저 유지할 항목을 선택하세요.',
     useBeta: 'Beta 채널 사용',
+    skunkRunning: '이 설치 경로에서 X-Plane이 실행 중입니다.',
+    skunkWhenClosed: 'X-Plane 종료 후 업데이트',
+    skunkUpdateAnyway: '지금 업데이트',
+    skunkWaiting: 'X-Plane 종료 대기 중',
+    skunkChangelog: '변경 기록',
+    skunkReadme: '안내 문서',
+    skunkReinstall:
+      '이 채널의 파일을 다시 설치합니다. 제외한 파일과 한 번만 설치하는 기존 파일은 유지됩니다.',
+    removeChannel: '채널 삭제',
+    removeChannelPrompt: '{channel} 채널을 삭제하고 기본 채널로 돌아갈까요?',
+    skunkChannel: 'SkunkCrafts 채널',
+    skunkChannelChanged:
+      'SkunkCrafts 채널이 변경되었습니다. 업데이트하기 전에 새 계획을 확인하세요.',
     includeLiveries: '도색 포함',
     applyBlacklist: '차단 목록 삭제 적용',
     rollbackOnFailure: '실패 시 되돌리기',
@@ -887,6 +957,7 @@ export default {
     warnings: '경고',
     refreshPlan: '계획 새로 고침',
     startUpdate: '업데이트',
+    startRepair: '복구',
     updateAvailablePanel: '업데이트 가능',
     repairRequired: '복구 필요',
     updating: '업데이트 중...',

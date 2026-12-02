@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use crate::logger;
 use crate::management_index::read_version_info_with_url;
+use crate::skunk_updater::{local_config_path, resolve_target_path};
 use crate::task_control::TaskControl;
 use crate::x_updater_profile::{
     find_profile_in_folder, parse_tagged_update_url, write_credentials_in_folder, XUpdaterProfile,
@@ -26,7 +27,6 @@ pub use crate::skunk_updater::{
     SkunkUpdateResult as AddonUpdateResult,
 };
 
-const SKUNK_CFG_FILE: &str = "skunkcrafts_updater.cfg";
 const XUPDATER_AUTH_PATH: &str = "/api/v2/service/auth/consumers";
 const XUPDATER_UPDATES_PATH: &str = "/api/v2/experimental/updates";
 const LOG_CTX: &str = "addon_updater";
@@ -62,7 +62,7 @@ fn enforce_obfuscated_xupdater_lock(
     folder_name: &str,
     target_path: &Path,
 ) -> Result<()> {
-    if target_path.join(SKUNK_CFG_FILE).exists() {
+    if local_config_path(target_path).is_some() {
         return Ok(());
     }
     if find_profile_in_folder(target_path).is_some() {
@@ -446,7 +446,7 @@ pub async fn build_update_plan(
     progress_callback: Option<AddonUpdateProgressCallback>,
 ) -> Result<AddonUpdatePlan> {
     log_addon_info(format!(
-        "build_update_plan start itemType={} folder={} beta={} includeLiveries={} applyBlacklist={} rollback={} parallelDownloads={:?}",
+        "build_update_plan start itemType={} folder={} beta={:?} includeLiveries={} applyBlacklist={} rollback={} parallelDownloads={:?}",
         item_type,
         folder_name,
         options.use_beta,
@@ -491,13 +491,14 @@ pub async fn build_update_plan(
     );
     ensure_not_cancelled(task_control.as_ref(), "scan")?;
 
-    if target_path.join(SKUNK_CFG_FILE).exists() {
-        log_addon_info("detected legacy updater metadata; delegating to legacy updater flow");
-        return crate::skunk_updater::build_update_plan(
+    if local_config_path(&target_path).is_some() {
+        log_addon_info("Using the SkunkCrafts updater to plan the update");
+        return crate::skunk_updater::check_product(
             xplane_path,
             item_type,
             folder_name,
             options,
+            task_control,
         )
         .await;
     }
@@ -567,7 +568,7 @@ pub async fn fetch_update_preview(
     );
     ensure_not_cancelled(task_control.as_ref(), "check")?;
 
-    if target_path.join(SKUNK_CFG_FILE).exists() {
+    if local_config_path(&target_path).is_some() {
         return Err(anyhow!(
             "Preview flow is only available for x-updater targets"
         ));
@@ -660,7 +661,7 @@ pub async fn execute_update(
     progress_callback: Option<AddonUpdateProgressCallback>,
 ) -> Result<AddonUpdateResult> {
     log_addon_info(format!(
-        "execute_update start itemType={} folder={} beta={} includeLiveries={} applyBlacklist={} rollback={} parallelDownloads={:?}",
+        "execute_update start itemType={} folder={} beta={:?} includeLiveries={} applyBlacklist={} rollback={} parallelDownloads={:?}",
         item_type,
         folder_name,
         options.use_beta,
@@ -690,27 +691,10 @@ pub async fn execute_update(
     }
     enforce_obfuscated_xupdater_lock(item_type, folder_name, &target_path)?;
 
-    emit_progress_event(
-        &progress_callback,
-        item_type,
-        folder_name,
-        "install",
-        "started",
-        0.0,
-        0,
-        0,
-        0,
-        0,
-        0.0,
-        None,
-        Some("Preparing installation".to_string()),
-    );
     ensure_not_cancelled(task_control.as_ref(), "install")?;
 
-    if target_path.join(SKUNK_CFG_FILE).exists() {
-        log_addon_info(
-            "detected legacy updater metadata; delegating to legacy updater execution flow",
-        );
+    if local_config_path(&target_path).is_some() {
+        log_addon_info("Using the SkunkCrafts updater to install the update");
         let mapped_progress_callback: Option<crate::skunk_updater::SkunkUpdateProgressCallback> =
             progress_callback.as_ref().map(|cb| {
                 let addon_cb = Arc::clone(cb);
@@ -745,6 +729,22 @@ pub async fn execute_update(
         )
         .await;
     }
+
+    emit_progress_event(
+        &progress_callback,
+        item_type,
+        folder_name,
+        "install",
+        "started",
+        0.0,
+        0,
+        0,
+        0,
+        0,
+        0.0,
+        None,
+        Some("Preparing installation".to_string()),
+    );
 
     let context = prepare_xupdater_context(
         item_type,
@@ -1003,9 +1003,9 @@ pub fn set_updater_credentials(
     let target_path = resolve_target_path(xplane_path, item_type, folder_name)?;
     enforce_obfuscated_xupdater_lock(item_type, folder_name, &target_path)?;
 
-    if target_path.join(SKUNK_CFG_FILE).exists() {
+    if local_config_path(&target_path).is_some() {
         return Err(anyhow!(
-            "This addon is using legacy updater metadata and does not support account credentials"
+            "SkunkCrafts metadata has no account credential fields"
         ));
     }
 
@@ -1021,7 +1021,7 @@ pub fn get_updater_credentials(
     let target_path = resolve_target_path(xplane_path, item_type, folder_name)?;
     enforce_obfuscated_xupdater_lock(item_type, folder_name, &target_path)?;
 
-    if target_path.join(SKUNK_CFG_FILE).exists() {
+    if local_config_path(&target_path).is_some() {
         return Ok(None);
     }
 
@@ -1094,15 +1094,22 @@ fn build_xupdater_plan(
         manual_download_url: None,
         manual_download_reason: None,
         zibo_install_mode: None,
+        notes: None,
+        product_name: None,
+        livery_updates: None,
         remote_locked: false,
         has_update: !add_files.is_empty() || !replace_files.is_empty() || !delete_files.is_empty(),
         estimated_download_bytes,
         add_files,
         replace_files,
         delete_files,
+        ignored_files: Vec::new(),
         skip_files: Vec::new(),
         warnings: context.warnings.clone(),
         has_beta_config: false,
+        active_channel: None,
+        skunk_channels: None,
+        legacy_beta_enabled: false,
     })
 }
 
@@ -1115,7 +1122,7 @@ async fn prepare_xupdater_context(
     progress_callback: Option<AddonUpdateProgressCallback>,
 ) -> Result<XPlanContext> {
     log_addon_info(format!(
-        "prepare_xupdater_context start target={} beta={} includeLiveries={} applyBlacklist={} parallelDownloads={:?}",
+        "prepare_xupdater_context start target={} beta={:?} includeLiveries={} applyBlacklist={} parallelDownloads={:?}",
         target_path.display(),
         options.use_beta,
         options.include_liveries,
@@ -1791,7 +1798,7 @@ fn requested_channel(options: &AddonUpdateOptions) -> String {
         Some("beta") => "beta",
         Some("stable") | Some("release") => "stable",
         _ => {
-            if options.use_beta {
+            if options.use_beta.unwrap_or(false) {
                 "beta"
             } else {
                 "stable"
@@ -3074,35 +3081,6 @@ fn md5_for_file(path: &Path, task_control: Option<&TaskControl>) -> Result<Strin
 
 fn md5_for_bytes(data: &[u8]) -> String {
     format!("{:x}", md5::compute(data))
-}
-
-fn resolve_target_path(xplane_path: &Path, item_type: &str, folder_name: &str) -> Result<PathBuf> {
-    if folder_name.trim().is_empty() {
-        return Err(anyhow!("Folder name cannot be empty"));
-    }
-    if folder_name.contains("..") {
-        return Err(anyhow!("Folder name contains invalid traversal segment"));
-    }
-
-    let normalized_folder = folder_name.replace('\\', "/");
-
-    let base_path = match item_type {
-        "aircraft" | "livery" => xplane_path.join("Aircraft"),
-        "plugin" => xplane_path.join("Resources").join("plugins"),
-        "scenery" => xplane_path.join("Custom Scenery"),
-        other => return Err(anyhow!("Unsupported item type '{}'", other)),
-    };
-
-    let target_path = base_path.join(normalized_folder);
-    if !target_path.exists() {
-        return Err(anyhow!(
-            "Target path does not exist: {}",
-            target_path.display()
-        ));
-    }
-
-    crate::path_utils::validate_child_path(&base_path, &target_path)
-        .map_err(|e| anyhow!("Invalid target path: {}", e))
 }
 
 fn normalize_manifest_path(path: &str) -> Result<String> {

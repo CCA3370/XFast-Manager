@@ -2,14 +2,21 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
+import { startupAdMessages } from './startupAds.ts'
+
+import { skunkCatalogMessages } from './skunkCatalog.ts'
 
 export default {
+  skunk: skunkCatalogMessages.ja,
+  startupAd: startupAdMessages.ja,
   settingsPanels: settingsPanelMessages.ja,
   settingsSetup: directoryMessages.ja,
   healthDetails: healthDetailMessages.ja,
   flightPlanDetails: flightPlanDetailMessages.ja,
+  flightPlanner: flightPlannerMessages.ja,
   flightPlans: {
     conflictTitle: '同名のフライトプランがあります',
     conflictDescription:
@@ -33,6 +40,7 @@ export default {
     confirmDelete: '{name} を完全に削除しますか？',
   },
   common: {
+    developedBy: '{publisher} が開発',
     home: 'インストール',
     settings: '設定',
     save: '保存',
@@ -113,6 +121,22 @@ export default {
     launchFailed: 'X-Planeの起動に失敗しました',
     launchTimeout:
       'X-Plane の起動がタイムアウトしました。 X-Planeが正常に動作しているか確認してください。',
+    applicationControlBlocked: {
+      title: 'Windows が X-Plane の起動をブロックしました（4551）',
+      description:
+        'Windows のアプリケーション制御ポリシーにより起動がブロックされました。Smart App Control または別のポリシーが原因の可能性があります。',
+      eventLog:
+        '1. イベント ビューアー → アプリケーションとサービス ログ → Microsoft → Windows → CodeIntegrity → Operational を開いてください。',
+      eventDetails:
+        '2. 起動に失敗した時刻のイベント 3077 を探し、次のフィールドからブロックされたファイルとポリシーを確認してください：',
+      signatureDetails:
+        '3. 署名の詳細は、同じ Correlation ActivityID を持つイベント 3089 で確認できます。',
+      resolution:
+        '4. ブロックされたファイルの発行元またはシステム管理者に、入手元とデジタル署名の確認を依頼してください。Windows のセキュリティ保護は有効にしたままにしてください。',
+      path: '起動対象：',
+      systemError: '元のシステムエラー：',
+      documentation: 'Microsoft の診断ガイド：',
+    },
     elevationRequired: {
       title: 'X-Plane の起動に失敗しました: 管理者権限が必要です (エラー 740)',
       causes: '考えられる原因:',
@@ -163,22 +187,54 @@ export default {
     Patch: 'パッチ',
   },
   patch: {
-    backupAutoDeleteNotice: '復元結果の検証後、このバックアップは削除されます。',
-    backupDeleted: 'バックアップを削除しました',
+    actionHelpLabel: '「{action}」の説明',
+    recoveryFiles: '復旧用の一時ファイル',
+    recoveryHint:
+      'パッチ操作の中断時に一時コピーが残りました。手動復旧用に保管するか、削除して空き容量を増やせます。',
+    cleanupButton: '一時コピーを削除',
+    cleanupHelp:
+      '復旧に必要なコピーは先に別の場所へ保存してください。削除されるのは選択した復旧用の一時コピーだけです。現在の機体ファイルと他のパッチの記録はそのまま残ります。',
+    cleanupConfirm:
+      '「{name}」の復旧用一時コピーを完全に削除しますか？ 機体ファイルと他のパッチ記録は保持されます。',
+    recoveryCleared: '「{name}」の復旧用一時コピーを削除しました',
+    managePatches: 'パッチを管理',
+    installedPatches: 'インストール済みパッチ',
+    noPatches: 'この機体に記録されたパッチはありません。',
+    recordUnavailable: 'パッチの記録を読み込めません。',
+    protectPatch: '更新時にこのパッチを保持',
+    preserveHint:
+      'この機体の更新ではパッチ保護が有効です。共有ファイルは、いずれかのパッチが保護していれば保持されます。他の更新項目には個別の保護設定があります。',
+    protectionOff:
+      'この機体の更新項目では「{option}」がオフです。このパッチの設定は保存され、パッチ保護が有効な他の更新項目には引き続き適用されます。',
+    overwrittenFiles: '上書きしたファイル（{count} 件）',
+    noOriginals: '元のファイルはバックアップされていないため、上書きしたファイルは復元できません。',
+    overlap:
+      '先に「{name}」の記録を処理してください。後から適用されたこのパッチが同じファイルを使用しています。',
+    unreadableBlocker:
+      '先に読み込めない記録「{name}」を処理してください。対象ファイルを確認できません。',
+    legacyRestore:
+      'この古いバックアップでは、上書き後の編集を検出できません。復元すると編集内容が失われる場合があります。',
+    interrupted:
+      'インストールが中断されました。パッチを復元すると、保存した元のファイルを戻し、変更されていない追加ファイルを削除します。',
+    restorePatch: 'パッチを復元',
+    afterRestore: '検証後にこのパッチの記録とバックアップを削除し、更新時の保護を解除します。',
+    forgetPatch: '記録を削除',
+    forgetHelp:
+      'この記録と、ここに保存された元ファイルのバックアップを削除します。この記録からは復元できなくなります。現在の機体ファイルはそのまま残りますが、今後の更新で変更される場合があります。パッチ保護が有効な更新項目では、他のパッチが保護しているファイルは引き続きスキップされます。',
+    forgetConfirm:
+      '「{name}」の記録とバックアップを完全に削除しますか？ 機体のファイルはそのまま残り、このパッチによる更新時の保護は終了します。',
+    recordRemoved: '「{name}」のパッチ記録を削除しました',
+    skippedFiles: 'ファイル {count} 件をスキップしました',
+    refreshRecords: 'パッチの記録を再読み込み',
     backupCleanupFailed: '復元は確認できましたが、バックアップの削除に失敗しました: {reason}',
     addedFiles: '追加ファイル {count} 件',
-    removeAddedFiles: 'パッチで追加されたファイルも削除する',
+    removeAddedFiles: 'このパッチが追加した未変更のファイルを削除する',
+    removeAddedFilesHelp:
+      'インストール前に、機体フォルダー内の割り当て先にファイルがあれば上書き、なければ追加として記録されます。チェックすると、復元時に追加ファイルのチェックサムをインストール時の記録と照合し、一致したものだけを削除します。変更されたファイルは残し、すでに存在しないものはスキップします。チェックを外すと追加ファイルは残ります。',
     addedFilesNotRecorded: 'このバックアップには追加ファイルの記録がありません。',
     restoreRemoveConfirm:
       '{aircraft} の {backup} を復元しますか？変更されていない追加ファイルだけが削除されます。',
     removedAddedFiles: '追加ファイル {count} 件を削除しました',
-    skippedAddedFiles: '変更済みのファイル {count} 件を保持しました',
-    backupTitle: 'パッチのバックアップ',
-    backupFiles: 'バックアップ済みファイル {count} 件',
-    noBackups: 'この機体のパッチバックアップはありません。',
-    backupUnavailable: 'バックアップを利用できません',
-    restoring: '復元中…',
-    restoreBackup: 'パッチのバックアップを復元…',
     restoreConfirm:
       '{aircraft} の {backup} にあるバックアップを復元しますか？パッチが追加したファイルは残ります。',
     restoreSuccess: '{count} 件のバックアップファイルを復元しました',
@@ -214,7 +270,8 @@ export default {
     aircraftRoot: '機体のルート',
     unmappedHint: '未マッピングのフォルダ — クリックしてマッピングを追加：',
     backupLabel: 'パッチのバックアップを保持する',
-    backupHint: '上書きされるファイルを保存し、復元用に追加ファイルを記録します。',
+    backupHint:
+      '復元用に元のファイルを保存します。この設定がオフでも、インストールしたすべてのパッチファイルが記録されます。',
     preparing: '準備しています…',
     install: 'パッチをインストール',
     installAsPatch: 'パッチとしてインストール',
@@ -861,6 +918,19 @@ export default {
     ziboMajorCleanInstallHint:
       'この Zibo のメジャーアップデートでは、まず対応するフルパッケージをインストールし、その後この版向けの最新パッチを自動適用します。先に保持する内容を選択してください。',
     useBeta: 'ベータチャネルを使用する',
+    skunkRunning: 'このインストール先の X-Plane が起動しています。',
+    skunkWhenClosed: 'X-Plane 終了後に更新',
+    skunkUpdateAnyway: '今すぐ更新',
+    skunkWaiting: 'X-Plane の終了を待機中',
+    skunkChangelog: '変更履歴',
+    skunkReadme: '説明書',
+    skunkReinstall:
+      'このチャンネルのファイルを再インストールします。除外したファイルと初回のみインストールするファイルは保持されます。',
+    removeChannel: 'チャンネルを削除',
+    removeChannelPrompt: '{channel} を削除してメインチャンネルに戻りますか？',
+    skunkChannel: 'SkunkCrafts チャンネル',
+    skunkChannelChanged:
+      'SkunkCrafts チャンネルが変更されました。更新前に新しいプランを確認してください。',
     includeLiveries: 'カラーリングを含める',
     applyBlacklist: 'ブラックリスト削除の適用',
     rollbackOnFailure: '失敗時のロールバック',
@@ -883,6 +953,7 @@ export default {
     warnings: '警告',
     refreshPlan: 'リフレッシュプラン',
     startUpdate: 'アップデート',
+    startRepair: '修復',
     updateAvailablePanel: '利用可能なアップデート',
     repairRequired: '修理が必要です',
     updating: '更新中...',

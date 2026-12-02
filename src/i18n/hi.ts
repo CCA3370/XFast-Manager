@@ -2,14 +2,21 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
+import { startupAdMessages } from './startupAds.ts'
+
+import { skunkCatalogMessages } from './skunkCatalog.ts'
 
 export default {
+  skunk: skunkCatalogMessages.hi,
+  startupAd: startupAdMessages.hi,
   settingsPanels: settingsPanelMessages.hi,
   settingsSetup: directoryMessages.hi,
   healthDetails: healthDetailMessages.hi,
   flightPlanDetails: flightPlanDetailMessages.hi,
+  flightPlanner: flightPlannerMessages.hi,
   flightPlans: {
     conflictTitle: 'उड़ान योजना पहले से मौजूद है',
     conflictDescription:
@@ -33,6 +40,7 @@ export default {
     confirmDelete: '{name} को हमेशा के लिए हटाएँ?',
   },
   common: {
+    developedBy: '{publisher} द्वारा विकसित',
     home: 'स्थापित करें',
     settings: 'सेटिंग्स',
     save: 'सहेजें',
@@ -111,6 +119,22 @@ export default {
     launchFailed: 'X-Plane चालू नहीं हो सका',
     launchTimeout:
       'X-Plane चालू होने का समय समाप्त हो गया। कृपया जांचें कि X-Plane सही से चल रहा है।',
+    applicationControlBlocked: {
+      title: 'Windows ने X-Plane को शुरू होने से रोका (4551)',
+      description:
+        'Windows की एप्लिकेशन नियंत्रण नीति ने इस बार शुरू होने से रोका। इसका कारण Smart App Control या कोई अन्य नीति हो सकती है।',
+      eventLog:
+        '1. इवेंट व्यूअर → एप्लिकेशन और सेवा लॉग → Microsoft → Windows → CodeIntegrity → Operational खोलें।',
+      eventDetails:
+        '2. शुरू होने में विफलता के समय का इवेंट 3077 खोजें। रोकी गई फ़ाइल और नीति की पहचान के लिए ये फ़ील्ड देखें:',
+      signatureDetails:
+        '3. हस्ताक्षर के विवरण के लिए समान Correlation ActivityID वाला इवेंट 3089 देखें।',
+      resolution:
+        '4. रोकी गई फ़ाइल के प्रकाशक या सिस्टम व्यवस्थापक से उसके स्रोत और डिजिटल हस्ताक्षर की पुष्टि करें। Windows की सुरक्षा सुविधाएँ चालू रखें।',
+      path: 'शुरू की जाने वाली फ़ाइल:',
+      systemError: 'मूल सिस्टम त्रुटि:',
+      documentation: 'Microsoft निदान मार्गदर्शिका:',
+    },
     elevationRequired: {
       title: 'X-Plane चालू करना विफल: व्यवस्थापक अनुमति आवश्यक (त्रुटि 740)',
       causes: 'संभावित कारण:',
@@ -161,25 +185,60 @@ export default {
     Patch: 'पैच',
   },
   patch: {
-    backupAutoDeleteNotice: 'बहाली की पुष्टि होने के बाद यह बैकअप हटा दिया जाएगा।',
-    backupDeleted: 'बैकअप हटा दिया गया',
+    actionHelpLabel: '“{action}” के बारे में',
+    recoveryFiles: 'बहाली की अस्थायी फ़ाइलें',
+    recoveryHint:
+      'पैच की प्रक्रिया बीच में रुकने से अस्थायी प्रतियाँ रह गई हैं। इन्हें मैन्युअल बहाली के लिए रख सकते हैं या डिस्क स्थान खाली करने के लिए हटा सकते हैं।',
+    cleanupButton: 'अस्थायी प्रतियाँ हटाएँ',
+    cleanupHelp:
+      'बहाली के लिए जिन प्रतियों की ज़रूरत पड़ सकती है, उन्हें पहले कहीं और सहेज लें। केवल चुनी हुई अस्थायी प्रतियाँ हटेंगी। विमान की मौजूदा फ़ाइलें और दूसरे पैच के रिकॉर्ड बने रहेंगे।',
+    cleanupConfirm:
+      'क्या {name} की बहाली की अस्थायी प्रतियाँ हमेशा के लिए हटाएँ? विमान की फ़ाइलें और अन्य पैच रिकॉर्ड सुरक्षित रहेंगे।',
+    recoveryCleared: '{name} की बहाली की अस्थायी प्रतियाँ हटा दी गईं',
+    managePatches: 'पैच प्रबंधित करें',
+    installedPatches: 'इंस्टॉल किए गए पैच',
+    noPatches: 'इस विमान के लिए कोई पैच दर्ज नहीं है।',
+    recordUnavailable: 'पैच का रिकॉर्ड पढ़ा नहीं जा सका।',
+    protectPatch: 'अपडेट के दौरान यह पैच बनाए रखें',
+    preserveHint:
+      'इस विमान के अपडेट के लिए पैच सुरक्षा चालू है। अगर कोई भी पैच साझा फ़ाइल को सुरक्षा देता है, तो वह बनी रहेगी। दूसरे अपडेट आइटम की सुरक्षा सेटिंग अलग होती है।',
+    protectionOff:
+      'इस विमान के अपडेट के लिए “{option}” बंद है। इस पैच के लिए आपका चुनाव सहेजा जाता है और उन दूसरे अपडेट आइटम पर भी लागू रहता है जिनकी पैच सुरक्षा चालू है।',
+    overwrittenFiles: 'ओवरराइट की गई फ़ाइलें ({count})',
+    noOriginals:
+      'मूल फ़ाइलों का बैकअप नहीं लिया गया था। ओवरराइट की गई फ़ाइलें बहाल नहीं की जा सकतीं।',
+    overlap:
+      'पहले {name} पैच का रिकॉर्ड देखें और उसका निपटारा करें। बाद में इंस्टॉल हुआ यह पैच इनमें से कुछ फ़ाइलें भी इस्तेमाल करता है।',
+    unreadableBlocker:
+      'पहले {name} के अपठनीय रिकॉर्ड का निपटारा करें। इससे प्रभावित फ़ाइलों का पता नहीं चल सका।',
+    legacyRestore:
+      'यह पुराना बैकअप ओवरराइट की गई फ़ाइलों में बाद के बदलाव नहीं पहचान सकता। बहाल करने पर वे बदलाव मिट सकते हैं।',
+    interrupted:
+      'इंस्टॉलेशन बीच में रुक गया था। सहेजी गई मूल फ़ाइलें वापस पाने और बिना बदलाव वाली नई फ़ाइलें हटाने के लिए पैच बहाल करें।',
+    restorePatch: 'पैच बहाल करें',
+    afterRestore:
+      'सत्यापन के बाद इस पैच का रिकॉर्ड, उसके बैकअप और अपडेट के दौरान इसकी सुरक्षा हटा दी जाएगी।',
+    forgetPatch: 'पैच का रिकॉर्ड हटाएँ',
+    forgetHelp:
+      'यह रिकॉर्ड और इसमें सहेजी गई मूल फ़ाइलों की प्रतियाँ हट जाएँगी। फिर इस रिकॉर्ड से फ़ाइलें बहाल नहीं की जा सकेंगी। विमान की मौजूदा फ़ाइलें बनी रहेंगी। आगे के अपडेट इन फ़ाइलों को बदल सकते हैं। जिन अपडेट आइटम में पैच सुरक्षा चालू है, वे किसी दूसरे पैच से सुरक्षित फ़ाइलों को अब भी छोड़ देंगे।',
+    forgetConfirm:
+      'क्या {name} का रिकॉर्ड और उसके बैकअप हमेशा के लिए हटाएँ? विमान की फ़ाइलें जैसी हैं वैसी ही रहेंगी। अपडेट के दौरान इस पैच की सुरक्षा समाप्त हो जाएगी।',
+    recordRemoved: '{name} का पैच रिकॉर्ड हटा दिया गया',
+    skippedFiles: '{count} फ़ाइल छोड़ी गई | {count} फ़ाइलें छोड़ी गईं',
+    refreshRecords: 'पैच रिकॉर्ड फिर से लोड करें',
     backupCleanupFailed: 'बहाली की पुष्टि हुई, लेकिन बैकअप नहीं हट सका: {reason}',
-    addedFiles: '{count} जोड़ी गई फ़ाइलें',
-    removeAddedFiles: 'पैच से जोड़ी गई फ़ाइलें भी हटाएँ',
+    addedFiles: '{count} जोड़ी गई फ़ाइल | {count} जोड़ी गई फ़ाइलें',
+    removeAddedFiles: 'इस पैच से जोड़ी गई ऐसी फ़ाइलें हटाएँ जिनमें कोई बदलाव नहीं हुआ',
+    removeAddedFilesHelp:
+      'इंस्टॉल करने से पहले विमान के फ़ोल्डर में तय किए गए पथ पर फ़ाइल मौजूद थी तो पैच ने उसे बदला। वहाँ फ़ाइल नहीं थी तो वह नई जोड़ी गई। यह विकल्प चुनने पर बहाली के दौरान केवल वही नई फ़ाइलें हटेंगी जिनका चेकसम इंस्टॉल के समय दर्ज चेकसम से मेल खाता है। बदली हुई फ़ाइलें बनी रहेंगी और जो अब मौजूद नहीं हैं उन्हें छोड़ दिया जाएगा। विकल्प न चुनने पर नई फ़ाइलें बनी रहेंगी।',
     addedFilesNotRecorded: 'इस बैकअप में जोड़ी गई फ़ाइलों का रिकॉर्ड नहीं है।',
     restoreRemoveConfirm:
       '{aircraft} के लिए {backup} बहाल करें? केवल वे जोड़ी गई फ़ाइलें हटेंगी जिनमें बदलाव नहीं हुआ है।',
-    removedAddedFiles: '{count} जोड़ी गई फ़ाइलें हटाई गईं',
-    skippedAddedFiles: '{count} बदली गई फ़ाइलें रखी गईं',
-    backupTitle: 'पैच बैकअप',
-    backupFiles: 'बैकअप में {count} फ़ाइलें',
-    noBackups: 'इस विमान का कोई पैच बैकअप नहीं है।',
-    backupUnavailable: 'बैकअप उपलब्ध नहीं है',
-    restoring: 'बहाल किया जा रहा है…',
-    restoreBackup: 'पैच बैकअप बहाल करें…',
+    removedAddedFiles: '{count} जोड़ी गई फ़ाइल हटाई गई | {count} जोड़ी गई फ़ाइलें हटाई गईं',
     restoreConfirm:
       '{aircraft} के लिए {backup} में बैकअप की गई फ़ाइलें बहाल करें? पैच द्वारा जोड़ी गई फ़ाइलें बनी रहेंगी।',
-    restoreSuccess: 'बैकअप की गई {count} फ़ाइलें बहाल की गईं',
+    restoreSuccess:
+      'बैकअप की गई {count} फ़ाइल बहाल की गई | बैकअप की गई {count} फ़ाइलें बहाल की गईं',
     selectAircraft: 'विमान चुनें',
     noReliableMatch: 'कोई स्पष्ट मिलान नहीं मिला। इस पैच के लिए विमान चुनें।',
     title: 'विमान पैच इंस्टॉल करें',
@@ -212,7 +271,8 @@ export default {
     aircraftRoot: 'विमान की मूल',
     unmappedHint: 'बिना मैप किए फ़ोल्डर — मैपिंग जोड़ने के लिए क्लिक करें:',
     backupLabel: 'पैच का बैकअप रखें',
-    backupHint: 'बहाली के लिए बदली गई फ़ाइलें सहेजता है और जोड़ी गई फ़ाइलों का रिकॉर्ड रखता है।',
+    backupHint:
+      'बहाली के लिए मूल फ़ाइलें सहेजता है। इसे बंद रखने पर भी पैच से इंस्टॉल होने वाली सभी फ़ाइलें दर्ज की जाती हैं।',
     preparing: 'तैयार किया जा रहा है…',
     install: 'पैच इंस्टॉल करें',
     installAsPatch: 'पैच के रूप में इंस्टॉल करें',
@@ -874,6 +934,19 @@ export default {
     ziboMajorCleanInstallHint:
       'यह Zibo मुख्य अपडेट पहले संबंधित पूर्ण पैकेज स्थापित करेगा, फिर उसी संस्करण का नवीनतम पैच अपने-आप लागू करेगा। पहले चुनें कि क्या सुरक्षित रखना है।',
     useBeta: 'बीटा चैनल का उपयोग करें',
+    skunkRunning: 'इस इंस्टॉलेशन से X-Plane चल रहा है।',
+    skunkWhenClosed: 'X-Plane बंद होने पर अपडेट करें',
+    skunkUpdateAnyway: 'फिर भी अपडेट करें',
+    skunkWaiting: 'X-Plane बंद होने की प्रतीक्षा है',
+    skunkChangelog: 'बदलावों की सूची',
+    skunkReadme: 'परिचय फ़ाइल',
+    skunkReinstall:
+      'इस चैनल की फ़ाइलें फिर से इंस्टॉल करें। छोड़ी गई और केवल एक बार इंस्टॉल होने वाली मौजूदा फ़ाइलें सुरक्षित रहेंगी।',
+    removeChannel: 'चैनल हटाएँ',
+    removeChannelPrompt: '{channel} को हटाकर मुख्य चैनल पर वापस जाएँ?',
+    skunkChannel: 'SkunkCrafts चैनल',
+    skunkChannelChanged:
+      'SkunkCrafts चैनल बदल गया है। अपडेट करने से पहले नई योजना की समीक्षा करें।',
     includeLiveries: 'लिवरी शामिल करें',
     applyBlacklist: 'काली सूची हटाव लागू करें',
     rollbackOnFailure: 'विफलता पर पूर्ववत करें',
@@ -896,6 +969,7 @@ export default {
     warnings: 'चेतावनियाँ',
     refreshPlan: 'योजना ताज़ा करें',
     startUpdate: 'अद्यतन करें',
+    startRepair: 'मरम्मत करें',
     updateAvailablePanel: 'अद्यतन उपलब्ध',
     repairRequired: 'मरम्मत आवश्यक',
     updating: 'अद्यतन हो रहा है...',

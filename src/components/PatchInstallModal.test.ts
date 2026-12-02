@@ -1,8 +1,15 @@
 // @vitest-environment happy-dom
 
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PatchPlan, PatchInstallSummary, PatchMappingInput } from '@/types'
+import type {
+  PatchPlan,
+  PatchInstallSummary,
+  PatchMappingInput,
+  PatchTargetDetection,
+} from '@/types'
+import { useAppStore } from '@/stores/app'
 
 const api = vi.hoisted(() => ({
   detectPatchTargetAircraft: vi.fn(),
@@ -22,7 +29,6 @@ vi.mock('@/services/storage', () => ({
     savedMappings.delete(key)
   },
 }))
-vi.mock('@/stores/app', () => ({ useAppStore: () => ({ xplanePath: '/sim' }) }))
 vi.mock('@/stores/toast', () => ({ useToastStore: () => ({ warning: vi.fn() }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
@@ -85,7 +91,15 @@ function button(label: string) {
 async function open() {
   wrapper = mount(PatchInstallModal, {
     props: { archivePath: '/patch.zip' },
-    global: { stubs: { teleport: true }, mocks: { $t: (key: string) => key } },
+    global: {
+      stubs: { teleport: true },
+      mocks: {
+        $t: (key: string, values?: number | { count?: number }) => {
+          const count = typeof values === 'number' ? values : values?.count
+          return count === undefined ? key : `${key} ${count}`
+        },
+      },
+    },
   })
   await flushPromises()
 }
@@ -95,6 +109,8 @@ async function preview() {
 }
 
 beforeEach(() => {
+  setActivePinia(createPinia())
+  useAppStore().xplanePath = '/sim'
   vi.useFakeTimers()
   vi.resetAllMocks()
   savedMappings.clear()
@@ -113,6 +129,44 @@ afterEach(() => {
 })
 
 describe('patch installation confirmation', () => {
+  it.each([
+    [7, 2, 5],
+    [3, 0, 3],
+    [3, 3, 0],
+  ])('shows the split for %i mapped files and %i overwrites', async (total, overwritten, added) => {
+    api.summarizePatchInstall.mockResolvedValue(
+      summary({ totalFiles: total, overwriteCount: overwritten }),
+    )
+    await open()
+    expect(wrapper.text()).toContain(`patch.addedFiles ${added}`)
+    expect(wrapper.text()).toContain(`patch.filesOverwritten ${overwritten}`)
+  })
+
+  it('discards aircraft detection when the installation changes before the modal closes', async () => {
+    const pending = deferred<PatchTargetDetection>()
+    api.detectPatchTargetAircraft.mockReturnValue(pending.promise)
+    await open()
+    useAppStore().xplanePath = '/replacement'
+    pending.resolve({
+      candidates: [
+        {
+          folderName: 'A',
+          displayName: 'A',
+          matchedCount: 1,
+          fileCount: 1,
+          matchScore: 1,
+          bestOffset: '',
+          bestDestination: '',
+          ambiguousMapping: false,
+          confidence: 'high',
+        },
+      ],
+      recommendedFolder: 'A',
+    })
+    await flushPromises()
+    expect(api.inferPatchMappings).not.toHaveBeenCalled()
+  })
+
   it('blocks installation until the preview completes', async () => {
     const pending = deferred<PatchInstallSummary>()
     api.summarizePatchInstall.mockReturnValue(pending.promise)
@@ -233,7 +287,7 @@ describe('patch installation confirmation', () => {
     expect(wrapper.text()).toContain('patch.inferring')
     newSummary.resolve(summary({ totalFiles: 2, overwriteCount: 0 }))
     await flushPromises()
-    expect(wrapper.text()).not.toContain('patch.filesOverwritten')
+    expect(wrapper.text()).toContain('patch.filesOverwritten 0')
     expect(wrapper.get<HTMLInputElement>('input[type=checkbox]').element.checked).toBe(true)
     await installButton().trigger('click')
     expect(api.buildPatchInstallTasks).toHaveBeenCalledWith(

@@ -25,6 +25,7 @@ export type ApiErrorCode =
   | 'migration_failed'
   | 'environment_error'
   | 'external_software_blocked'
+  | 'application_control_blocked'
   | 'internal'
 
 export type ApiErrorOrigin =
@@ -312,7 +313,7 @@ export interface InstallTask {
   patchBackup?: boolean
   /** For Patch: selected aircraft root that all write targets must stay inside */
   patchAircraftRoot?: string
-  /** For Patch: shared backup session dir for all tasks of one patch install */
+  /** Per-install record directory, including optional copies of the original files */
   patchBackupDir?: string
 }
 
@@ -403,8 +404,15 @@ export interface PatchBackupSession {
   id: string
   name: string
   timestamp: number | null
+  /** Size of the original file, whether or not a restorable copy was kept. */
   files: { path: string; sizeBytes: number }[]
   addedFiles: string[] | null
+  hasBackup: boolean
+  preserveEnabled: boolean
+  legacy: boolean
+  interrupted: boolean
+  cleanupOnly: boolean
+  blockedBy: string | null
   error: string | null
 }
 
@@ -582,6 +590,8 @@ export interface SceneryIndexScanResult {
 }
 
 export interface SceneryManagerEntry {
+  cfgDisabled?: boolean
+  updateCheckFailed?: boolean
   folderName: string
   category: SceneryCategory
   subPriority: number
@@ -619,6 +629,7 @@ export interface SceneryManagerData {
 // ========== Management Types ==========
 
 export interface AircraftInfo {
+  updateCheckFailed?: boolean
   folderName: string
   displayName: string
   acfFile: string
@@ -647,6 +658,7 @@ export interface LiveryInfo {
 }
 
 export interface PluginInfo {
+  updateCheckFailed?: boolean
   folderName: string
   displayName: string
   xplFiles: string[]
@@ -663,7 +675,45 @@ export interface PluginInfo {
   scriptCount: number
 }
 
-export type AddonUpdatableItemType = 'aircraft' | 'plugin' | 'scenery' | 'livery'
+export type AddonUpdatableItemType =
+  | 'aircraft'
+  | 'plugin'
+  | 'scenery'
+  | 'livery'
+  | 'other'
+  | 'custom'
+
+export interface SkunkProduct {
+  itemType: Exclude<AddonUpdatableItemType, 'livery'>
+  folderName: string
+  displayName: string
+  version: string | null
+  disabled: boolean
+  channel: string
+  selectedChannel?: string
+  pack: string | null
+  member: string | null
+  configError?: string
+}
+
+export interface SkunkMember {
+  id: string
+  folder: string
+  depot: string
+}
+
+export interface SkunkPack {
+  id: string
+  name: string
+  missing: SkunkMember[]
+}
+
+export interface SkunkInventory {
+  addons: SkunkProduct[]
+  packs: SkunkPack[]
+  customFolders: string[]
+  warnings: string[]
+}
 
 export interface AddonUpdateDrawerTask {
   itemType: AddonUpdatableItemType
@@ -671,14 +721,19 @@ export interface AddonUpdateDrawerTask {
   displayName: string
   initialLocalVersion?: string
   initialTargetVersion?: string
+  updateProvider?: string
 }
 
 export interface AddonUpdateOptions {
-  useBeta: boolean
+  useBeta?: boolean
   includeLiveries: boolean
+  /** Explicit choice for this item. Otherwise SkunkCrafts can use its aircraft cfg. */
+  itemLiveries?: boolean
   applyBlacklist: boolean
+  preserveInstalledPatches: boolean
   rollbackOnFailure: boolean
   parallelDownloads?: number
+  crcWorkers?: number
   channel?: 'stable' | 'beta' | 'alpha'
   freshInstall?: boolean
   preserveLiveries?: boolean
@@ -686,6 +741,9 @@ export interface AddonUpdateOptions {
   chunkedDownloadEnabled?: boolean
   threadsPerTask?: number
   totalThreads?: number
+  runningAction?: 'wait' | 'force'
+  fullCheck?: boolean
+  expectedSkunkModule?: string
 }
 
 export interface AddonUpdatePreview {
@@ -702,6 +760,12 @@ export interface AddonUpdatePreview {
 export type AddonManualDownloadReason = 'drive-limit' | 'release-page'
 
 export type ZiboInstallMode = 'patch' | 'major-clean'
+
+export interface SkunkChannelChoices {
+  selected: string | null
+  mainLabel: string
+  channels: string[]
+}
 
 export interface AddonUpdatePlan {
   provider?: string
@@ -720,8 +784,32 @@ export interface AddonUpdatePlan {
   replaceFiles: string[]
   deleteFiles: string[]
   skipFiles: string[]
+  ignoredFiles?: string[]
   warnings: string[]
   hasBetaConfig: boolean
+  activeChannel?: string
+  productName?: string
+  liveryUpdates?: boolean
+  notes?: { changelog?: string | null; readme?: string | null }
+  skunkChannels?: SkunkChannelChoices
+  legacyBetaEnabled?: boolean
+}
+
+export interface AddonUpdateProgressEvent {
+  xplanePath: string
+  rootGeneration?: number
+  itemType: string
+  folderName: string
+  stage: string
+  status: string
+  percentage: number
+  processedBytes: number
+  totalBytes: number
+  processedUnits: number
+  totalUnits: number
+  currentFile?: string | null
+  speedBytesPerSec: number
+  message?: string | null
 }
 
 export interface AddonUpdateResult {
@@ -859,6 +947,7 @@ export interface CslScanResult {
 }
 
 export interface CslProgress {
+  request_id: string
   package_name: string
   current_file: number
   total_files: number

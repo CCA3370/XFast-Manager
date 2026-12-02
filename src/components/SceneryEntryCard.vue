@@ -2,9 +2,9 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
-import { useAppStore } from '@/stores/app'
 import { useModalStore } from '@/stores/modal'
 import { useLockStore } from '@/stores/lock'
+import { useXplaneViewRoot } from '@/composables/useXplaneViewRoot'
 import { useSceneryStore } from '@/stores/scenery'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import type { SceneryManagerEntry } from '@/types'
@@ -50,9 +50,9 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const appStore = useAppStore()
 const modalStore = useModalStore()
 const lockStore = useLockStore()
+const { xplanePath, isCurrentRoot } = useXplaneViewRoot()
 const sceneryStore = useSceneryStore()
 const contextMenu = useContextMenu()
 
@@ -173,30 +173,28 @@ const assignedCustomGroup = computed(() =>
 )
 
 // Lock state
-const isItemLocked = computed(() => lockStore.isLocked('scenery', props.entry.folderName))
+const isItemLocked = computed(() =>
+  lockStore.isLocked('scenery', props.entry.folderName, xplanePath),
+)
 
 function handleToggleLock() {
-  lockStore.toggleLock('scenery', props.entry.folderName)
+  if (isCurrentRoot()) void lockStore.toggleLock('scenery', props.entry.folderName, xplanePath)
 }
 
 async function handleDoubleClick() {
-  if (props.showCheckbox) return
-  if (isGlobalAirportsEntry.value) return
-
-  if (!appStore.xplanePath) {
-    modalStore.showError(t('sceneryManager.noXplanePath'))
-    return
-  }
+  if (!isCurrentRoot() || props.showCheckbox || isGlobalAirportsEntry.value) return
 
   try {
     await invoke('open_scenery_folder', {
-      xplanePath: appStore.xplanePath,
+      xplanePath,
       folderName: props.entry.folderName,
     })
   } catch (error) {
+    if (!isCurrentRoot()) return
     const apiError = parseApiError(error)
     if (apiError?.code === 'not_found') {
       await sceneryStore.loadData()
+      if (!isCurrentRoot()) return
       modalStore.showError({
         code: 'not_found',
         message: t('sceneryManager.stalePathMessage'),

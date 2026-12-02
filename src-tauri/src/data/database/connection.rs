@@ -81,8 +81,10 @@ async fn configure_pragmas(db: &DatabaseConnection) -> Result<(), ApiError> {
 /// - Large cache size for better read performance
 /// - Memory-mapped I/O for faster reads
 pub async fn open_connection_async() -> Result<DatabaseConnection, ApiError> {
-    let db_path = get_database_path();
+    open_connection_at(&get_database_path()).await
+}
 
+pub async fn open_connection_at(db_path: &Path) -> Result<DatabaseConnection, ApiError> {
     // Ensure parent directory exists
     if let Some(parent) = db_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
@@ -104,6 +106,17 @@ pub async fn open_connection_async() -> Result<DatabaseConnection, ApiError> {
     configure_pragmas(&db).await?;
 
     Ok(db)
+}
+
+pub(super) async fn open_read_only_at(db_path: &Path) -> Result<DatabaseConnection, ApiError> {
+    let path = db_path.to_path_buf();
+    let mut options = ConnectOptions::new("sqlite:");
+    options
+        .max_connections(1)
+        .connect_timeout(Duration::from_secs(10))
+        .sqlx_logging(false)
+        .map_sqlx_sqlite_opts(move |opts| opts.filename(&path).read_only(true));
+    Database::connect(options).await.map_err(ApiError::from)
 }
 
 /// Open an in-memory database for testing

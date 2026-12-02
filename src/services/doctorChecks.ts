@@ -3,7 +3,6 @@ import { getErrorMessage } from '@/types'
 import type {
   AircraftInfo,
   AirportFlattenOverride,
-  AddonUpdatableItemType,
   CslScanResult,
   DoctorEnvironmentReport,
   DoctorNavdataLayer,
@@ -24,11 +23,15 @@ import type {
 } from '@/types/doctor'
 import { getItem, STORAGE_KEYS } from '@/services/storage'
 import {
-  hasAddonUpdateBetaPreference,
+  batchDownloadOptions,
+  readAddonDownloadPreferences,
+} from '@/services/addonDownloadPreferences'
+import { rootStorageKey } from '@/utils/xplaneStorage'
+import {
+  getAddonUpdateChannelOverrides,
   getUpdateProvider,
   usesRemoteUpdateCheck,
   normalizeAddonUpdateItemBetaPreferences,
-  type AddonUpdateItemBetaPreferences,
 } from '@/utils/addonUpdatePreferences'
 
 const LOW_DISK_WARNING_BYTES = 10 * 1024 * 1024 * 1024
@@ -135,16 +138,6 @@ function formatBytes(bytes: number): string {
 
 function detectBeta(raw: string | null): boolean {
   return Boolean(raw && /(-b\d|beta|-d\d|\bdev\b|alpha|-rc)/i.test(raw))
-}
-
-function betaFoldersFor(
-  preferences: AddonUpdateItemBetaPreferences,
-  itemType: AddonUpdatableItemType,
-  items: Array<{ folderName: string }>,
-): string[] {
-  return items
-    .filter((item) => hasAddonUpdateBetaPreference(preferences, itemType, item.folderName))
-    .map((item) => item.folderName)
 }
 
 function logSection(category: string): DoctorSection {
@@ -1276,10 +1269,14 @@ function createAddonUpdateCheck(context: DoctorCheckContext): DoctorCheckDefinit
     modes: ['full'],
     timeoutMs: 60_000,
     async run() {
-      const betaPreferences = normalizeAddonUpdateItemBetaPreferences(
-        await getItem<unknown>(STORAGE_KEYS.ADDON_UPDATE_ITEM_BETA_PREFERENCES),
-      )
       const xplanePath = context.xplanePath
+      const [storedBeta, downloads] = await Promise.all([
+        getItem<unknown>(
+          rootStorageKey(STORAGE_KEYS.ADDON_UPDATE_ITEM_BETA_PREFERENCES, xplanePath),
+        ),
+        readAddonDownloadPreferences(xplanePath),
+      ])
+      const betaPreferences = normalizeAddonUpdateItemBetaPreferences(storedBeta)
       const sources = [
         {
           type: 'aircraft',
@@ -1326,7 +1323,8 @@ function createAddonUpdateCheck(context: DoctorCheckContext): DoctorCheckDefinit
             responses = await invoke<Addon[]>(command, {
               xplanePath,
               [argument]: candidates,
-              betaFolders: betaFoldersFor(betaPreferences, type, candidates),
+              ...getAddonUpdateChannelOverrides(betaPreferences, type, candidates),
+              ...batchDownloadOptions(downloads, xplanePath, type, candidates),
               ...(type !== 'aircraft' ? { checkMigrations: true } : {}),
             })
           } catch (error) {
@@ -1532,8 +1530,8 @@ function createCslUpdateCheck(context: DoctorCheckContext): DoctorCheckDefinitio
     timeoutMs: 120_000,
     async run() {
       const [customPaths, installLocation, activeServer] = await Promise.all([
-        getItem<string[]>(STORAGE_KEYS.CSL_CUSTOM_PATHS),
-        getItem<string>(STORAGE_KEYS.CSL_INSTALL_LOCATION),
+        getItem<string[]>(rootStorageKey(STORAGE_KEYS.CSL_CUSTOM_PATHS, context.xplanePath)),
+        getItem<string>(rootStorageKey(STORAGE_KEYS.CSL_INSTALL_LOCATION, context.xplanePath)),
         getItem<string>(STORAGE_KEYS.CSL_ACTIVE_SERVER_BASE_URL),
       ])
       const serverBaseUrl = activeServer || DEFAULT_CSL_SERVER

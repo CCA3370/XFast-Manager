@@ -1,6 +1,6 @@
 {
   "productName": "XFast Manager",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "identifier": "com.xfastmanager.tool",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -34,6 +34,7 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "SimWired Labs",
     "createUpdaterArtifacts": true,
     "targets": ["app", "dmg", "deb", "rpm", "appimage", "msi"],
     "icon": [

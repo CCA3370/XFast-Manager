@@ -2,14 +2,21 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
+import { startupAdMessages } from './startupAds.ts'
+
+import { skunkCatalogMessages } from './skunkCatalog.ts'
 
 export default {
+  skunk: skunkCatalogMessages.ar,
+  startupAd: startupAdMessages.ar,
   settingsPanels: settingsPanelMessages.ar,
   settingsSetup: directoryMessages.ar,
   healthDetails: healthDetailMessages.ar,
   flightPlanDetails: flightPlanDetailMessages.ar,
+  flightPlanner: flightPlannerMessages.ar,
   flightPlans: {
     conflictTitle: 'خطة الرحلة موجودة بالفعل',
     conflictDescription:
@@ -33,6 +40,7 @@ export default {
     confirmDelete: 'هل تريد حذف {name} نهائيًا؟',
   },
   common: {
+    developedBy: 'من تطوير {publisher}',
     home: 'تثبيت',
     settings: 'الإعدادات',
     save: 'حفظ',
@@ -110,6 +118,22 @@ export default {
     launchDirectly: 'تشغيل مباشرة',
     launchFailed: 'فشل تشغيل X-Plane',
     launchTimeout: 'انتهت مهلة تشغيل X-Plane. يرجى التحقق من أنه يعمل بشكل صحيح.',
+    applicationControlBlocked: {
+      title: 'حظر Windows تشغيل X-Plane ‏(4551)',
+      description:
+        'حظرت سياسة تحكم بالتطبيقات في Windows محاولة التشغيل هذه. قد يكون السبب Smart App Control أو سياسة أخرى.',
+      eventLog:
+        '1. افتح عارض الأحداث → سجلات التطبيقات والخدمات → Microsoft → Windows → CodeIntegrity → Operational.',
+      eventDetails:
+        '2. ابحث عن الحدث 3077 في وقت فشل التشغيل. راجع هذه الحقول لتحديد الملف المحظور والسياسة:',
+      signatureDetails:
+        '3. للاطلاع على تفاصيل التوقيع، راجع الحدث 3089 الذي يحمل قيمة Correlation ActivityID نفسها.',
+      resolution:
+        '4. تحقق من مصدر الملف المحظور وتوقيعه الرقمي مع ناشره أو مسؤول النظام. أبقِ ميزات الأمان في Windows مفعّلة.',
+      path: 'هدف التشغيل:',
+      systemError: 'خطأ النظام الأصلي:',
+      documentation: 'دليل التشخيص من Microsoft:',
+    },
     elevationRequired: {
       title: 'فشل تشغيل X-Plane: يلزم امتياز المسؤول (الخطأ 740)',
       causes: 'الأسباب المحتملة:',
@@ -160,25 +184,57 @@ export default {
     Patch: 'تصحيح',
   },
   patch: {
-    backupAutoDeleteNotice: 'ستُحذف هذه النسخة الاحتياطية بعد التحقق من الاستعادة.',
-    backupDeleted: 'تم حذف النسخة الاحتياطية',
+    actionHelpLabel: 'معلومات عن «{action}»',
+    recoveryFiles: 'ملفات الاسترداد المؤقتة',
+    recoveryHint:
+      'تركت عملية تصحيح متوقفة نسخاً مؤقتة. يمكنك الاحتفاظ بها للاسترداد اليدوي أو حذفها لتوفير مساحة على القرص.',
+    cleanupButton: 'حذف النسخ المؤقتة',
+    cleanupHelp:
+      'احفظ أولاً أي نسخ قد تحتاج إليها للاسترداد. ستُحذف نسخ الاسترداد المؤقتة المحددة فقط. ستبقى ملفات الطائرة الحالية وسجلات التصحيحات الأخرى كما هي.',
+    cleanupConfirm:
+      'هل تريد حذف نسخ الاسترداد المؤقتة لـ {name} نهائياً؟ ستبقى ملفات الطائرة وسجلات التصحيحات الأخرى محفوظة.',
+    recoveryCleared: 'حُذفت نسخ الاسترداد المؤقتة لـ {name}',
+    managePatches: 'إدارة التصحيحات',
+    installedPatches: 'التصحيحات المثبّتة',
+    noPatches: 'لا توجد تصحيحات مسجّلة لهذه الطائرة.',
+    recordUnavailable: 'تعذّرت قراءة سجلّ التصحيح.',
+    protectPatch: 'الاحتفاظ بهذا التصحيح أثناء التحديث',
+    preserveHint:
+      'حماية التصحيحات مفعّلة لتحديث هذه الطائرة. يُحتفظ بالملف المشترك إذا كان أي تصحيح يحميه. لكل عنصر تحديث آخر إعداد حماية خاص به.',
+    protectionOff:
+      'خيار «{option}» معطّل لتحديث هذه الطائرة. يُحفظ اختيارك لهذا التصحيح ويظل سارياً على عناصر التحديث الأخرى التي فُعّلت حمايتها.',
+    overwrittenFiles: 'الملفات التي استُبدلت ({count})',
+    noOriginals:
+      'لم تُحفظ نسخ من الملفات الأصلية، لذا تتعذّر استعادة الملفات التي استبدلها التصحيح.',
+    overlap: 'عالِج {name} أولاً. ثُبّت هذا التصحيح لاحقاً ويستخدم بعض الملفات نفسها.',
+    unreadableBlocker:
+      'عالِج أولاً سجلّ {name} الذي تعذّرت قراءته. لا يُعرف ما الملفات التي يؤثر فيها.',
+    legacyRestore:
+      'لا تكشف هذه النسخة الاحتياطية القديمة التعديلات اللاحقة على الملفات المستبدلة. قد تؤدي الاستعادة إلى فقدان تلك التعديلات.',
+    interrupted:
+      'توقّف التثبيت قبل اكتماله. استعد التصحيح لاسترجاع الملفات الأصلية المحفوظة وإزالة الملفات المضافة التي لم تتغيّر.',
+    restorePatch: 'استعادة التصحيح',
+    afterRestore: 'بعد التحقق، سيُحذف سجلّ التصحيح ونسخه الاحتياطية وتنتهي حمايته أثناء التحديث.',
+    forgetPatch: 'إزالة سجلّ التصحيح',
+    forgetHelp:
+      'سيُحذف السجلّ وأي نسخ احتياطية حفظها من الملفات الأصلية. لن تتمكّن بعدها من استعادة الملفات من هذا السجلّ. ستبقى ملفات الطائرة الحالية كما هي، وقد تغيّرها التحديثات اللاحقة. ستستمر عناصر التحديث التي فُعّلت حمايتها في تخطّي الملفات التي يحميها تصحيح آخر.',
+    forgetConfirm:
+      'هل تريد إزالة سجلّ {name} وحذف نسخه الاحتياطية نهائياً؟ ستبقى ملفات الطائرة كما هي وتنتهي حمايتها بواسطة هذا التصحيح أثناء التحديث.',
+    recordRemoved: 'أُزيل سجلّ التصحيح {name}',
+    skippedFiles: 'الملفات التي تم تخطّيها ({count})',
+    refreshRecords: 'إعادة تحميل سجلات التصحيحات',
     backupCleanupFailed: 'تم التحقق من الاستعادة لكن تعذر حذف النسخة الاحتياطية: {reason}',
-    addedFiles: '{count} ملفات مضافة',
-    removeAddedFiles: 'إزالة الملفات التي أضافها التصحيح أيضًا',
+    addedFiles: 'الملفات المضافة ({count})',
+    removeAddedFiles: 'إزالة الملفات التي أضافها هذا التصحيح ولم تتغيّر',
+    removeAddedFilesHelp:
+      'إذا كان الملف موجوداً في مسار الوجهة المحدد داخل مجلد الطائرة قبل التثبيت، فقد استبدله التصحيح. وإذا لم يكن موجوداً فقد أضافه. عند تفعيل هذا الخيار تحذف الاستعادة الملفات المضافة فقط إذا طابقت بصمة محتواها البصمة المسجلة عند التثبيت. تبقى الملفات المعدّلة كما هي ويُتخطّى ما فُقد منها. عند تعطيل الخيار تبقى الملفات المضافة.',
     addedFilesNotRecorded: 'لم تُسجل الملفات المضافة في هذه النسخة الاحتياطية.',
     restoreRemoveConfirm:
       'استعادة {backup} للطائرة {aircraft}؟ ستُزال الملفات المضافة التي لم تتغير فقط.',
-    removedAddedFiles: 'تمت إزالة {count} ملفات مضافة',
-    skippedAddedFiles: 'تم الاحتفاظ بـ {count} ملفات معدّلة',
-    backupTitle: 'نسخ التصحيحات الاحتياطية',
-    backupFiles: '{count} ملفات في النسخة الاحتياطية',
-    noBackups: 'لا توجد نسخ احتياطية للتصحيحات لهذه الطائرة.',
-    backupUnavailable: 'النسخة الاحتياطية غير متاحة',
-    restoring: 'جارٍ الاستعادة…',
-    restoreBackup: 'استعادة نسخة التصحيح الاحتياطية…',
+    removedAddedFiles: 'الملفات المضافة التي أُزيلت ({count})',
     restoreConfirm:
       'هل تريد استعادة ملفات {backup} للطائرة {aircraft}؟ ستبقى الملفات التي أضافها التصحيح.',
-    restoreSuccess: 'تمت استعادة {count} من الملفات الاحتياطية',
+    restoreSuccess: 'الملفات التي استُعيدت من النسخ الاحتياطية ({count})',
     selectAircraft: 'اختر طائرة',
     noReliableMatch: 'لا توجد مطابقة واضحة. اختر الطائرة المخصصة لهذا التصحيح.',
     title: 'تثبيت تصحيح الطائرة',
@@ -211,7 +267,8 @@ export default {
     aircraftRoot: 'جذر الطائرة',
     unmappedHint: 'مجلدات غير معيَّنة — انقر لإضافة تعيين:',
     backupLabel: 'الاحتفاظ بنسخة احتياطية للتصحيح',
-    backupHint: 'يحفظ الملفات المستبدلة ويسجل الملفات المضافة لتسهيل الاستعادة.',
+    backupHint:
+      'يحفظ الملفات الأصلية لاستعادتها. تُسجّل جميع الملفات التي يثبّتها التصحيح حتى عند تعطيل هذا الخيار.',
     preparing: 'جارٍ التحضير…',
     install: 'تثبيت التصحيح',
     installAsPatch: 'تثبيت كتصحيح',
@@ -857,6 +914,18 @@ export default {
     ziboMajorCleanInstallHint:
       'سيقوم هذا التحديث الرئيسي لـ Zibo أولًا بتثبيت الحزمة الكاملة المناسبة، ثم يطبق تلقائيًا أحدث تصحيح لهذا الإصدار. اختر أولًا ما تريد الاحتفاظ به.',
     useBeta: 'استخدام القناة التجريبية',
+    skunkRunning: 'يعمل X-Plane من هذا التثبيت.',
+    skunkWhenClosed: 'التحديث بعد إغلاق X-Plane',
+    skunkUpdateAnyway: 'التحديث على أي حال',
+    skunkWaiting: 'بانتظار إغلاق X-Plane',
+    skunkChangelog: 'سجل التغييرات',
+    skunkReadme: 'ملف التعليمات',
+    skunkReinstall:
+      'أعد تثبيت ملفات هذه القناة. ستُحفظ الملفات المستثناة والملفات المثبتة لمرة واحدة.',
+    removeChannel: 'إزالة القناة',
+    removeChannelPrompt: 'هل تريد إزالة {channel} والعودة إلى القناة الرئيسية؟',
+    skunkChannel: 'قناة SkunkCrafts',
+    skunkChannelChanged: 'تغيّرت قناة SkunkCrafts. راجع الخطة الجديدة قبل التحديث.',
     includeLiveries: 'تضمين الطلاءات',
     applyBlacklist: 'تطبيق عمليات حذف القائمة السوداء',
     rollbackOnFailure: 'التراجع عند الفشل',
@@ -879,6 +948,7 @@ export default {
     warnings: 'تحذيرات',
     refreshPlan: 'تحديث الخطة',
     startUpdate: 'تحديث',
+    startRepair: 'إصلاح',
     updateAvailablePanel: 'تحديث متاح',
     repairRequired: 'الإصلاح مطلوب',
     updating: 'جارٍ التحديث...',

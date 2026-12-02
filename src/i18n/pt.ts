@@ -2,14 +2,21 @@ import { settingsPanelMessages } from './settingsPanels.ts'
 import { directoryMessages } from './directory.ts'
 import { healthDetailMessages } from './healthDetails.ts'
 import { flightPlanDetailMessages } from './flightPlanDetails.ts'
+import { flightPlannerMessages } from './flightPlanner.ts'
 import type { LocaleSchema } from './schema'
 import { doctorCenterMessages } from './doctorCenter.ts'
+import { startupAdMessages } from './startupAds.ts'
+
+import { skunkCatalogMessages } from './skunkCatalog.ts'
 
 export default {
+  skunk: skunkCatalogMessages.pt,
+  startupAd: startupAdMessages.pt,
   settingsPanels: settingsPanelMessages.pt,
   settingsSetup: directoryMessages.pt,
   healthDetails: healthDetailMessages.pt,
   flightPlanDetails: flightPlanDetailMessages.pt,
+  flightPlanner: flightPlannerMessages.pt,
   flightPlans: {
     conflictTitle: 'O plano de voo já existe',
     conflictDescription:
@@ -33,6 +40,7 @@ export default {
     confirmDelete: 'Excluir {name} permanentemente?',
   },
   common: {
+    developedBy: 'Desenvolvido por {publisher}',
     home: 'Instalar',
     settings: 'Configurações',
     save: 'Salvar',
@@ -113,6 +121,22 @@ export default {
     launchFailed: 'Falha ao iniciar o X-Plane',
     launchTimeout:
       'O tempo de inicialização do X-Plane expirou. Verifique se o X-Plane está funcionando corretamente.',
+    applicationControlBlocked: {
+      title: 'O Windows bloqueou a inicialização do X-Plane (4551)',
+      description:
+        'Uma política de controle de aplicativos do Windows bloqueou esta inicialização. A causa pode ser o Smart App Control ou outra política.',
+      eventLog:
+        '1. Abra o Visualizador de Eventos → Logs de Aplicativos e Serviços → Microsoft → Windows → CodeIntegrity → Operational.',
+      eventDetails:
+        '2. Procure o evento 3077 no horário da falha. Verifique estes campos para identificar o arquivo bloqueado e a política:',
+      signatureDetails:
+        '3. Para detalhes da assinatura, consulte o evento 3089 com o mesmo Correlation ActivityID.',
+      resolution:
+        '4. Verifique a origem e a assinatura digital do arquivo bloqueado com o fornecedor ou o administrador do sistema. Mantenha as proteções de segurança do Windows ativadas.',
+      path: 'Destino da inicialização:',
+      systemError: 'Erro original do sistema:',
+      documentation: 'Guia de diagnóstico da Microsoft:',
+    },
     elevationRequired: {
       title: 'Falha ao iniciar o X-Plane: privilégios de administrador necessários (Erro 740)',
       causes: 'Possíveis causas:',
@@ -163,25 +187,60 @@ export default {
     Patch: 'Correção',
   },
   patch: {
-    backupAutoDeleteNotice: 'Este backup será excluído após a verificação da restauração.',
-    backupDeleted: 'Backup excluído',
+    actionHelpLabel: 'Sobre “{action}”',
+    recoveryFiles: 'Arquivos temporários de recuperação',
+    recoveryHint:
+      'Uma operação de patch interrompida deixou cópias temporárias. Mantenha-as para recuperação manual ou exclua-as para liberar espaço.',
+    cleanupButton: 'Excluir cópias temporárias',
+    cleanupHelp:
+      'Guarde primeiro as cópias de que possa precisar para a recuperação. Apenas as cópias temporárias selecionadas serão excluídas. Os arquivos atuais da aeronave e os demais registros de patches serão mantidos.',
+    cleanupConfirm:
+      'Excluir permanentemente as cópias temporárias de recuperação de {name}? Os arquivos da aeronave e os demais registros de patches serão preservados.',
+    recoveryCleared: 'Cópias temporárias de recuperação de {name} excluídas',
+    managePatches: 'Gerenciar patches',
+    installedPatches: 'Patches instalados',
+    noPatches: 'Nenhum patch foi registrado para esta aeronave.',
+    recordUnavailable: 'Não foi possível ler o registro do patch.',
+    protectPatch: 'Preservar este patch nas atualizações',
+    preserveHint:
+      'A proteção de patches está ativa para a atualização desta aeronave. Um arquivo compartilhado é mantido se algum patch o proteger. Os demais itens têm ajustes de proteção próprios.',
+    protectionOff:
+      'A opção “{option}” está desativada para a atualização desta aeronave. A escolha para este patch fica salva e continua valendo para outros itens com a proteção ativa.',
+    overwrittenFiles: 'Arquivos sobrescritos ({count})',
+    noOriginals:
+      'Os originais não foram salvos. Os arquivos sobrescritos não podem ser restaurados.',
+    overlap:
+      'Resolva primeiro o patch {name}. Ele foi instalado depois e usa alguns dos mesmos arquivos.',
+    unreadableBlocker:
+      'Resolva primeiro o registro ilegível de {name}. Não se sabe quais arquivos ele afeta.',
+    legacyRestore:
+      'Este backup antigo não detecta edições posteriores nos arquivos sobrescritos. A restauração pode substituir essas edições.',
+    interrupted:
+      'A instalação foi interrompida. Restaure o patch para recuperar os originais salvos e remover os arquivos adicionados que não foram alterados.',
+    restorePatch: 'Restaurar patch',
+    afterRestore:
+      'Após a verificação, o registro, os backups e a proteção deste patch serão removidos.',
+    forgetPatch: 'Remover registro',
+    forgetHelp:
+      'O registro e as cópias dos arquivos originais salvas nele serão excluídos. Não será mais possível restaurar arquivos a partir desse registro. Os arquivos atuais da aeronave serão mantidos. Atualizações futuras poderão alterá-los. Itens com a proteção ativa continuarão ignorando arquivos protegidos por outro patch.',
+    forgetConfirm:
+      'Remover permanentemente o registro e os backups de {name}? Os arquivos da aeronave serão mantidos como estão. Este patch deixará de protegê-los nas atualizações.',
+    recordRemoved: 'Registro de {name} removido',
+    skippedFiles: '{count} arquivo ignorado | {count} arquivos ignorados',
+    refreshRecords: 'Recarregar registros de patches',
     backupCleanupFailed: 'Restauração verificada, mas não foi possível excluir o backup: {reason}',
-    addedFiles: '{count} arquivos adicionados',
-    removeAddedFiles: 'Remover também os arquivos adicionados pela correção',
+    addedFiles: '{count} arquivo adicionado | {count} arquivos adicionados',
+    removeAddedFiles: 'Remover os arquivos adicionados por este patch que não foram alterados',
+    removeAddedFilesHelp:
+      'Se já havia um arquivo no caminho de destino definido na aeronave antes da instalação, o patch o sobrescreveu. Caso contrário, ele foi adicionado. Com a opção marcada, a restauração só remove arquivos adicionados cuja soma de verificação coincide com a registrada na instalação. Arquivos alterados são mantidos e os ausentes são ignorados. Com a opção desmarcada, os arquivos adicionados são mantidos.',
     addedFilesNotRecorded: 'Este backup não registra os arquivos adicionados.',
     restoreRemoveConfirm:
       'Restaurar {backup} para {aircraft}? Apenas os arquivos adicionados e inalterados serão removidos.',
-    removedAddedFiles: '{count} arquivos adicionados removidos',
-    skippedAddedFiles: '{count} arquivos alterados mantidos',
-    backupTitle: 'Backups de correções',
-    backupFiles: '{count} arquivos no backup',
-    noBackups: 'Não há backups de correções para esta aeronave.',
-    backupUnavailable: 'Backup indisponível',
-    restoring: 'Restaurando…',
-    restoreBackup: 'Restaurar backup da correção…',
+    removedAddedFiles:
+      '{count} arquivo adicionado removido | {count} arquivos adicionados removidos',
     restoreConfirm:
       'Restaurar os arquivos de {backup} para {aircraft}? Os arquivos adicionados pela correção serão mantidos.',
-    restoreSuccess: '{count} arquivos restaurados do backup',
+    restoreSuccess: '{count} arquivo restaurado do backup | {count} arquivos restaurados do backup',
     selectAircraft: 'Escolha uma aeronave',
     noReliableMatch:
       'Não há correspondência clara. Selecione a aeronave à qual esta correção se destina.',
@@ -216,7 +275,8 @@ export default {
     aircraftRoot: 'raiz da aeronave',
     unmappedHint: 'Pastas não mapeadas — clique para adicionar um mapeamento:',
     backupLabel: 'Manter um backup da correção',
-    backupHint: 'Salva os arquivos sobrescritos e registra os adicionados para a restauração.',
+    backupHint:
+      'Salva os originais para restauração. Todos os arquivos instalados pelo patch são registrados mesmo com esta opção desativada.',
     preparing: 'Preparando…',
     install: 'Instalar correção',
     installAsPatch: 'Instalar como correção',
@@ -893,6 +953,18 @@ export default {
     ziboMajorCleanInstallHint:
       'Esta atualização principal do Zibo instalará primeiro o pacote completo correspondente e depois aplicará automaticamente o patch mais recente dessa versão. Escolha primeiro o que deseja preservar.',
     useBeta: 'Usar canal beta',
+    skunkRunning: 'O X-Plane está em execução nesta instalação.',
+    skunkWhenClosed: 'Atualizar ao fechar o X-Plane',
+    skunkUpdateAnyway: 'Atualizar mesmo assim',
+    skunkWaiting: 'A aguardar que o X-Plane feche',
+    skunkChangelog: 'Histórico de alterações',
+    skunkReadme: 'Leia-me',
+    skunkReinstall:
+      'Reinstalar os ficheiros deste canal. Os ficheiros ignorados e os de instalação única serão preservados.',
+    removeChannel: 'Remover canal',
+    removeChannelPrompt: 'Remover {channel} e voltar ao canal principal?',
+    skunkChannel: 'Canal do SkunkCrafts',
+    skunkChannelChanged: 'O canal do SkunkCrafts mudou. Revise o novo plano antes de atualizar.',
     includeLiveries: 'Incluir pinturas',
     applyBlacklist: 'Aplicar exclusões da lista negra',
     rollbackOnFailure: 'Reverter em caso de falha',
@@ -915,6 +987,7 @@ export default {
     warnings: 'Avisos',
     refreshPlan: 'Atualizar plano',
     startUpdate: 'Atualizar',
+    startRepair: 'Reparar',
     updateAvailablePanel: 'Atualização disponível',
     repairRequired: 'Reparo necessário',
     updating: 'Atualizando...',

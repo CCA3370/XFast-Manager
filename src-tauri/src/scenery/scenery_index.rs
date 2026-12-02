@@ -13,6 +13,7 @@ use crate::models::{
 };
 use crate::scenery_classifier::classify_scenery;
 use crate::scenery_sorting::simheaven_layer_number;
+use crate::skunk_updater;
 use anyhow::{anyhow, Result};
 use rayon::prelude::*;
 use sea_orm::DatabaseConnection;
@@ -316,14 +317,9 @@ fn apply_known_package_profiles(packages: &mut [SceneryPackageInfo]) -> bool {
     changed
 }
 
-fn read_scenery_update_info(folder_path: &Path) -> (Option<String>, Option<String>) {
-    let cfg_path = folder_path.join("skunkcrafts_updater.cfg");
-    if !cfg_path.is_file() {
-        return (None, None);
-    }
-
-    let (version, update_url, _cfg_disabled) = read_version_from_paths(Some(&cfg_path), &[]);
-    (version, update_url)
+fn read_scenery_update_info(folder_path: &Path) -> (Option<String>, Option<String>, Option<bool>) {
+    let cfg_path = skunk_updater::local_config_path(folder_path);
+    read_version_from_paths(cfg_path.as_deref(), &[])
 }
 
 /// Common sorting comparison for non-FixedHighPriority scenery packages
@@ -620,12 +616,12 @@ impl SceneryIndexManager {
         }
     }
 
-    /// Check if the scenery index has been created (has any packages)
-    /// Returns true if there are packages in the index, false otherwise
+    /// Only a complete scan establishes a baseline, including for an empty root.
     pub async fn has_index(&self) -> Result<bool> {
-        SceneryQueries::has_packages(&self.db)
+        Ok(SceneryQueries::get_metadata(&self.db, "version")
             .await
-            .map_err(|e| anyhow!("{}", e))
+            .map_err(|e| anyhow!("{}", e))?
+            .is_some())
     }
 
     /// Load index from database or create new empty index
@@ -635,7 +631,7 @@ impl SceneryIndexManager {
             .await
             .map_err(|e| anyhow!("{}", e))?;
 
-        if has_packages {
+        if has_packages || self.has_index().await? {
             SceneryQueries::load_all(&self.db)
                 .await
                 .map_err(|e| anyhow!("{}", e))
@@ -658,28 +654,18 @@ impl SceneryIndexManager {
             .map_err(|e| anyhow!("{}", e))
     }
 
-    /// Rebuild entire index by scanning all scenery packages
-    /// This completely clears the existing index and rebuilds from scratch
+    /// Scan all scenery packages and replace the existing index in one transaction.
     pub async fn rebuild_index(&self) -> Result<SceneryIndex> {
         let custom_scenery_path = self.xplane_path.join("Custom Scenery");
         if !custom_scenery_path.exists() {
             return Err(anyhow!("Custom Scenery folder not found"));
         }
 
-        // Clear all existing index data for a fresh rebuild
-        SceneryQueries::clear_all(&self.db)
-            .await
-            .map_err(|e| anyhow!("{}", e))?;
-
-        logger::log_info(
-            "Cleared existing index, starting fresh rebuild",
-            Some("scenery_index"),
-        );
-
+        let first_baseline = !self.has_index().await?;
         let xplane_path = self.xplane_path.clone();
         let custom_scenery_path = custom_scenery_path.clone();
 
-        let index = tokio::task::spawn_blocking(move || -> Result<SceneryIndex> {
+        let mut index = tokio::task::spawn_blocking(move || -> Result<SceneryIndex> {
             // Collect all scenery folders (including symlinks and .lnk shortcuts)
             // Track shortcuts by their target path to correctly map shortcut names
             // Key: canonical target path, Value: (shortcut_name without .lnk, normalized_target_path for ini)
@@ -836,7 +822,17 @@ impl SceneryIndexManager {
         .await
         .map_err(|e| anyhow!("Blocking task failed: {}", e))??;
 
-        self.save_index(&index).await?;
+        // A fresh database (including after upgrade) must use this installation's
+        // existing load order and enabled flags as its baseline, even with auto-sort on.
+        if first_baseline && crate::scenery_sorting::auto_sort_enabled() {
+            crate::scenery_packs_manager::SceneryPacksManager::new(
+                &self.xplane_path,
+                self.db.clone(),
+            )
+            .import_file_state(&mut index)
+            .await?;
+        }
+        let index = self.update_missing_libraries(index).await?;
         logger::log_info(
             &format!(
                 "Scenery index rebuilt with {} packages",
@@ -844,9 +840,6 @@ impl SceneryIndexManager {
             ),
             Some("scenery_index"),
         );
-
-        // Update missing libraries for all packages using the complete index
-        let index = self.update_missing_libraries(index).await?;
 
         Ok(index)
     }
@@ -1050,6 +1043,22 @@ impl SceneryIndexManager {
 
                     // Check if package is new or modified
                     if let Some(existing) = index.packages.get(*name) {
+                        // Older indexes classified numbered X-WORLD layers with only library.txt
+                        // as ordinary libraries. Refresh their detected category on upgrade.
+                        if existing
+                            .original_category
+                            .as_ref()
+                            .unwrap_or(&existing.category)
+                            == &SceneryCategory::Library
+                            && path
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .and_then(simheaven_layer_number)
+                                .is_some()
+                        {
+                            return true;
+                        }
+
                         // Recovery path: if a package has library.txt but currently no exported
                         // library names in index, force one re-classification so parser fixes
                         // are applied during incremental scans (e.g., non-UTF8 library.txt).
@@ -1248,7 +1257,7 @@ impl SceneryIndexManager {
         let total_packages = SceneryQueries::get_package_count(&self.db)
             .await
             .map_err(|e| anyhow!("{}", e))?;
-        let index_exists = total_packages > 0;
+        let index_exists = self.has_index().await?;
 
         Ok(SceneryIndexStatus {
             index_exists,
@@ -1265,11 +1274,7 @@ impl SceneryIndexManager {
         &self,
         locked_folder_names: Vec<String>,
     ) -> Result<SceneryIndexScanResult> {
-        let has_packages = SceneryQueries::has_packages(&self.db)
-            .await
-            .map_err(|e| anyhow!("{}", e))?;
-
-        if !has_packages {
+        if !self.has_index().await? {
             return Ok(SceneryIndexScanResult {
                 index_exists: false,
                 added: Vec::new(),
@@ -1706,7 +1711,7 @@ impl SceneryIndexManager {
         for info in packages.drain(..) {
             let flatten_target =
                 crate::airport_flatten::inspect_scenery_flatten_target(&self.xplane_path, info);
-            let (version, update_url) =
+            let (version, update_url, cfg_disabled) =
                 read_scenery_update_info(&custom_scenery_path.join(&info.folder_name));
             let update_provider = update_url.as_ref().map(|_| "skunkcrafts".to_string());
             entries_with_sort.push((
@@ -1718,6 +1723,7 @@ impl SceneryIndexManager {
                     sub_priority: info.sub_priority,
                     enabled: info.enabled,
                     sort_order: info.sort_order,
+                    cfg_disabled,
                     update_url,
                     update_provider,
                     version,
@@ -1755,6 +1761,7 @@ impl SceneryIndexManager {
                 sub_priority: 0,
                 enabled: global_airports.enabled,
                 sort_order: global_airports.sort_order,
+                cfg_disabled: None,
                 update_url: None,
                 update_provider: None,
                 version: None,
@@ -2666,6 +2673,37 @@ mod tests {
         assert_eq!(packages[1].category, SceneryCategory::Overlay);
         assert_eq!(packages[2].category, SceneryCategory::AirportMesh);
         assert_eq!(packages[4].category, SceneryCategory::AirportMesh);
+    }
+
+    #[test]
+    fn incremental_scan_repairs_cached_simheaven_region_categories() {
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::database::open_memory_connection().unwrap();
+        crate::database::apply_migrations(&db).unwrap();
+        let manager = SceneryIndexManager::new(root.path(), db);
+        let name = "simHeaven_X-WORLD-Pro_Asia-04-regions";
+        let folder = root.path().join("Custom Scenery").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("library.txt"),
+            "EXPORT simheaven/trees.obj trees.obj\n",
+        )
+        .unwrap();
+        tauri::async_runtime::block_on(async {
+            let mut index = manager.rebuild_index().await.unwrap();
+            let entry = index.packages.get_mut(name).unwrap();
+            entry.category = SceneryCategory::Library;
+            entry.original_category = Some(SceneryCategory::Library);
+            entry.sub_priority = 0;
+            entry.indexed_at = SystemTime::now() + std::time::Duration::from_secs(60);
+            manager.save_index(&index).await.unwrap();
+            let refreshed = manager.update_index().await.unwrap();
+            assert_eq!(
+                refreshed.packages[name].category,
+                SceneryCategory::RegionalOverlay
+            );
+            assert_eq!(refreshed.packages[name].sub_priority, 4);
+        });
     }
 
     #[test]

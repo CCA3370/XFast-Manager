@@ -117,7 +117,9 @@ const zoomTransition = ref(false)
 const zoomSrc = ref('')
 const zoomAlt = ref('')
 const zoomThumbRect = ref<DOMRect | null>(null)
-const zoomTargetRect = ref<{ top: number; left: number; width: number; height: number } | null>(null)
+const zoomTargetRect = ref<{ top: number; left: number; width: number; height: number } | null>(
+  null,
+)
 let closeTimer: ReturnType<typeof setTimeout> | null = null
 
 function onMarkdownClick(e: MouseEvent) {
@@ -205,9 +207,7 @@ const zoomImgStyle = computed<Record<string, string>>(() => {
     'object-fit': 'contain',
     'border-radius': '0.5rem',
     'box-shadow': '0 25px 50px -12px rgba(0, 0, 0, 0.6)',
-    transition: zoomTransition.value
-      ? 'transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)'
-      : 'none',
+    transition: zoomTransition.value ? 'transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
   }
   if (!zoomShown.value && zoomThumbRect.value) {
     const thumb = zoomThumbRect.value
@@ -224,7 +224,6 @@ const zoomBackdropStyle = computed<Record<string, string>>(() => ({
   opacity: zoomShown.value ? '1' : '0',
   transition: zoomTransition.value ? 'opacity 0.3s ease' : 'none',
 }))
-
 
 async function openRelease() {
   const url = updateStore.postUpdateReleaseUrl
@@ -493,5 +492,34 @@ async function openRelease() {
 :root.dark .markdown-content :deep(img) {
   border-color: rgb(55 65 81);
   background-color: rgb(31 41 55);
+}
+
+.markdown-content :deep(.changelog-figure) {
+  width: fit-content;
+  max-width: 100%;
+  cursor: zoom-in;
+}
+
+.markdown-content :deep(.changelog-figure-right) {
+  float: right;
+  width: min(240px, 45%);
+  margin: 0 0 0.75rem 1rem;
+}
+
+.markdown-content :deep(.changelog-figure-right img) {
+  width: 100%;
+  margin: 0;
+}
+
+.markdown-content :deep(.changelog-figure figcaption) {
+  margin-top: 0.4rem;
+  font-size: 0.7rem;
+  line-height: 1.25;
+  color: rgb(107 114 128);
+  text-align: center;
+}
+
+:root.dark .markdown-content :deep(.changelog-figure figcaption) {
+  color: rgb(156 163 175);
 }
 </style>

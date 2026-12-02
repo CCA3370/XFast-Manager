@@ -81,10 +81,11 @@ jobs:
           VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
 
           # Extract the changelog section for this version
-          CHANGELOG=$(awk -v ver="## [$VERSION]" '
+          SCREENSHOTS="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/v$VERSION/public/screenshots/"
+          CHANGELOG=$(awk -v ver="## [$VERSION]" -v screenshots="$SCREENSHOTS" '
             index($0, ver) == 1 { found=1; print; next }
             found && /^## \[/ { exit }
-            found { print }
+            found { gsub(/src="public\/screenshots\//, "src=\"" screenshots); print }
           ' CHANGELOG.md | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' | head -c 65000)
 
           if [ -z "$CHANGELOG" ] || [ "$(echo "$CHANGELOG" | tr -d '[:space:]')" = "" ]; then

@@ -5,9 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-12-02
+
+### Added
+
+- **Flight plan generator.** Build a route from local navigation data. Enter cruise altitude in feet or as a flight level such as FL350. Adjust the slider to compare shorter routes with options that use more airways, including published long-haul crossings. Preview departure and arrival procedures and the altitude profile, then copy the route or export a new `.fms` file with waypoint altitudes.
+
+  <div class="changelog-figure"><img src="public/screenshots/1.3.2/flight-plan-generator.png" width="300" alt="EGLL to KJFK with the route preference slider, departure and arrival procedures, altitude profile and route map" /></div>
+
+- **Aircraft patch manager.** Right-click an aircraft to see which files each patch added or replaced and choose which patches to protect. Restore backed-up originals, optionally removing unchanged files the patch added. Removing a patch record and its backups leaves the installed files in place.
+
+  <div class="changelog-figure"><img src="public/screenshots/1.3.2/aircraft-patch-manager.png" width="300" alt="ToLiss A321 patch manager showing two installed patches, the protection switch and restore options" /></div>
+
+- **SkunkCrafts update options.** In Aircraft, Plugins or Scenery, choose a publisher channel to preview its release notes and file changes. Each add-on remembers whether to include liveries, remove retired files and keep installed patches. Expand **Skip** to see which protected files the update will leave in place.
+
+  <div class="changelog-figure"><img src="public/screenshots/1.3.2/update-patch-protection.png" width="300" alt="ToLiss A321 update preview with Keep installed patches enabled and four FMOD files listed under Skip" /></div>
+
+- **Startup promotions.** You can dismiss a promotion or hide it on future launches. Promotions for SimWired Labs products are labeled.
+
+### Fixed
+
+- **Switching X-Plane installations.** Scenery load order, add-on locks and activity history now follow the selected installation, even when both copies have identically named add-ons.
+- **Airport flattening.** Changing one airport or reapplying saved settings now locates the airport in the current scenery file, even after a scenery update moves its entry.
+- **Scenery order.** Numbered simHeaven X-WORLD packages such as Asia 04-regions now sort with their regional overlays, including packages that contain only library objects.
+- **Missing scenery libraries.** The download link for `AS_EGNT` opens Aerosoft’s Airport Newcastle XP product page.
+- **SkunkCrafts repairs.** Use **Repair** when the installed version is current but files are missing or damaged. You can wait for X-Plane to close before applying changes. Interrupted updates keep completed repairs. Repairs respect local exclusions and keep the published copy if a file is also marked for removal.
+- **Update checks.** Fixed a crash during **Update All** for aircraft and a 403 error affecting the Colimata Concorde FXP. Add-ons with updates disabled stay offline. Aircraft and plugins display saved publisher names even offline.
+- **Aircraft patches.** The installation preview counts added and overwritten files separately. Patching a model preserves its enabled or disabled state.
+- **Flight plan preview.** The route map stays in view while you scroll the details and remains filled when you pan toward either pole. Closing the preview returns you to your place in the list.
+- **RAR archives.** Analysis flags unreadable file lists before installation. If preparation fails, the error identifies the archive and the cause.
+- **Windows installations.** Aircraft and liveries with deeply nested files now install correctly in X-Plane folders with long paths.
+- **Windows launch errors.** If Windows policy blocks X-Plane, the message explains how to find the affected file and policy in Event Viewer.
+- **Release notes.** Screenshots keep their intended size and placement in the installed app. Click a thumbnail or its caption to enlarge it.
+
 ## [1.3.1] - 2026-11-14
 
-<div class="changelog-figure" style="float:right;width:240px;margin:0 0 0.75rem 1rem;"><img src="/screenshots/update1.3.1.png" alt="XFast Manager 1.3.1" style="display:block;width:100%;margin:0;border-radius:0.5rem;" /><div class="changelog-caption" style="margin-top:0.4rem;font-size:0.7rem;line-height:1;color:#9ca3af;text-align:center;cursor:zoom-in;">Tap to view</div></div>
+<figure class="changelog-figure changelog-figure-right">
+  <img src="public/screenshots/update1.3.1.png" width="240" alt="Scenery installation options in XFast Manager 1.3.1" />
+  <figcaption>Tap to view</figcaption>
+</figure>
 
 ### Added
 

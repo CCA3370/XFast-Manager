@@ -86,6 +86,23 @@ export function listPatchBackups(
   return invokeCommand<PatchBackupSession[]>('list_patch_backups', { xplanePath, aircraftFolder })
 }
 
+export function setPatchPreservation(
+  xplanePath: string,
+  aircraftFolder: string,
+  sessionId: string,
+  enabled: boolean,
+): Promise<void> {
+  return invokeCommand('set_patch_preservation', { xplanePath, aircraftFolder, sessionId, enabled })
+}
+
+export function forgetAircraftPatch(
+  xplanePath: string,
+  aircraftFolder: string,
+  sessionId: string,
+): Promise<void> {
+  return invokeCommand('forget_aircraft_patch', { xplanePath, aircraftFolder, sessionId })
+}
+
 /** Restore the overwritten files from a session listed for this aircraft. */
 export function revertPatch(
   xplanePath: string,
