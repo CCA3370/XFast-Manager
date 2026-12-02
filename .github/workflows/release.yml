@@ -229,6 +229,23 @@ jobs:
           new_name="XFast-Manager-${version}-macos-universal.dmg"
           mv "$dmg_file" "target/universal-apple-darwin/release/bundle/dmg/$new_name"
 
+          # GitHub changes spaces in uploaded filenames. Stage the signed pair under a stable name.
+          bundle_dir="target/universal-apple-darwin/release/bundle"
+          shopt -s nullglob
+          archives=("$bundle_dir"/macos/*.app.tar.gz)
+          if [[ ${#archives[@]} -ne 1 ]]; then
+            echo "::error::Expected one universal macOS updater archive, found ${#archives[@]}"
+            exit 1
+          fi
+          archive="${archives[0]}"
+          if [[ ! -s "$archive" || ! -s "$archive.sig" ]]; then
+            echo "::error::Missing or empty macOS updater archive or matching signature"
+            exit 1
+          fi
+          updater="$bundle_dir/XFast-Manager-${version}-macos-universal.app.tar.gz"
+          mv "$archive" "$updater"
+          mv "$archive.sig" "$updater.sig"
+
       - name: Prepare Linux artifact
         if: matrix.platform == 'ubuntu-22.04'
         shell: bash
@@ -265,8 +282,8 @@ jobs:
             target/release/bundle/msi/XFast-Manager-*-windows-setup.msi
             target/release/bundle/msi/*.msi.sig
             target/universal-apple-darwin/release/bundle/dmg/XFast-Manager-*-macos-universal.dmg
-            target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
-            target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+            target/universal-apple-darwin/release/bundle/XFast-Manager-*-macos-universal.app.tar.gz
+            target/universal-apple-darwin/release/bundle/XFast-Manager-*-macos-universal.app.tar.gz.sig
             target/release/bundle/appimage/XFast-Manager-*-linux-x64.AppImage
             target/release/bundle/appimage/*.AppImage.sig
             target/release/bundle/deb/XFast-Manager-*-linux-x64.deb
@@ -401,8 +418,8 @@ jobs:
           # Find and copy all artifacts to release-files
           find artifacts -type f -name "XFast-Manager-*" -exec cp {} release-files/ \;
 
-          # Copy updater bundles and signatures to release-files
-          find artifacts -type f \( -name "*.msi.sig" -o -name "*.app.tar.gz" -o -name "*.app.tar.gz.sig" -o -name "*.AppImage.sig" \) -exec cp {} release-files/ \;
+          # Windows and Linux signatures retain the original Tauri filenames.
+          find artifacts -type f \( -name "*.msi.sig" -o -name "*.AppImage.sig" \) -exec cp {} release-files/ \;
 
           cd release-files
 
@@ -464,17 +481,11 @@ jobs:
 
           # Read signature files
           win_sig=""
-          mac_sig=""
           linux_sig=""
 
           win_sig_file=$(find release-files -name "*.msi.sig" | head -1)
           if [ -n "$win_sig_file" ]; then
             win_sig=$(cat "$win_sig_file")
-          fi
-
-          mac_sig_file=$(find release-files -name "*.app.tar.gz.sig" | head -1)
-          if [ -n "$mac_sig_file" ]; then
-            mac_sig=$(cat "$mac_sig_file")
           fi
 
           linux_sig_file=$(find release-files -name "*.AppImage.sig" | head -1)
@@ -484,7 +495,7 @@ jobs:
 
           # Find updater bundle filenames
           win_bundle=$(find release-files -name "*.msi" -printf "%f\n" | head -1)
-          mac_bundle=$(find release-files -name "*.app.tar.gz" ! -name "*.sig" -printf "%f\n" | head -1)
+          mac_bundle="XFast-Manager-${version}-macos-universal.app.tar.gz"
           linux_bundle=$(find release-files -name "*.AppImage" -printf "%f\n" | head -1)
 
           # Build latest.json using jq
@@ -494,9 +505,15 @@ jobs:
             platforms=$(echo "$platforms" | jq --arg url "${base_url}/${win_bundle}" --arg sig "$win_sig" '. + {"windows-x86_64": {"signature": $sig, "url": $url}}')
           fi
 
-          if [ -n "$mac_bundle" ] && [ -n "$mac_sig" ]; then
-            platforms=$(echo "$platforms" | jq --arg url "${base_url}/${mac_bundle}" --arg sig "$mac_sig" '. + {"darwin-universal": {"signature": $sig, "url": $url}}')
+          if [[ ! -s "release-files/$mac_bundle" || ! -s "release-files/$mac_bundle.sig" ]]; then
+            echo "::error::Missing signed universal macOS updater in release files"
+            exit 1
           fi
+          mac_sig=$(cat "release-files/$mac_bundle.sig")
+          platforms=$(jq --arg url "${base_url}/${mac_bundle}" --arg sig "$mac_sig" '
+            {url: $url, signature: $sig} as $universal |
+            . + {"darwin-x86_64": $universal, "darwin-aarch64": $universal, "darwin-universal": $universal}
+          ' <<< "$platforms")
 
           if [ -n "$linux_bundle" ] && [ -n "$linux_sig" ]; then
             platforms=$(echo "$platforms" | jq --arg url "${base_url}/${linux_bundle}" --arg sig "$linux_sig" '. + {"linux-x86_64": {"signature": $sig, "url": $url}}')
