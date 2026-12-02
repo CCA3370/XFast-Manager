@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Flight Plan Maps** - Zooming out and panning toward either pole keep the map filled to its top and bottom edges, even after resizing the window.
+- **Flight Plan Preview** - Zooming out and panning toward either pole keep the map filled to its top and bottom edges, even after resizing the window. Opening a plan hides the background scrollbar and keeps your place in the list.
 - **Aircraft Patch Installation** - The preview shows separate counts for added and overwritten files. Patching an aircraft model keeps its current enabled or disabled state, including when the patch uses the other filename extension.
 - **SkunkCrafts Repairs** - Find and repair damaged files even when the installed version is current. Interrupted updates keep completed repairs. You can wait for X-Plane to close or update immediately.
 - **SkunkCrafts File Preferences** - Disabled add-ons stay offline. Repairs preserve ignored files and personal liveries when excluded, and remove individual files retired by the publisher.

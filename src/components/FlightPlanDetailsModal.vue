@@ -356,6 +356,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .flight-detail {
   container: flight-detail / inline-size;
+  overflow: clip;
 }
 .flight-detail[open] {
   display: flex;
