@@ -32,10 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Flight plan preview.** The route map stays in view while you scroll the details and remains filled when you pan toward either pole. Closing the preview returns you to your place in the list.
 - **RAR archives.** Analysis flags unreadable file lists before installation. If preparation fails, the error identifies the archive and the cause.
 - **Windows launch errors.** If Windows policy blocks X-Plane, the message explains how to find the affected file and policy in Event Viewer.
+- **Release notes.** Screenshots keep their intended size and placement in the installed app. Click a thumbnail or its caption to enlarge it.
 
 ## [1.3.1] - 2026-11-14
 
-<div class="changelog-figure" style="float:right;width:240px;margin:0 0 0.75rem 1rem;"><img src="/screenshots/update1.3.1.png" alt="XFast Manager 1.3.1" style="display:block;width:100%;margin:0;border-radius:0.5rem;" /><div class="changelog-caption" style="margin-top:0.4rem;font-size:0.7rem;line-height:1;color:#9ca3af;text-align:center;cursor:zoom-in;">Tap to view</div></div>
+<figure class="changelog-figure changelog-figure-right">
+  <img src="public/screenshots/update1.3.1.png" width="240" alt="Scenery installation options in XFast Manager 1.3.1" />
+  <figcaption>Tap to view</figcaption>
+</figure>
 
 ### Added
 
