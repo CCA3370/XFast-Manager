@@ -92,7 +92,7 @@ const profileLines = computed(() =>
     <h3 class="font-semibold">{{ label('profile') }}</h3>
     <div
       ref="profileFrame"
-      class="relative grid min-h-[clamp(7rem,28cqw,12rem)] w-full flex-1 place-items-center rounded-lg border border-gray-400/20"
+      class="profile-frame relative grid w-full flex-1 place-items-center rounded-lg border border-gray-400/20"
     >
       <svg
         v-if="profile.some(Boolean)"
@@ -173,6 +173,9 @@ const profileLines = computed(() =>
   </section>
 </template>
 <style scoped>
+.profile-frame {
+  min-height: var(--profile-min-height, clamp(7rem, 28cqw, 12rem));
+}
 svg,
 svg * {
   user-select: none;

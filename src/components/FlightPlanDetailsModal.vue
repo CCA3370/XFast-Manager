@@ -124,54 +124,54 @@ onBeforeUnmount(() => {
       class="flight-detail m-auto w-[min(1100px,96vw)] max-w-none max-h-[92vh] rounded-xl border border-gray-300 bg-white p-0 text-gray-900 shadow-xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
       @cancel.prevent="!closeDisabled && emit('close')"
     >
-      <div class="flex max-h-[92vh] flex-col">
-        <header
-          class="flex shrink-0 items-start justify-between gap-3 border-b border-gray-400/20 px-5 py-4"
-        >
-          <div class="min-w-0">
-            <h2 id="flight-plan-detail-title" class="break-all text-lg font-semibold">
-              {{ name }}
-            </h2>
-            <p class="mt-1 text-sm text-gray-500">
-              <template v-if="plan.fields.CYCLE">AIRAC {{ plan.fields.CYCLE }} · </template>
-              {{ track.length }} {{ label('waypoints') }}
-            </p>
-          </div>
-          <button
-            :disabled="closeDisabled"
-            class="rounded-md border border-gray-400/30 px-3 py-1.5 text-sm disabled:opacity-50"
-            @click="emit('close')"
-          >
-            {{ t('common.close') }}
-          </button>
-        </header>
-        <div
-          v-if="$slots.controls"
-          class="shrink-0 border-b border-gray-400/20 bg-slate-50 px-5 py-2 dark:bg-slate-800/50"
-        >
-          <slot name="controls" />
+      <header
+        class="flex shrink-0 items-start justify-between gap-3 border-b border-gray-400/20 px-5 py-4"
+      >
+        <div class="min-w-0">
+          <h2 id="flight-plan-detail-title" class="break-all text-lg font-semibold">
+            {{ name }}
+          </h2>
+          <p class="mt-1 text-sm text-gray-500">
+            <template v-if="plan.fields.CYCLE">AIRAC {{ plan.fields.CYCLE }} · </template>
+            {{ track.length }} {{ label('waypoints') }}
+          </p>
         </div>
-        <nav
-          class="flex shrink-0 gap-1 overflow-x-auto border-b border-gray-400/20 px-5"
-          :aria-label="label('details')"
+        <button
+          :disabled="closeDisabled"
+          class="rounded-md border border-gray-400/30 px-3 py-1.5 text-sm disabled:opacity-50"
+          @click="emit('close')"
         >
-          <button
-            v-for="item in ['route', 'legs', 'waypoints', 'raw']"
-            :key="item"
-            class="whitespace-nowrap border-b-2 px-3 py-3 text-sm"
-            :class="
-              tab === item
-                ? 'border-blue-600 text-blue-700 dark:border-blue-400 dark:text-blue-300'
-                : 'border-transparent text-gray-500 dark:text-gray-400'
-            "
-            :aria-pressed="tab === item"
-            @click="tab = item"
-          >
-            {{ label(item) }}
-          </button>
-        </nav>
-        <div data-flight-plan-viewport class="min-h-0 space-y-5 overflow-y-auto p-5">
-          <div v-if="tab === 'route'" class="route-overview grid gap-4">
+          {{ t('common.close') }}
+        </button>
+      </header>
+      <div
+        v-if="$slots.controls"
+        class="shrink-0 border-b border-gray-400/20 bg-slate-50 px-5 py-2 dark:bg-slate-800/50"
+      >
+        <slot name="controls" />
+      </div>
+      <nav
+        class="flex shrink-0 gap-1 overflow-x-auto border-b border-gray-400/20 px-5"
+        :aria-label="label('details')"
+      >
+        <button
+          v-for="item in ['route', 'legs', 'waypoints', 'raw']"
+          :key="item"
+          class="whitespace-nowrap border-b-2 px-3 py-3 text-sm"
+          :class="
+            tab === item
+              ? 'border-blue-600 text-blue-700 dark:border-blue-400 dark:text-blue-300'
+              : 'border-transparent text-gray-500 dark:text-gray-400'
+          "
+          :aria-pressed="tab === item"
+          @click="tab = item"
+        >
+          {{ label(item) }}
+        </button>
+      </nav>
+      <div class="min-h-0 overflow-y-auto p-5" :class="{ 'route-overview': tab === 'route' }">
+        <div :class="tab === 'route' ? 'route-details' : 'space-y-5'">
+          <template v-if="tab === 'route'">
             <div class="route-information @container min-w-0 space-y-4">
               <div class="grid grid-cols-2 gap-3 @min-[25rem]:grid-cols-4">
                 <div
@@ -229,13 +229,12 @@ onBeforeUnmount(() => {
                 </template>
               </div>
             </div>
-            <FlightPlanRouteMap class="route-geography min-w-0" :points="track" />
             <FlightPlanAltitudeProfile
               class="route-profile"
               :points="track"
               :vertical="plan.profile"
             />
-          </div>
+          </template>
           <template v-else-if="tab === 'legs'">
             <div v-if="stats" class="flex flex-wrap gap-5 text-sm">
               <p v-for="(value, key) in stats" :key="key">
@@ -338,13 +337,18 @@ onBeforeUnmount(() => {
             </p>
           </details>
         </div>
-        <footer
-          v-if="$slots.footer"
-          class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-gray-400/20 px-5 py-3"
-        >
-          <slot name="footer" />
-        </footer>
+        <FlightPlanRouteMap
+          v-if="tab === 'route'"
+          class="route-geography min-w-0"
+          :points="track"
+        />
       </div>
+      <footer
+        v-if="$slots.footer"
+        class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-gray-400/20 px-5 py-3"
+      >
+        <slot name="footer" />
+      </footer>
     </dialog>
     <!-- End inspector -->
   </Teleport>
@@ -353,20 +357,44 @@ onBeforeUnmount(() => {
 .flight-detail {
   container: flight-detail / inline-size;
 }
+.flight-detail[open] {
+  display: flex;
+  flex-direction: column;
+}
+.route-overview {
+  display: grid;
+  gap: 1rem;
+}
+.route-details {
+  display: contents;
+}
+.route-geography {
+  grid-row: 2;
+}
 @container flight-detail (min-width: 40rem) {
   .route-overview {
-    grid-template:
-      'info map' auto
-      'profile map' 1fr / minmax(0, 0.96fr) minmax(0, 1.04fr);
+    flex: 1 1 92vh;
+    grid-template: minmax(0, 1fr) / minmax(0, 0.96fr) minmax(0, 1.04fr);
+    overflow: hidden;
   }
-  .route-information {
-    grid-area: info;
+  .route-details {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
   }
-  .route-geography {
-    grid-area: map;
+  .route-details > * {
+    flex-shrink: 0;
   }
   .route-profile {
-    grid-area: profile;
+    --profile-min-height: 4.5rem;
+    flex-grow: 1;
+  }
+  .route-geography {
+    grid-area: 1 / 2;
+    min-height: 0;
   }
 }
 .flight-detail::backdrop {

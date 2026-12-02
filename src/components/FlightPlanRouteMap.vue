@@ -76,9 +76,6 @@ let map: FlightPlanMap | undefined
 let route: L.LayerGroup | undefined
 let tiles: L.GridLayer | undefined
 let observer: ResizeObserver | undefined
-let viewport: HTMLElement | null = null
-let fitFrame = 0
-let sized = false
 let autoFit = true
 let smooth: ReturnType<typeof smoothMapZoom> | undefined
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -98,33 +95,14 @@ function fit(animate = true) {
     return
   smooth?.cancel()
   const frame = host.value.getBoundingClientRect()
-  const pane = viewport?.getBoundingClientRect()
-  let top = frame.top,
-    bottom = frame.bottom
-  if (pane && frame.height > pane.height) {
-    const visibleTop = Math.max(top, pane.top),
-      visibleBottom = Math.min(bottom, pane.bottom)
-    if (visibleBottom - visibleTop >= 140) {
-      top = visibleTop
-      bottom = visibleBottom
-    }
-  }
-  const height = bottom - top
-  const toolbarSpace = (toolbar.value?.getBoundingClientRect().bottom ?? top) - top
+  const height = host.value.clientHeight
+  const toolbarSpace = (toolbar.value?.getBoundingClientRect().bottom ?? frame.top) - frame.top
   map.fitBounds(bounds.value, {
-    paddingTopLeft: [30, top - frame.top + Math.min(height / 2, Math.max(0, toolbarSpace) + 24)],
-    paddingBottomRight: [30, frame.bottom - bottom + Math.min(30, height / 10)],
+    paddingTopLeft: [30, Math.min(height / 2, toolbarSpace + 24)],
+    paddingBottomRight: [30, Math.min(30, height / 10)],
     maxZoom: 12,
-    animate: animate && sized && !reducedMotion,
+    animate: animate && !reducedMotion,
     duration: 0.18,
-  })
-}
-function fitAfterScroll() {
-  if (!autoFit || fitFrame || !viewport || (host.value?.clientHeight ?? 0) <= viewport.clientHeight)
-    return
-  fitFrame = requestAnimationFrame(() => {
-    fitFrame = 0
-    if (autoFit) fit(false)
   })
 }
 type LabelDirection = 'top' | 'bottom' | 'right' | 'left'
@@ -276,10 +254,8 @@ function networkOnline() {
 function networkOffline() {
   offline.value = true
 }
-onMounted(() => {
-  if (!host.value) return
-  viewport = host.value.closest<HTMLElement>('[data-flight-plan-viewport]')
-  map = new FlightPlanMap(host.value, {
+function initializeMap(element: HTMLDivElement) {
+  map = new FlightPlanMap(element, {
     zoomControl: false,
     maxZoom: 19,
     zoomAnimation: !reducedMotion,
@@ -315,31 +291,34 @@ onMounted(() => {
       getMaxZoom: () => map!.getMaxZoom(),
       setZoomAround: (point, zoom) => map!.moveZoomAround(point, zoom),
     },
-    host.value,
+    element,
   )
-  observer = new ResizeObserver(() => {
-    if (!map || !host.value?.clientWidth || !host.value.clientHeight) return
+}
+onMounted(() => {
+  const element = host.value
+  if (!element) return
+  const resize = () => {
+    if (!element.clientWidth || !element.clientHeight) return
+    if (!map) {
+      initializeMap(element)
+      return
+    }
     const previousSize = map.getSize()
     map.invalidateSize({ animate: false, debounceMoveend: true })
     const resized = !previousSize.equals(map.getSize())
     if (resized) smooth?.cancel()
     if (autoFit && bounds.value.isValid()) fit(false)
     else if (resized) map.setView(map.getCenter(), map.getZoom(), { animate: false })
-    sized = true
-  })
-  observer.observe(host.value)
-  if (toolbar.value) observer.observe(toolbar.value)
-  if (viewport) {
-    observer.observe(viewport)
-    viewport.addEventListener('scroll', fitAfterScroll, { passive: true })
   }
+  observer = new ResizeObserver(resize)
+  observer.observe(element)
+  if (toolbar.value) observer.observe(toolbar.value)
+  resize()
   window.addEventListener('online', networkOnline)
   window.addEventListener('offline', networkOffline)
 })
 watch(() => props.points, draw)
 onBeforeUnmount(() => {
-  viewport?.removeEventListener('scroll', fitAfterScroll)
-  cancelAnimationFrame(fitFrame)
   window.removeEventListener('online', networkOnline)
   window.removeEventListener('offline', networkOffline)
   smooth?.dispose()
@@ -369,7 +348,7 @@ function attribution(event: MouseEvent) {
     />
     <div
       ref="toolbar"
-      class="pointer-events-none sticky top-2 z-10 space-y-1 rounded-md bg-white/95 px-2.5 py-2 text-slate-800 shadow-sm dark:bg-slate-900/95 dark:text-slate-100"
+      class="pointer-events-none relative z-10 space-y-1 rounded-md bg-white/95 px-2.5 py-2 text-slate-800 shadow-sm dark:bg-slate-900/95 dark:text-slate-100"
     >
       <div class="flex items-center justify-between gap-2">
         <h3 class="text-sm font-semibold">{{ t('flightPlanDetails.route') }}</h3>
