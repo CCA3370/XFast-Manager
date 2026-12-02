@@ -5,25 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.3.2] - 2026-12-02
 
 ### Added
 
-- **Flight Plan Generator** - Plan flights with local navigation data and enter cruise altitude in feet or as a flight level such as FL350. The form fits your window and remembers your preference for direct legs or airways. Use the slider to compare shortcuts with published long-haul crossings. Each route selects its own departure and arrival transitions, and uses reporting points across gaps in the airway network. In the two-column preview, the great-circle route map stays in view while you scroll the details. The altitude profile adapts to the space available. Copy the route or export it with waypoint altitudes to X-Plane. Exporting again keeps your existing plans.
-- **Aircraft Patch Management** - Right-click an aircraft to see its installed patches and affected files, restore saved originals, or remove a patch record. You can choose which patches to protect. Each SkunkCrafts update item remembers whether to keep installed patches, include liveries, and delete files retired by the publisher.
-- **Aircraft and Plugin Names** - SkunkCrafts products show their saved publisher names as soon as the management list opens, including offline.
-- **SkunkCrafts Update Channels** - Choose Main or a named channel, read its release notes and preview its file changes.
+- **Flight plan generator.** Build a route from local navigation data. Enter cruise altitude in feet or as a flight level such as FL350. Adjust the slider to compare shorter routes with options that use more airways, including published long-haul crossings. Preview departure and arrival procedures and the altitude profile, then copy the route or export a new `.fms` file with waypoint altitudes.
+
+  <div class="changelog-figure"><img src="public/screenshots/1.3.2/flight-plan-generator.png" width="300" alt="EGLL to KJFK with the route preference slider, departure and arrival procedures, altitude profile and route map" /></div>
+
+- **Aircraft patch manager.** Right-click an aircraft to see which files each patch added or replaced and choose which patches to protect. Restore backed-up originals, optionally removing unchanged files the patch added. Removing a patch record and its backups leaves the installed files in place.
+
+  <div class="changelog-figure"><img src="public/screenshots/1.3.2/aircraft-patch-manager.png" width="300" alt="ToLiss A321 patch manager showing two installed patches, the protection switch and restore options" /></div>
+
+- **SkunkCrafts update options.** In Aircraft, Plugins or Scenery, choose a publisher channel to preview its release notes and file changes. Each add-on remembers whether to include liveries, remove retired files and keep installed patches. Expand **Skip** to see which protected files the update will leave in place.
+
+  <div class="changelog-figure"><img src="public/screenshots/1.3.2/update-patch-protection.png" width="300" alt="ToLiss A321 update preview with Keep installed patches enabled and four FMOD files listed under Skip" /></div>
+
+- **Startup promotions.** You can dismiss a promotion or hide it on future launches. Promotions for SimWired Labs products are labeled.
 
 ### Fixed
 
-- **Flight Plan Preview** - Zooming out and panning toward either pole keep the map filled to its top and bottom edges, even after resizing the window. Opening a plan hides the background scrollbar and keeps your place in the list.
-- **Aircraft Patch Installation** - The preview shows separate counts for added and overwritten files. Patching an aircraft model keeps its current enabled or disabled state, including when the patch uses the other filename extension.
-- **SkunkCrafts Repairs** - Missing or damaged files on the current version now show a **Repair** button. When a publisher lists a file for both download and removal, the updater keeps or restores the published copy. Interrupted updates keep completed repairs. You can wait for X-Plane to close or update immediately.
-- **SkunkCrafts File Preferences** - Disabled add-ons stay offline. Repairs preserve ignored files and personal liveries when excluded, and remove individual files retired by the publisher.
-- **Aircraft Management** - Fixed a crash that could occur after choosing **Update All** while the app checked files across multiple SkunkCrafts aircraft.
-- **SkunkCrafts Aircraft Updates** - Fixed a 403 error that prevented the Colimata Concorde FXP and other aircraft from checking for updates or repairing missing and damaged files.
-- **RAR Archive Checks** - RAR packages with unreadable file lists are now rejected during analysis instead of appearing ready to install. Installation preparation errors identify the source archive and retain the underlying error details.
-- **Windows Launch Guidance** - When a Windows application control policy prevents X-Plane from starting, the app now explains how to identify the blocked file and policy in Event Viewer while keeping security protections enabled.
+- **Switching X-Plane installations.** Scenery load order, add-on locks and activity history now follow the selected installation, even when both copies have identically named add-ons.
+- **SkunkCrafts repairs.** Use **Repair** when the installed version is current but files are missing or damaged. You can wait for X-Plane to close before applying changes. Interrupted updates keep completed repairs. Repairs respect local exclusions and keep the published copy if a file is also marked for removal.
+- **Update checks.** Fixed a crash during **Update All** for aircraft and a 403 error affecting the Colimata Concorde FXP. Add-ons with updates disabled stay offline. Aircraft and plugins display saved publisher names even offline.
+- **Aircraft patches.** The installation preview counts added and overwritten files separately. Patching a model preserves its enabled or disabled state.
+- **Flight plan preview.** The route map stays in view while you scroll the details and remains filled when you pan toward either pole. Closing the preview returns you to your place in the list.
+- **RAR archives.** Analysis flags unreadable file lists before installation. If preparation fails, the error identifies the archive and the cause.
+- **Windows launch errors.** If Windows policy blocks X-Plane, the message explains how to find the affected file and policy in Event Viewer.
 
 ## [1.3.1] - 2026-11-14
 
