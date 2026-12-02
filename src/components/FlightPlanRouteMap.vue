@@ -5,16 +5,10 @@ import { invoke } from '@tauri-apps/api/core'
 import * as L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { loadMapTile, type TileResult } from '@/services/mapTiles'
+import { FlightPlanMap } from '@/utils/flightPlanMap'
 import { smoothMapZoom } from '@/utils/smoothMapZoom'
 import type { Waypoint } from '@/services/flightPlanDetails'
 import { flightPlanDiagram, sectionColors, type MarkerRole } from '@/services/flightPlanDiagram'
-// Leaflet 1.9's gesture lifecycle keeps existing tile levels during a continuous
-// transform; public setView() would invalidate all tiles on every animation frame.
-type AnimatedMap = L.Map & {
-  _moveStart(changed: boolean): void
-  _moveEnd(changed: boolean): void
-  _move(center: L.LatLng, zoom: number, data: { pinch: boolean; round: boolean }): void
-}
 const props = defineProps<{ points: Waypoint[] }>()
 const { t } = useI18n()
 const host = ref<HTMLDivElement | null>(null)
@@ -78,13 +72,7 @@ function refreshTiles() {
   }
 }
 const offline = ref(!navigator.onLine)
-// Polar routes can extend beyond the last OSM tile row. Keep the tile bounds
-// and scale, and let the vector overlay continue to its actual latitude.
-const flightPlanCrs = {
-  ...L.CRS.EPSG3857,
-  projection: { ...L.Projection.SphericalMercator, MAX_LATITUDE: 89.99 },
-}
-let map: L.Map | undefined
+let map: FlightPlanMap | undefined
 let route: L.LayerGroup | undefined
 let tiles: L.GridLayer | undefined
 let observer: ResizeObserver | undefined
@@ -291,10 +279,8 @@ function networkOffline() {
 onMounted(() => {
   if (!host.value) return
   viewport = host.value.closest<HTMLElement>('[data-flight-plan-viewport]')
-  map = L.map(host.value, {
-    crs: flightPlanCrs,
+  map = new FlightPlanMap(host.value, {
     zoomControl: false,
-    minZoom: 0,
     maxZoom: 19,
     zoomAnimation: !reducedMotion,
     fadeAnimation: !reducedMotion,
@@ -318,30 +304,27 @@ onMounted(() => {
       begin: () => {
         autoFit = false
         host.value?.classList.add('is-zooming')
-        ;(map as AnimatedMap)._moveStart(true)
+        map!._moveStart(true)
       },
       end: () => {
-        ;(map as AnimatedMap)._moveEnd(true)
+        map!._moveEnd(true)
         host.value?.classList.remove('is-zooming')
       },
       getZoom: () => map!.getZoom(),
       getMinZoom: () => map!.getMinZoom(),
       getMaxZoom: () => map!.getMaxZoom(),
-      setZoomAround: (point, zoom) => {
-        const half = map!.getSize().divideBy(2)
-        const offset = L.point(point)
-          .subtract(half)
-          .multiplyBy(1 - 1 / map!.getZoomScale(zoom))
-        const center = map!.containerPointToLatLng(half.add(offset))
-        ;(map as AnimatedMap)._move(center, zoom, { pinch: true, round: false })
-      },
+      setZoomAround: (point, zoom) => map!.moveZoomAround(point, zoom),
     },
     host.value,
   )
   observer = new ResizeObserver(() => {
-    if (!host.value?.clientWidth || !host.value.clientHeight) return
-    map?.invalidateSize({ animate: false })
-    if (autoFit) fit(false)
+    if (!map || !host.value?.clientWidth || !host.value.clientHeight) return
+    const previousSize = map.getSize()
+    map.invalidateSize({ animate: false, debounceMoveend: true })
+    const resized = !previousSize.equals(map.getSize())
+    if (resized) smooth?.cancel()
+    if (autoFit && bounds.value.isValid()) fit(false)
+    else if (resized) map.setView(map.getCenter(), map.getZoom(), { animate: false })
     sized = true
   })
   observer.observe(host.value)
