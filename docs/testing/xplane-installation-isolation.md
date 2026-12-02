@@ -47,8 +47,12 @@ flatten overrides. Check each list and confirm the packages and overrides still
 belong to the expected installation. Remove a test override, restart, and
 verify that the removal persists. Rebuild the scenery index once for each
 installation. The initial rebuild reads the selected installation's existing
-INI without writing it. Export any presets to keep before upgrading and
-import them while their intended installation is selected. New activity
+INI without writing it. Save presets in the old version, leave A selected and
+upgrade. Open Presets in A and apply one. Verify its description, add-on states
+and locks. B should have no copies. If no installation was selected before
+the upgrade, the first installation where you open Presets receives them. If A already
+has a different preset with the same name, verify that both are available.
+Delete a migrated preset and restart to verify it stays deleted. New activity
 histories start empty. On first launch, XFast
 carries enabled add-on beta preferences forward to the previously selected
 installation once. Any preferences already saved for that installation take

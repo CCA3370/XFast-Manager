@@ -4052,7 +4052,7 @@ async fn list_presets(
     xplane_path: String,
 ) -> Result<Vec<PresetSummary>, String> {
     let scoped_db = db
-        .get_for_root(&xplane_path)
+        .get_for_presets(&xplane_path)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -4091,7 +4091,7 @@ async fn save_preset(
     lock_state: Option<PresetLockState>,
 ) -> Result<(), String> {
     let scoped_db = db
-        .get_for_root(xplane_path.as_deref().unwrap_or_default())
+        .get_for_presets(xplane_path.as_deref().unwrap_or_default())
         .await
         .map_err(|e| e.to_string())?;
 
@@ -4135,7 +4135,7 @@ async fn update_preset(
     lock_state: Option<PresetLockState>,
 ) -> Result<(), String> {
     let scoped_db = db
-        .get_for_root(xplane_path.as_deref().unwrap_or_default())
+        .get_for_presets(xplane_path.as_deref().unwrap_or_default())
         .await
         .map_err(|e| e.to_string())?;
 
@@ -4190,7 +4190,7 @@ async fn delete_preset(
     preset_id: i64,
 ) -> Result<(), String> {
     let scoped_db = db
-        .get_for_root(&xplane_path)
+        .get_for_presets(&xplane_path)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -4212,7 +4212,7 @@ async fn apply_preset(
     preset_id: i64,
 ) -> Result<PresetApplyResult, String> {
     let scoped_db = db
-        .get_for_root(&xplane_path)
+        .get_for_presets(&xplane_path)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -4422,7 +4422,7 @@ async fn export_preset(
     export_path: String,
 ) -> Result<(), String> {
     let scoped_db = db
-        .get_for_root(&xplane_path)
+        .get_for_presets(&xplane_path)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -4460,7 +4460,7 @@ async fn import_preset(
     import_path: String,
 ) -> Result<(), String> {
     let scoped_db = db
-        .get_for_root(&xplane_path)
+        .get_for_presets(&xplane_path)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -4833,9 +4833,15 @@ pub fn run() {
                 ),
             }
 
-            // Open installation databases on demand and retain the shared database
-            // as the read-only source for records with a known owner.
-            app.manage(DatabaseState::new());
+            // Capture the last selected installation before the UI can switch roots.
+            use tauri_plugin_store::StoreExt;
+            let saved_root = app
+                .store("settings.json")
+                .ok()
+                .and_then(|store| store.get("xplanePath"));
+            app.manage(DatabaseState::new(
+                saved_root.as_ref().and_then(|value| value.as_str()),
+            ));
 
             // Log application startup
             logger::log_info(&logger::tr(logger::LogMsg::AppStarted), Some("app"));

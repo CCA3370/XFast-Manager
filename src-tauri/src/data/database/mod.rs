@@ -31,6 +31,8 @@ use sea_orm::DatabaseConnection;
 pub struct DatabaseState {
     pools: tokio::sync::Mutex<std::collections::HashMap<String, DatabaseConnection>>,
     directory: std::path::PathBuf,
+    previous_preset_root: Option<String>,
+    presets_restored: tokio::sync::OnceCell<()>,
 }
 
 pub(crate) fn root_identity(root: &str) -> Result<String, crate::error::ApiError> {
@@ -54,14 +56,26 @@ pub(crate) fn root_identity(root: &str) -> Result<String, crate::error::ApiError
 }
 
 impl DatabaseState {
-    pub fn new() -> Self {
-        Self::in_directory(crate::app_dirs::get_app_data_dir())
+    pub fn new(saved_root: Option<&str>) -> Self {
+        let mut state = Self::in_directory(crate::app_dirs::get_app_data_dir());
+        if let Some(root) = saved_root.filter(|path| std::path::Path::new(path).is_absolute()) {
+            state.previous_preset_root = Some(root.to_owned());
+            if let Err(error) = legacy::preset_owner(&state.directory, root) {
+                crate::logger::log_error(
+                    &format!("Could not save the previous preset installation: {error}"),
+                    Some("database"),
+                );
+            }
+        }
+        state
     }
 
     fn in_directory(directory: std::path::PathBuf) -> Self {
         Self {
             pools: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             directory,
+            previous_preset_root: None,
+            presets_restored: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -78,19 +92,49 @@ impl DatabaseState {
         root: &str,
     ) -> Result<DatabaseConnection, crate::error::ApiError> {
         let identity = root_identity(root)?;
+        self.connection_for_identity(&identity).await
+    }
+
+    async fn connection_for_identity(
+        &self,
+        identity: &str,
+    ) -> Result<DatabaseConnection, crate::error::ApiError> {
         let mut pools = self.pools.lock().await;
-        if let Some(conn) = pools.get(&identity) {
+        if let Some(conn) = pools.get(identity) {
             return Ok(conn.clone());
         }
-        let conn = connection::open_connection_at(&self.path_for_identity(&identity)).await?;
+        let conn = connection::open_connection_at(&self.path_for_identity(identity)).await?;
         apply_migrations_async(&conn).await?;
-        if let Err(error) = legacy::import_root_records(&conn, &self.directory, &identity).await {
+        if let Err(error) = legacy::import_root_records(&conn, &self.directory, identity).await {
             crate::logger::log_error(
                 &format!("Could not recover previous installation records: {error}"),
                 Some("database"),
             );
         }
-        pools.insert(identity, conn.clone());
+        pools.insert(identity.to_owned(), conn.clone());
+        Ok(conn)
+    }
+
+    pub async fn get_for_presets(
+        &self,
+        root: &str,
+    ) -> Result<DatabaseConnection, crate::error::ApiError> {
+        let identity = root_identity(root)?;
+        let conn = self.connection_for_identity(&identity).await?;
+        if self.presets_restored.initialized() {
+            return Ok(conn);
+        }
+        let candidate = self.previous_preset_root.as_deref().unwrap_or(&identity);
+        if let Some(owner) = legacy::preset_owner(&self.directory, candidate)? {
+            if owner == identity || root_identity(&owner).is_ok_and(|path| path == identity) {
+                let source = self.directory.join("scenery.db");
+                self.presets_restored
+                    .get_or_try_init(|| legacy::import_presets(&conn, &source))
+                    .await?;
+            }
+        } else {
+            let _ = self.presets_restored.set(());
+        }
         Ok(conn)
     }
 
@@ -326,6 +370,136 @@ mod root_isolation_tests {
             .unwrap()
             .is_empty());
         assert_eq!(fs::read(&legacy_path).unwrap(), legacy_before);
+    }
+
+    #[tokio::test]
+    async fn legacy_presets_survive_upgrade_collisions_retries_and_scenery_resets() {
+        use entities::addon_presets as presets;
+        use sea_orm::{ColumnTrait, QueryFilter, QueryOrder};
+
+        let temp = tempfile::tempdir().unwrap();
+        let a = temp.path().join("XP-A");
+        let b = temp.path().join("XP-B");
+        fs::create_dir(&b).unwrap();
+        let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
+        let data = temp.path().join("data");
+        let source = data.join("scenery.db");
+        let old = connection::open_connection_at(&source).await.unwrap();
+        // The 1.3.1 schema has no installation column or import markers.
+        old.execute_unprepared(r#"CREATE TABLE addon_presets (
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT,
+            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, snapshot TEXT NOT NULL
+        );
+        INSERT INTO addon_presets VALUES
+            (1, 'IFR', '旧预设', 10, 20, '{"plugins":{"Radar":false},"lockState":{"plugin":["Radar"]}}'),
+            (2, 'IFR (2)', NULL, 11, 21, '{}'),
+            (3, 'Same', NULL, 12, 22, '{"plugins":{},"aircraft":{}}');"#).await.unwrap();
+        let original = presets::Entity::find()
+            .order_by_asc(presets::Column::Id)
+            .all(&old)
+            .await
+            .unwrap();
+        assert_eq!(original.len(), 3);
+        old.close().await.unwrap();
+        legacy::preset_owner(&data, a).unwrap();
+        let state = DatabaseState::in_directory(data.clone());
+        let other = state.get_for_presets(b).await.unwrap();
+        assert!(presets::Entity::find()
+            .all(&other)
+            .await
+            .unwrap()
+            .is_empty());
+
+        // The saved installation was disconnected at startup.
+        fs::create_dir(a).unwrap();
+        let conn = state.get_for_root(a).await.unwrap();
+        conn.execute_unprepared(
+            r#"INSERT INTO addon_presets VALUES
+            (1, 'IFR', 'Local', 30, 40, '{}'),
+            (2, 'Same', NULL, 31, 41, '{"aircraft":{}, "plugins":{}}');
+            CREATE TRIGGER fail_import BEFORE INSERT ON addon_presets WHEN NEW.name = 'IFR (2)'
+            BEGIN SELECT RAISE(ABORT, 'interrupted import'); END;"#,
+        )
+        .await
+        .unwrap();
+        assert!(state.get_for_presets(a).await.is_err());
+        assert_eq!(presets::Entity::find().all(&conn).await.unwrap().len(), 2);
+        conn.execute_unprepared("DROP TRIGGER fail_import")
+            .await
+            .unwrap();
+        let (first, second) = tokio::join!(state.get_for_presets(a), state.get_for_presets(a));
+        first.unwrap();
+        second.unwrap();
+        state.reset_for_root(a).await.unwrap();
+
+        let reopened = DatabaseState::in_directory(data);
+        let conn = reopened.get_for_presets(a).await.unwrap();
+        let rows = presets::Entity::find().all(&conn).await.unwrap();
+        assert_eq!(rows.len(), 4);
+        let local = rows.iter().find(|row| row.name == "IFR").unwrap();
+        assert_eq!(local.description.as_deref(), Some("Local"));
+        let recovered = rows.iter().find(|row| row.name == "IFR (3)").unwrap();
+        assert_eq!(recovered.description.as_deref(), Some("旧预设"));
+        assert_eq!((recovered.created_at, recovered.updated_at), (10, 20));
+        assert_eq!(
+            recovered.snapshot,
+            r#"{"plugins":{"Radar":false},"lockState":{"plugin":["Radar"]}}"#
+        );
+        assert!(rows.iter().any(|row| row.name == "IFR (2)"));
+        assert!(rows
+            .iter()
+            .any(|row| row.name == "Same" && row.created_at == 31));
+        presets::Entity::delete_many()
+            .filter(presets::Column::Name.eq("IFR (3)"))
+            .exec(&conn)
+            .await
+            .unwrap();
+        let restarted = DatabaseState::in_directory(temp.path().join("data"));
+        assert_eq!(
+            presets::Entity::find()
+                .all(&restarted.get_for_presets(a).await.unwrap())
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
+        let legacy = connection::open_read_only_at(&source).await.unwrap();
+        assert_eq!(
+            presets::Entity::find()
+                .order_by_asc(presets::Column::Id)
+                .all(&legacy)
+                .await
+                .unwrap(),
+            original
+        );
+    }
+
+    #[tokio::test]
+    async fn first_preset_installation_claims_unassigned_shared_presets_once() {
+        use entities::addon_presets as presets;
+        let temp = tempfile::tempdir().unwrap();
+        let a = temp.path().join("A");
+        let b = temp.path().join("B");
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        let data = temp.path().join("data");
+        let old = connection::open_connection_at(&data.join("scenery.db"))
+            .await
+            .unwrap();
+        apply_migrations_async(&old).await.unwrap();
+        old.execute_unprepared("INSERT INTO addon_presets VALUES (1, 'Shared', NULL, 1, 1, '{}')")
+            .await
+            .unwrap();
+        old.close().await.unwrap();
+        let first = DatabaseState::in_directory(data.clone());
+        let second = DatabaseState::in_directory(data);
+        let (left, right) = tokio::join!(
+            first.get_for_presets(a.to_str().unwrap()),
+            second.get_for_presets(b.to_str().unwrap())
+        );
+        let left = presets::Entity::find().all(&left.unwrap()).await.unwrap();
+        let right = presets::Entity::find().all(&right.unwrap()).await.unwrap();
+        assert_eq!(left.len() + right.len(), 1);
     }
 
     #[tokio::test]
