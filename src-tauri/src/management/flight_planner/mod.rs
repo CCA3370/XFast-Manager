@@ -1,4 +1,5 @@
 //! Offline X-Plane flight planning against the selected installation's navigation cycle.
+mod long_airways;
 mod navdata;
 mod procedures;
 mod routing;

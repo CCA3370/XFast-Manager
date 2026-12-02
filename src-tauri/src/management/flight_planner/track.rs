@@ -92,7 +92,10 @@ pub(super) fn expand(
     for (i, row) in rows.enumerate() {
         let last = track.last_mut().unwrap();
         if i == 0 && last.section == Section::Sid && coincides(&last.fix, &row) {
-            last.fms_via = Some(row.via);
+            // A vector SID's last known fix is internal to the procedure in the native FMS.
+            if sid.is_some_and(|p| p.anchor.is_some()) {
+                last.fms_via = Some(row.via);
+            }
             last.fix.altitude = row.altitude;
         } else {
             let mut point = TrackPoint::native(row);

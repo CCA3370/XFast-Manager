@@ -251,6 +251,7 @@ pub(super) struct Terminal {
     pub node: Option<usize>,
     pub procedure: Option<usize>,
     pub nm: f64,
+    pub vectors: bool,
 }
 
 impl Terminal {
@@ -259,6 +260,7 @@ impl Terminal {
             node,
             procedure: None,
             nm: 0.0,
+            vectors: false,
         }
     }
 }
@@ -295,6 +297,7 @@ pub(super) fn terminals(net: &Network, from: &Airport, to: &Airport) -> Terminal
                 node,
                 procedure: Some(index),
                 nm,
+                vectors: p.anchor.is_none(),
             };
             let entry = best.entry(node).or_insert((rank, terminal));
             if rank < entry.0 {

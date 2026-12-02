@@ -132,6 +132,32 @@ fn airway_routes_choose_both_procedure_transitions_on_the_connected_airway() {
 }
 
 #[test]
+fn a_vector_departure_estimates_the_join_and_keeps_its_internal_fix_out_of_the_export() {
+    let sim = fixture();
+    let base = sim.path().join("Resources/default data");
+    fs::write(
+        base.join("CIFP/KAAA.dat"),
+        concat!(
+            "RWY:RW09, , ,00100;N00000000,E000000000,0000;\n",
+            "SID:010,2,VECT1,RW09,EXIT,K1,E,A, , , ,TF;\n",
+            "SID:020,2,VECT1,RW09, , , , , , , ,VM;\n"
+        ),
+    )
+    .unwrap();
+    let plans = super::generate(sim.path().to_str().unwrap(), "KAAA", "KBBB", 35_000).unwrap();
+    for plan in plans {
+        assert!(plan.content.contains("SID VECT1") && !plan.content.contains("11 EXIT "));
+        let join = plan
+            .track
+            .iter()
+            .skip_while(|p| p.fix.id != "EXIT")
+            .nth(1)
+            .unwrap();
+        assert!(join.estimated && join.fix.via == "DRCT");
+    }
+}
+
+#[test]
 fn open_ocean_gaps_use_directs_and_vector_departures_keep_the_published_runway() {
     let sim = fixture();
     let root = sim.path().to_str().unwrap();
@@ -199,6 +225,91 @@ fn non_shortest_routes_rejoin_distant_airways_and_break_up_an_unpublished_ocean_
     assert!(plans
         .windows(2)
         .all(|p| p[0].profile.total_nm <= p[1].profile.total_nm + 0.1));
+}
+
+#[test]
+fn long_dispatch_routes_find_a_directional_published_crossing_beyond_the_polar_corridor() {
+    let sim = fixture();
+    let base = sim.path().join("Resources/default data");
+    data(
+        &base,
+        "earth_aptmeta.dat",
+        "PAAA PA -40 116 5\nPBBB PB -40 -74 5",
+    );
+    data(
+        &base,
+        "earth_fix.dat",
+        concat!(
+            "-40 116 WEST ENRT PA\n-38 145 COAST ENRT PA\n-42 151 ONE ENRT PA\n",
+            "-47 161 TWO ENRT PA\n-51 169 THREE ENRT PA\n-55 179 FOUR ENRT PB\n",
+            "-57 -173 FIVE ENRT PB\n-60 -155 LAND ENRT PB\n-40 -74 EAST ENRT PB"
+        ),
+    );
+    data(
+        &base,
+        "earth_awy.dat",
+        concat!(
+            "WEST PA 11 COAST PA 11 F 2 180 450 J1\nCOAST PA 11 ONE PA 11 F 2 330 390 T55\n",
+            "ONE PA 11 TWO PA 11 F 2 330 390 T55\nTWO PA 11 THREE PA 11 F 2 330 390 T55\n",
+            "THREE PA 11 FOUR PB 11 F 2 330 390 T55\nFOUR PB 11 FIVE PB 11 F 2 330 390 T55\n",
+            "FIVE PB 11 LAND PB 11 F 2 330 390 T55\nLAND PB 11 EAST PB 11 F 2 180 450 J2"
+        ),
+    );
+    let root = sim.path().to_str().unwrap();
+    let plans = super::generate(root, "PAAA", "PBBB", 35_000).unwrap();
+    assert!(!plans[0].content.contains(" T55 "));
+    for plan in &plans[1..] {
+        assert_eq!(plan.content.matches(" T55 ").count(), 6, "{}", plan.content);
+        assert!(plan.profile.total_nm > plans[0].profile.total_nm + 420.0);
+        assert!(plan.profile.total_nm < plans[0].profile.total_nm * 1.28);
+        assert_eq!(plan.content.matches(" LAND ").count(), 1);
+    }
+    for (from, to, altitude) in [("PBBB", "PAAA", 35_000), ("PAAA", "PBBB", 41_000)] {
+        let unavailable = super::generate(root, from, to, altitude).unwrap();
+        assert!(unavailable.iter().all(|p| !p.content.contains(" T55 ")));
+    }
+}
+
+#[test]
+fn joins_a_nested_star_at_the_first_flown_entry_when_the_tracks_agree() {
+    let sim = fixture();
+    let base = sim.path().join("Resources/default data");
+    data(
+        &base,
+        "earth_fix.dat",
+        "0 0.5 EXIT ENRT K1\n0 1 OUTER ENRT K1\n0 3 INNER ENRT K1\n0.08 2 TURN KBBB K1",
+    );
+    data(
+        &base,
+        "earth_awy.dat",
+        "EXIT K1 11 OUTER K1 11 F 2 180 450 Q1\nOUTER K1 11 INNER K1 11 F 2 180 450 Q1",
+    );
+    fs::write(
+        base.join("CIFP/KBBB.dat"),
+        concat!(
+            "RWY:RW09, , ,00200;N00000000,E004000000,0000;\n",
+            "STAR:010,4,ARR1,OUTER,OUTER,K1,E,A, , , ,IF;\n",
+            "STAR:020,4,ARR1,OUTER,TURN,K1,P,C, , , ,TF;\n",
+            "STAR:030,4,ARR1,OUTER,INNER,K1,E,A, , , ,TF;\n",
+            "STAR:010,4,ARR1,INNER,INNER,K1,E,A, , , ,IF;\n"
+        ),
+    )
+    .unwrap();
+    let root = sim.path().to_str().unwrap();
+    let plans = super::generate(root, "KAAA", "KBBB", 35_000).unwrap();
+    assert!(plans[4].content.contains("STARTRANS OUTER"));
+    assert!(!plans[4].content.contains(" INNER Q1 "));
+    assert!(plans[4]
+        .track
+        .iter()
+        .any(|p| p.fix.id == "TURN" && p.section == Section::Star));
+    data(
+        &base,
+        "earth_fix.dat",
+        "0 0.5 EXIT ENRT K1\n0 1 OUTER ENRT K1\n0 3 INNER ENRT K1\n1.25 2 TURN KBBB K1",
+    );
+    let detour = super::generate(root, "KAAA", "KBBB", 35_000).unwrap();
+    assert!(detour[4].content.contains("STARTRANS INNER"));
 }
 
 #[test]
