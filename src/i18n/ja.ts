@@ -830,6 +830,8 @@ export default {
     allUpToDate: 'アドオンアップデートをサポートしているすべてのアドオンは最新です',
     checkingUpdates: 'アップデートをチェックしています...',
     checkUpdates: 'アップデートを確認する',
+    excludeUpdateChecks: '更新チェックから除外',
+    includeUpdateChecks: '更新チェックに含める',
     expandPanel: '拡大する',
     collapsePanel: '崩壊する',
     updateCollapsedHint: '「展開」をクリックして詳細を表示します',

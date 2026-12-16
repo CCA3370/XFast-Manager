@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **RAR archives.** Analysis flags unreadable file lists before installation. If preparation fails, the error identifies the archive and the cause.
 - **Windows installations.** Aircraft and liveries with deeply nested files now install correctly in X-Plane folders with long paths.
 - **Windows launch errors.** If Windows policy blocks X-Plane, the message explains how to find the affected file and policy in Event Viewer.
+- **macOS updates.** Intel and Apple Silicon Macs can update to v1.3.2 from inside the app.
 - **Release notes.** Screenshots keep their intended size and placement in the installed app. Click a thumbnail or its caption to enlarge it.
 
 ## [1.3.1] - 2026-11-14

@@ -214,6 +214,7 @@ export const useManagementStore = defineStore('management', () => {
     items: {},
   })
   const addonUpdateItemBetaPreferences = ref<AddonUpdateItemBetaPreferences>({})
+  const updateCheckExclusions = ref<string[]>([])
   let addonUpdateOptionsLoad: Promise<void> | undefined
   let addonUpdatePreferenceWrite = Promise.resolve()
 
@@ -353,6 +354,41 @@ export const useManagementStore = defineStore('management', () => {
     assertCurrent()
   }
 
+  function isUpdateCheckExcluded(itemType: CheckableItemType, folderName: string): boolean {
+    return updateCheckExclusions.value.includes(
+      addonDownloadItemKey(appStore.xplanePath, itemType, folderName),
+    )
+  }
+
+  async function setUpdateCheckExcluded(
+    itemType: CheckableItemType,
+    folderName: string,
+    excluded: boolean,
+  ) {
+    const { operationRoot, assertCurrent, isCurrent } = captureOperation()
+    try {
+      await loadAddonUpdateOptions()
+      const write = addonUpdatePreferenceWrite.then(async () => {
+        assertCurrent()
+        const key = addonDownloadItemKey(operationRoot, itemType, folderName)
+        const next = new Set(updateCheckExclusions.value)
+        if (excluded) next.add(key)
+        else next.delete(key)
+        const values = [...next]
+        await setItem(
+          rootStorageKey(STORAGE_KEYS.ADDON_UPDATE_CHECK_EXCLUSIONS, operationRoot),
+          values,
+        )
+        if (isCurrent()) updateCheckExclusions.value = values
+      })
+      addonUpdatePreferenceWrite = write.catch(() => {})
+      await write
+    } catch (e) {
+      logError(`Failed to save update check preference: ${e}`, 'management')
+      if (isCurrent()) toast.error(t('management.checkFailed'))
+    }
+  }
+
   function getAddonDownloadOptions(itemType: AddonUpdatableItemType, folderName: string) {
     const key = addonDownloadItemKey(appStore.xplanePath, itemType, folderName)
     return { ...downloadPreferences.value.defaults, ...downloadPreferences.value.items[key] }
@@ -422,6 +458,7 @@ export const useManagementStore = defineStore('management', () => {
 
     const [
       itemBetaPreferences,
+      exclusions,
       downloads,
       parallelDownloads,
       crcWorkers,
@@ -434,6 +471,7 @@ export const useManagementStore = defineStore('management', () => {
       getItem<AddonUpdateItemBetaPreferences>(
         rootStorageKey(STORAGE_KEYS.ADDON_UPDATE_ITEM_BETA_PREFERENCES, operationRoot),
       ),
+      getItem<string[]>(rootStorageKey(STORAGE_KEYS.ADDON_UPDATE_CHECK_EXCLUSIONS, operationRoot)),
       readAddonDownloadPreferences(operationRoot),
       getItem<number>(STORAGE_KEYS.ADDON_UPDATE_PARALLEL_DOWNLOADS),
       getItem<number>(STORAGE_KEYS.ADDON_UPDATE_CRC_WORKERS),
@@ -447,6 +485,9 @@ export const useManagementStore = defineStore('management', () => {
     if (!isCurrent()) return
     addonUpdateItemBetaPreferences.value =
       normalizeAddonUpdateItemBetaPreferences(itemBetaPreferences)
+    updateCheckExclusions.value = Array.isArray(exclusions)
+      ? exclusions.filter((key): key is string => typeof key === 'string')
+      : []
     downloadPreferences.value = downloads
 
     addonUpdateOptions.value = {
@@ -598,6 +639,7 @@ export const useManagementStore = defineStore('management', () => {
     const lockStore = useLockStore()
     return items.filter((item) => {
       if (item.cfgDisabled || !usesRemoteUpdateCheck(item)) return false
+      if (isUpdateCheckExcluded(itemType, item.folderName)) return false
       if (!forceRefresh && getCachedUpdate(item)) return false
       // Skip locked items - they shouldn't be checked for updates
       if (lockStore.isLocked(itemType, item.folderName)) return false
@@ -659,6 +701,7 @@ export const useManagementStore = defineStore('management', () => {
     itemType: CheckableItemType
     extraArgs?: Record<string, unknown>
     forceRefresh?: boolean
+    verifyFiles?: boolean
     filter?: (item: T) => boolean
   }
 
@@ -679,6 +722,11 @@ export const useManagementStore = defineStore('management', () => {
   ): Promise<UpdateCheckResult> {
     const { operationRoot, isCurrent, invoke } = captureOperation()
     if (config.itemsRef.value.length === 0) {
+      return skippedUpdateCheck()
+    }
+    // Reloading a tab while its background check is running must not enqueue
+    // another check for every product. Explicit verification can supersede it.
+    if (!config.forceRefresh && !config.verifyFiles && activeUpdateChecks.has(config.itemType)) {
       return skippedUpdateCheck()
     }
 
@@ -709,15 +757,20 @@ export const useManagementStore = defineStore('management', () => {
         downloadRevisions.get(addonDownloadItemKey(operationRoot, config.itemType, item.folderName))
       while (batch.length) {
         const before = batch.map(revision)
+        const batchOptions = batchDownloadOptions(
+          downloadPreferences.value,
+          operationRoot,
+          config.itemType,
+          batch,
+          addonUpdateOptions.value.crcWorkers,
+        )
         const updated = await invoke<T[]>(config.checkCommand, {
           ...config.extraArgs,
-          ...batchDownloadOptions(
-            downloadPreferences.value,
-            operationRoot,
-            config.itemType,
-            batch,
-            addonUpdateOptions.value.crcWorkers,
-          ),
+          ...batchOptions,
+          checkOptions: {
+            ...batchOptions.checkOptions,
+            metadataOnly: !config.forceRefresh && !config.verifyFiles,
+          },
           ...getAddonUpdateChannelOverrides(
             addonUpdateItemBetaPreferences.value,
             config.itemType,
@@ -730,7 +783,10 @@ export const useManagementStore = defineStore('management', () => {
         for (const item of updated) updatedMap.set(item.folderName, item)
         // Another card may have changed while this batch was checking. Only
         // recheck the affected items, retaining other results from the batch.
-        batch = batch.filter((item, i) => revision(item) !== before[i])
+        batch = batch.filter(
+          (item, i) =>
+            revision(item) !== before[i] && !isUpdateCheckExcluded(config.itemType, item.folderName),
+        )
         for (const item of batch) updatedMap.delete(item.folderName)
       }
 
@@ -810,6 +866,7 @@ export const useManagementStore = defineStore('management', () => {
     forceRefresh: boolean = false,
     showUpToDateToast: boolean = false,
     filter?: (item: AircraftInfo) => boolean,
+    verifyFiles = false,
   ) {
     const { operationRoot, invoke, isCurrent } = captureOperation()
 
@@ -848,6 +905,7 @@ export const useManagementStore = defineStore('management', () => {
       itemType: 'aircraft',
       extraArgs: { xplanePath: operationRoot },
       forceRefresh,
+      verifyFiles,
       filter,
     })
     if (!isCurrent()) return
@@ -867,7 +925,7 @@ export const useManagementStore = defineStore('management', () => {
       : (item: AircraftInfo) =>
           getUpdateProvider(item) === 'skunkcrafts' &&
           patchChangeAffectsProduct('aircraft', item.folderName, folderName)
-    if (aircraft.value.length) void checkAircraftUpdates(false, false, filter)
+    if (aircraft.value.length) void checkAircraftUpdates(false, false, filter, true)
   }
 
   // Load plugins data
@@ -1560,6 +1618,7 @@ export const useManagementStore = defineStore('management', () => {
     downloadRevisions.clear()
     lastAddonDownloadChange.value = undefined
     addonUpdateItemBetaPreferences.value = {}
+    updateCheckExclusions.value = []
     aircraftTotalCount.value = aircraftEnabledCount.value = 0
     pluginsTotalCount.value = pluginsEnabledCount.value = 0
     navdataTotalCount.value = navdataEnabledCount.value = 0
@@ -1619,6 +1678,8 @@ export const useManagementStore = defineStore('management', () => {
     checkItemUpdates,
     loadAddonUpdateOptions,
     setAddonUpdateOptions,
+    isUpdateCheckExcluded,
+    setUpdateCheckExcluded,
     getAddonDownloadOptions,
     setAddonDownloadOption,
     setAddonUpdateItemBetaPreference,

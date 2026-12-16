@@ -859,6 +859,8 @@ export default {
     allUpToDate: 'Alle Addons mit Addon Update-Unterstützung sind auf dem neuesten Stand',
     checkingUpdates: 'Updates werden überprüft...',
     checkUpdates: 'Überprüfen Sie Updates',
+    excludeUpdateChecks: 'Von Updateprüfungen ausschließen',
+    includeUpdateChecks: 'In Updateprüfungen einbeziehen',
     expandPanel: 'Erweitern',
     collapsePanel: 'Zusammenbruch',
     updateCollapsedHint: 'Klicken Sie auf „Erweitern“, um Details anzuzeigen',

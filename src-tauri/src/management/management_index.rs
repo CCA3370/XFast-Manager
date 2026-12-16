@@ -1823,6 +1823,7 @@ impl BatchCheckOptions {
     fn for_folder(&self, folder: &str) -> skunk_updater::CheckOptions {
         match self.by_folder.get(folder) {
             Some(item) => skunk_updater::CheckOptions {
+                metadata_only: self.default.metadata_only || item.metadata_only,
                 crc_workers: item.crc_workers.or(self.default.crc_workers),
                 ..*item
             },

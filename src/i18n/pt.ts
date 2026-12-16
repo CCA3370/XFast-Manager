@@ -863,6 +863,8 @@ export default {
     allUpToDate: 'Todos os addons com suporte a atualização estão atualizados',
     checkingUpdates: 'Verificando atualizações...',
     checkUpdates: 'Verificar atualizações',
+    excludeUpdateChecks: 'Excluir das verificações de atualizações',
+    includeUpdateChecks: 'Incluir nas verificações de atualizações',
     expandPanel: 'Expandir',
     collapsePanel: 'Recolher',
     updateCollapsedHint: 'Clique em "Expandir" para ver os detalhes',

@@ -61,6 +61,28 @@ describe('Scenery store category changes', () => {
     })
   })
 
+  it('does not start another update check when scenery reloads during an active check', async () => {
+    const appStore = useAppStore()
+    appStore.xplanePath = '/xplane'
+    const store = useSceneryStore()
+    let finish!: (result: { failed: boolean; checked: boolean; updateCount: number }) => void
+    management.checkItemUpdates.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+
+    await store.loadData()
+    expect(store.isCheckingUpdates).toBe(true)
+    await store.loadData()
+    expect(management.checkItemUpdates).toHaveBeenCalledTimes(1)
+    expect(store.isCheckingUpdates).toBe(true)
+
+    finish({ failed: false, checked: true, updateCount: 0 })
+    await vi.waitFor(() => expect(store.isCheckingUpdates).toBe(false))
+  })
+
   it('stages manual classification so Reset can discard it', async () => {
     const appStore = useAppStore()
     appStore.xplanePath = '/xplane'

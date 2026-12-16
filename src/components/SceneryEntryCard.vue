@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { useModalStore } from '@/stores/modal'
 import { useLockStore } from '@/stores/lock'
+import { useManagementStore } from '@/stores/management'
+import { usesRemoteUpdateCheck } from '@/utils/addonUpdatePreferences'
 import { useXplaneViewRoot } from '@/composables/useXplaneViewRoot'
 import { useSceneryStore } from '@/stores/scenery'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
@@ -52,6 +54,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const modalStore = useModalStore()
 const lockStore = useLockStore()
+const managementStore = useManagementStore()
 const { xplanePath, isCurrentRoot } = useXplaneViewRoot()
 const sceneryStore = useSceneryStore()
 const contextMenu = useContextMenu()
@@ -340,6 +343,15 @@ function handleContextMenu(event: MouseEvent) {
     })
   }
 
+  if (!isGlobalAirportsEntry.value && usesRemoteUpdateCheck(props.entry)) {
+    menuItems.push({
+      id: 'toggle-update-check',
+      label: managementStore.isUpdateCheckExcluded('scenery', props.entry.folderName)
+        ? t('management.includeUpdateChecks')
+        : t('management.excludeUpdateChecks'),
+    })
+  }
+
   // Divider before lock/delete
   if (menuItems.length > 0) {
     menuItems[menuItems.length - 1].dividerAfter = true
@@ -406,6 +418,15 @@ function handleContextMenu(event: MouseEvent) {
         break
       case 'show-duplicate-tiles':
         emit('show-duplicate-tiles', props.entry)
+        break
+      case 'toggle-update-check':
+        if (isCurrentRoot()) {
+          void managementStore.setUpdateCheckExcluded(
+            'scenery',
+            props.entry.folderName,
+            !managementStore.isUpdateCheckExcluded('scenery', props.entry.folderName),
+          )
+        }
         break
       case 'toggle-lock':
         handleToggleLock()

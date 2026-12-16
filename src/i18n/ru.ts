@@ -855,6 +855,8 @@ export default {
     allUpToDate: 'Все аддоны с поддержкой обновления актуальны',
     checkingUpdates: 'Проверка обновлений...',
     checkUpdates: 'Проверить обновления',
+    excludeUpdateChecks: 'Исключить из проверок обновлений',
+    includeUpdateChecks: 'Включить в проверки обновлений',
     expandPanel: 'Развернуть',
     collapsePanel: 'Свернуть',
     updateCollapsedHint: 'Нажмите "Развернуть" для просмотра подробностей',

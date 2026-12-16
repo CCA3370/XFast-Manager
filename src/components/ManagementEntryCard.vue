@@ -12,6 +12,8 @@ import { getNavdataCycleStatus } from '@/utils/airac'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import { useLockStore } from '@/stores/lock'
+import { useManagementStore } from '@/stores/management'
+import { usesRemoteUpdateCheck } from '@/utils/addonUpdatePreferences'
 import { useXplaneViewRoot } from '@/composables/useXplaneViewRoot'
 import { useContextMenu } from '@/composables/useContextMenu'
 import type { ContextMenuItem } from '@/composables/useContextMenu'
@@ -53,6 +55,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const lockStore = useLockStore()
+const managementStore = useManagementStore()
 const { xplanePath, isCurrentRoot } = useXplaneViewRoot()
 const contextMenu = useContextMenu()
 
@@ -312,6 +315,19 @@ function handleContextMenu(event: MouseEvent) {
     })
   }
 
+  if (
+    (props.itemType === 'aircraft' || props.itemType === 'plugin') &&
+    (isAircraft(props.entry) || isPlugin(props.entry)) &&
+    usesRemoteUpdateCheck(props.entry)
+  ) {
+    menuItems.push({
+      id: 'toggle-update-check',
+      label: managementStore.isUpdateCheckExcluded(props.itemType, props.entry.folderName)
+        ? t('management.includeUpdateChecks')
+        : t('management.excludeUpdateChecks'),
+    })
+  }
+
   // Divider before lock/delete
   if (menuItems.length > 0) {
     menuItems[menuItems.length - 1].dividerAfter = true
@@ -362,6 +378,15 @@ function handleContextMenu(event: MouseEvent) {
         break
       case 'restore-backup':
         if (props.backupInfo) emit('restore-backup', props.backupInfo)
+        break
+      case 'toggle-update-check':
+        if (isCurrentRoot() && (props.itemType === 'aircraft' || props.itemType === 'plugin')) {
+          void managementStore.setUpdateCheckExcluded(
+            props.itemType,
+            props.entry.folderName,
+            !managementStore.isUpdateCheckExcluded(props.itemType, props.entry.folderName),
+          )
+        }
         break
       case 'toggle-lock':
         handleToggleLock()
