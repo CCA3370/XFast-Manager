@@ -865,6 +865,8 @@ export default {
     allUpToDate: 'Tous les modules complémentaires prenant en charge Addon Update sont à jour',
     checkingUpdates: 'Vérification des mises à jour...',
     checkUpdates: 'Vérifier les mises à jour',
+    excludeUpdateChecks: 'Exclure des recherches de mises à jour',
+    includeUpdateChecks: 'Inclure dans les recherches de mises à jour',
     expandPanel: 'Développer',
     collapsePanel: 'Réduire',
     updateCollapsedHint: 'Cliquez sur "Développer" pour afficher les détails',

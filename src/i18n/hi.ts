@@ -843,6 +843,8 @@ export default {
     allUpToDate: 'ऐडऑन अद्यतन समर्थित सभी ऐडऑन नवीनतम हैं',
     checkingUpdates: 'अद्यतन जांचे जा रहे हैं...',
     checkUpdates: 'अद्यतन जांचें',
+    excludeUpdateChecks: 'अपडेट जाँच से बाहर रखें',
+    includeUpdateChecks: 'अपडेट जाँच में शामिल करें',
     expandPanel: 'फैलाएँ',
     collapsePanel: 'समेटें',
     updateCollapsedHint: 'विवरण देखने के लिए "फैलाएँ" पर क्लिक करें',

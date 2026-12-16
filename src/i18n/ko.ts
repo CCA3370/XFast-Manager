@@ -834,6 +834,8 @@ export default {
     allUpToDate: '애드온 업데이트를 지원하는 모든 항목이 최신 상태입니다',
     checkingUpdates: '업데이트를 확인하는 중...',
     checkUpdates: '업데이트 확인',
+    excludeUpdateChecks: '업데이트 확인에서 제외',
+    includeUpdateChecks: '업데이트 확인에 포함',
     expandPanel: '펼치기',
     collapsePanel: '접기',
     updateCollapsedHint: '세부정보를 보려면 "펼치기"를 클릭하세요',

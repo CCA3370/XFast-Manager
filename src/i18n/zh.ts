@@ -782,6 +782,8 @@ export default {
     allUpToDate: '所有支持插件更新的内容均为最新',
     checkingUpdates: '检查更新中...',
     checkUpdates: '检查更新',
+    excludeUpdateChecks: '排除更新检查',
+    includeUpdateChecks: '恢复更新检查',
     expandPanel: '展开',
     collapsePanel: '收起',
     updateCollapsedHint: '点击“展开”查看详情',

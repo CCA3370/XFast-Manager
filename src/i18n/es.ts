@@ -860,6 +860,8 @@ export default {
       'Todos los complementos con soporte de actualización de complementos están actualizados',
     checkingUpdates: 'Comprobando actualizaciones...',
     checkUpdates: 'Consultar actualizaciones',
+    excludeUpdateChecks: 'Excluir de las comprobaciones de actualizaciones',
+    includeUpdateChecks: 'Incluir en las comprobaciones de actualizaciones',
     expandPanel: 'Expandir',
     collapsePanel: 'Colapso',
     updateCollapsedHint: 'Haga clic en "Expandir" para ver los detalles',

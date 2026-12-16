@@ -353,7 +353,7 @@ export const useSceneryStore = defineStore('scenery', () => {
     showUpToDateToast: boolean = false,
   ) {
     if (!data.value || data.value.entries.length === 0) return
-    if (!validateXPlanePath()) return
+    if (!validateXPlanePath() || isCheckingUpdates.value) return
 
     const context = appStore.captureXplaneContext()
     const managementStore = useManagementStore()

@@ -827,6 +827,8 @@ export default {
     allUpToDate: 'جميع الإضافات التي تدعم التحديث محدثة',
     checkingUpdates: 'جارٍ التحقق من التحديثات...',
     checkUpdates: 'التحقق من التحديثات',
+    excludeUpdateChecks: 'استبعاد من عمليات التحقق من التحديثات',
+    includeUpdateChecks: 'إدراج في عمليات التحقق من التحديثات',
     expandPanel: 'توسيع',
     collapsePanel: 'طي',
     updateCollapsedHint: 'انقر على "توسيع" لعرض التفاصيل',

@@ -841,6 +841,8 @@ export default {
     allUpToDate: 'All addons with Addon Update support are up to date',
     checkingUpdates: 'Checking updates...',
     checkUpdates: 'Check Updates',
+    excludeUpdateChecks: 'Exclude from update checks',
+    includeUpdateChecks: 'Include in update checks',
     expandPanel: 'Expand',
     collapsePanel: 'Collapse',
     updateCollapsedHint: 'Click "Expand" to view details',

@@ -1056,6 +1056,8 @@ pub(crate) fn update_client(timeout: Duration) -> Result<reqwest::Client> {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct CheckOptions {
+    /// Background version checks must not download manifests or scan local files.
+    pub metadata_only: bool,
     pub include_liveries: bool,
     pub item_liveries: Option<bool>,
     pub apply_blacklist: bool,
@@ -1065,6 +1067,7 @@ pub(crate) struct CheckOptions {
 impl Default for CheckOptions {
     fn default() -> Self {
         Self {
+            metadata_only: false,
             include_liveries: true,
             item_liveries: None,
             apply_blacklist: true,
@@ -1090,6 +1093,9 @@ pub(crate) async fn check_local_version(
     use_beta: Option<bool>,
     preferences: CheckOptions,
 ) -> Result<Option<CheckedVersion>> {
+    if preferences.metadata_only {
+        return check_version_metadata(client, target, item_type, use_beta, preferences).await;
+    }
     let options = SkunkUpdateOptions {
         use_beta,
         include_liveries: preferences.include_liveries,
@@ -1111,6 +1117,49 @@ pub(crate) async fn check_local_version(
                 has_update: plan.has_update,
             }),
     )
+}
+
+/// Resolve the selected depot and its version without inspecting any payload files.
+/// Manual checks and update plans still use the complete manifest/CRC path.
+async fn check_version_metadata(
+    client: &reqwest::Client,
+    target: &Path,
+    item_type: &str,
+    use_beta: Option<bool>,
+    preferences: CheckOptions,
+) -> Result<Option<CheckedVersion>> {
+    let target = target.canonicalize()?;
+    let control = TaskControl::new();
+    let _operation = running::Operation::begin(&target, &control).await?;
+    let guard = patches::reserve(item_type, &target)?;
+    let preserve = guard.is_some() && preferences.preserve_installed_patches;
+    let protected = patches::Protection::at_target(&target, preserve)?;
+    let read_only = protected.protects_channel_state();
+    let local = channels::read_config(&target, use_beta, read_only)?;
+    let depot = tokio::select! {
+        result = resolve_remote_depot(client, &local) => result?,
+        _ = running::cancelled(&control) => anyhow::bail!("Addon update scan cancelled by user"),
+    };
+    let Some(depot) = depot else {
+        return Ok(None);
+    };
+    let local = if read_only {
+        local
+    } else {
+        channels::reconcile(&target, &local, &depot.url, &depot.config)?
+    };
+    let keep_version = local.cfg_path.strip_prefix(&target).is_ok_and(|path| {
+        protected.contains(&path.to_string_lossy().replace('\\', "/"))
+    });
+    let has_update = !depot.config.locked
+        && !keep_version
+        && local.version.as_deref() != Some(depot.config.version.as_str());
+    Ok(Some(CheckedVersion {
+        remote: depot.config.version,
+        name: local.name,
+        locked: depot.config.locked,
+        has_update,
+    }))
 }
 
 pub(crate) async fn check_depot_version(
@@ -2712,6 +2761,7 @@ mod tests {
             let saved_cfg = root.join("Aircraft/Saved").join(LOCAL_CFG_FILE);
             let original_cfg = fs::read(&saved_cfg).unwrap();
             let options = CheckOptions {
+                metadata_only: false,
                 include_liveries: enabled,
                 item_liveries: None,
                 apply_blacklist: enabled,
@@ -2719,6 +2769,7 @@ mod tests {
                 crc_workers: None,
             };
             let default = CheckOptions {
+                metadata_only: false,
                 include_liveries: !enabled,
                 item_liveries: None,
                 apply_blacklist: !enabled,
@@ -3650,6 +3701,64 @@ mod tests {
             unexpected.is_empty(),
             "Unexpected depot requests: {unexpected:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn metadata_check_skips_manifest_and_preserves_manual_file_verification() {
+        let paths = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&paths);
+        let server = TestHttpServer::start(Arc::new(move |request| {
+            let path = request
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .split('?')
+                .next()
+                .unwrap();
+            seen.lock().unwrap().push(path.to_owned());
+            Some(match path {
+                "/skunkcrafts_updater.cfg" => depot_config(request, "", "version|2"),
+                "/skunkcrafts_updater_whitelist.txt" => test_response(200, "missing.bin|-1"),
+                _ => test_response(404, ""),
+            })
+        }));
+        let xp = tempfile::tempdir().unwrap();
+        let target = xp.path().join("Custom Scenery/Demo");
+        let client = update_client(Duration::from_secs(3)).unwrap();
+        let cfg = |version| format!("name|Demo\nmodule|{}\nversion|{version}\n", server.base_url);
+        let options = CheckOptions {
+            metadata_only: true,
+            ..Default::default()
+        };
+        write_fixture(&target, LOCAL_CFG_FILE, &cfg("1"));
+        let result = check_local_version(&client, xp.path(), &target, "scenery", None, options)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.remote, "2");
+        assert!(result.has_update);
+        write_fixture(&target, LOCAL_CFG_FILE, &cfg("2"));
+        let result = check_local_version(&client, xp.path(), &target, "scenery", None, options)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!result.has_update);
+        assert!(paths.lock().unwrap().iter().all(|p| p == "/skunkcrafts_updater.cfg"));
+        assert!(!target.join("skunkcrafts/crc_cache.txt").exists());
+
+        let verified = check_local_version(
+            &client,
+            xp.path(),
+            &target,
+            "scenery",
+            None,
+            CheckOptions::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(verified.has_update);
+        assert!(paths.lock().unwrap().iter().any(|p| p == "/skunkcrafts_updater_whitelist.txt"));
     }
 
     #[tokio::test]
